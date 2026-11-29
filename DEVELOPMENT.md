@@ -52,6 +52,30 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+### The agent development loop follows the configured forge (ci#1207)
+
+The automatic development loop must not assume `github.com`: on this deployment
+the tickets, branches and pull requests live on `git.msgmate.io`. The backend
+resolves the forge from deployment config in `backend/githublinks`, and every
+loop step (issue title lookup, PR creation, review submission, branch updates,
+sandbox egress allow-list, workspace netns hosts) uses that resolution:
+
+| variable | meaning |
+| --- | --- |
+| `OPEN_CHAT_GIT_PROVIDER` | `github` (default) or `forgejo`; selects the API flavour and the `Accept` header |
+| `OPEN_CHAT_GIT_WEB_BASE` | human-browsable base, e.g. `https://git.msgmate.io`; used for links and to derive the REST base |
+| `OPEN_CHAT_GIT_API_BASE` | explicit REST base, e.g. `https://git.msgmate.io/api/v1`; wins when set |
+| `OPEN_CHAT_GITHUB_API_BASE` | legacy GitHub-only REST override, still honoured so existing deployments are unchanged |
+| `OPEN_CHAT_GITHUB_POST_TOKEN` | token used for the tracker REST calls (same variable for either forge) |
+
+A deployment on Forgejo sets `OPEN_CHAT_GIT_PROVIDER=forgejo` and
+`OPEN_CHAT_GIT_WEB_BASE=https://git.msgmate.io`; the REST base then resolves to
+`https://git.msgmate.io/api/v1` and `.../api/v1/repos/...` links map back to
+browsable URLs. With none of these set nothing changes: the loop talks to
+`github.com` / `api.github.com` exactly as before. `git.msgmate.io` is part of
+the baseline sandbox egress targets, so a pooled coding sandbox can clone, push
+and drive the forge API without extra configuration.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
