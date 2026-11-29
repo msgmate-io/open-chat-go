@@ -96,14 +96,17 @@ const ProbeScriptPath = "development/scripts/sandbox-pool-egress-gate.sh"
 
 // DefaultEgressTargets are the endpoints a pooled sandbox must reach to behave
 // like a dedicated pod: cluster DNS (which the kubelet/CoreDNS of the pool
-// namespace answers) plus the GitHub and GitHub API endpoints the credential
-// flow of ci#497 and `gh` need (github.com for git, api.github.com for the API,
-// uploads.github.com for release/asset uploads).
+// namespace answers) plus the forge endpoints the credential flow of ci#497 and
+// `gh` need (github.com for git, api.github.com for the API, uploads.github.com
+// for release/asset uploads) and the CI forge that hosts the open-chat-go-ci
+// tickets and their pull requests (git.msgmate.io, which serves the Forgejo web
+// UI and the REST API under /api/v1 on the same host - ci#1207).
 var DefaultEgressTargets = []Target{
 	{Name: "cluster-dns", Kind: KindDNS, Host: "kubernetes.default.svc.cluster.local"},
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+	{Name: "forgejo-ci", Kind: KindTCP, Host: "git.msgmate.io", Port: 443},
 }
 
 // Sentinel errors callers can match with errors.Is.
