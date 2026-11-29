@@ -3,7 +3,15 @@
 // ci#1035 `read:org` defect). It ships the "update branch" write that un-stales
 // a green PR after its base branch moved:
 //
-//	github_pr_update_branch  ->  PUT /repos/{owner}/{repo}/pulls/{n}/update-branch
+//	github_pr_update_branch  ->  PUT /repos/{owner}/{repo}/pulls/{n}/update-branch   (GitHub)
+//	github_pr_update_branch  ->  POST /repos/{owner}/{repo}/pulls/{n}/update          (Forgejo)
+//
+// Both surfaces are served from here (ci#1207): the automatic development loop
+// of ci.msgmate.io runs on the self-hosted Forgejo instance git.msgmate.io, whose
+// swagger spec defines the same write as POST .../pulls/{index}/update (200 on
+// success, 409 for a conflict). The forge is resolved from Client.Forge, else
+// from the configured base URL, and the credential follows gitforge's routing
+// (OPEN_CHAT_FORGEJO_POST_TOKEN for the self-hosted instance).
 //
 // The two legitimate non-error answers GitHub returns as HTTP 422 ("already up
 // to date" and "merge conflict between base and head") are reported as
@@ -23,6 +31,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"backend/gitforge"
 )
 
 const (
@@ -110,6 +120,9 @@ type Client struct {
 	BaseURL     string
 	Token       string
 	DefaultRepo string
+	// Forge overrides the forge detection (gitforge.ProviderGitHub or
+	// gitforge.ProviderForgejo). When empty the forge is derived from BaseURL.
+	Forge string
 }
 
 // Parameter is one typed argument of the tool definition below.
@@ -197,7 +210,67 @@ func (c *Client) token() string {
 			return token
 		}
 	}
+	if c != nil && c.forge() == gitforge.ProviderForgejo {
+		// The self-hosted instance carries its own credential; fall back to
+		// the GitHub post token only when it is not configured.
+		if token := strings.TrimSpace(os.Getenv(gitforge.EnvForgejoToken)); token != "" {
+			return token
+		}
+	}
 	return TokenFromEnv()
+}
+
+// forge reports which REST surface the client talks to. An explicit Forge wins,
+// otherwise the configured base URL decides (api.github.com and GitHub
+// Enterprise hosts stay GitHub, a recognized Forgejo host is Forgejo).
+func (c *Client) forge() string {
+	if c != nil {
+		switch strings.ToLower(strings.TrimSpace(c.Forge)) {
+		case gitforge.ProviderForgejo:
+			return gitforge.ProviderForgejo
+		case gitforge.ProviderGitHub:
+			return gitforge.ProviderGitHub
+		}
+	}
+	if c != nil && gitforge.IsForgejoHostURL(c.BaseURL) {
+		return gitforge.ProviderForgejo
+	}
+	return gitforge.ProviderGitHub
+}
+
+// acceptHeader is the media type of the surface in use.
+func (c *Client) acceptHeader() string {
+	if c.forge() == gitforge.ProviderForgejo {
+		return gitforge.AcceptJSON
+	}
+	return gitforge.AcceptGitHubJSON
+}
+
+// apiPath renders the update-branch route of the surface in use, and the HTTP
+// method it needs.
+func (c *Client) updateBranchRoute(repo string, number int) (string, string) {
+	if c.forge() == gitforge.ProviderForgejo {
+		return fmt.Sprintf("/repos/%s/pulls/%d/update", repo, number), http.MethodPost
+	}
+	return fmt.Sprintf("/repos/%s/pulls/%d/update-branch", repo, number), http.MethodPut
+}
+
+// updateBranchBody encodes the request body of the surface in use. GitHub
+// accepts the optional optimistic-concurrency guard; Forgejo's endpoint takes no
+// body at all.
+func (c *Client) updateBranchBody(expectedHeadSHA string) ([]byte, error) {
+	if c.forge() == gitforge.ProviderForgejo {
+		return nil, nil
+	}
+	payload := map[string]string{}
+	if expectedHeadSHA != "" {
+		payload["expected_head_sha"] = expectedHeadSHA
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("encoding %s body: %w", UpdateBranchToolName, err)
+	}
+	return body, nil
 }
 
 func (c *Client) defaultRepo() string {
@@ -225,8 +298,10 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (*htt
 	if err != nil {
 		return nil, fmt.Errorf("building github request: %w", err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("Accept", c.acceptHeader())
+	if c.forge() == gitforge.ProviderGitHub {
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -300,16 +375,13 @@ func (c *Client) UpdateBranch(ctx context.Context, req UpdateBranchRequest) (*Up
 		PreviousHeadSHA: strings.TrimSpace(req.ExpectedHeadSHA),
 	}
 
-	payload := map[string]string{}
-	if result.PreviousHeadSHA != "" {
-		payload["expected_head_sha"] = result.PreviousHeadSHA
-	}
-	body, err := json.Marshal(payload)
+	path, method := c.updateBranchRoute(repo, req.Number)
+	body, err := c.updateBranchBody(result.PreviousHeadSHA)
 	if err != nil {
-		return nil, fmt.Errorf("encoding %s body: %w", UpdateBranchToolName, err)
+		return nil, err
 	}
 
-	resp, err := c.do(ctx, http.MethodPut, fmt.Sprintf("/repos/%s/pulls/%d/update-branch", repo, req.Number), body)
+	resp, err := c.do(ctx, method, path, body)
 	if err != nil {
 		return nil, err
 	}
@@ -318,6 +390,13 @@ func (c *Client) UpdateBranch(ctx context.Context, req UpdateBranchRequest) (*Up
 	switch {
 	case status == http.StatusAccepted, status == http.StatusOK:
 		result.State = StateUpdated
+	case status == http.StatusConflict:
+		// Forgejo answers 409 for a conflicting update; same meaning as
+		// GitHub's 422 merge-conflict answer.
+		result.State = classifyUnprocessable(message)
+		if result.State != StateMergeConflict && result.State != StateAlreadyUpToDate {
+			result.State = StateMergeConflict
+		}
 	case status == http.StatusUnprocessableEntity:
 		result.State = classifyUnprocessable(message)
 		if result.State == StateFailed {
