@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+
+	"backend/githublinks"
 )
 
 // ci#622: the review role's self-check (review_submitted) needs a post action
@@ -134,5 +136,65 @@ func TestCI927ReviewPublishesAsPullRequestReview(t *testing.T) {
 	}
 	if got := reviewTargetEndpoint(action, ""); got != "https://api.github.com/repos/msgmate-io/open-chat-go/pulls/927/reviews" {
 		t.Fatalf("review endpoint = %q, want the /pulls/927/reviews endpoint", got)
+	}
+}
+
+// TestCI1207ForgejoPullURLsResolve pins the forge-independence the automatic
+// development loop of ci#1207 needs: pull requests may live on Forgejo
+// (git.msgmate.io), so a pull URL of that forge must resolve to the Forgejo REST
+// shape instead of only understanding github.com. Folded over from #233.
+func TestCI1207ForgejoPullURLsResolve(t *testing.T) {
+	// The web pull URL of the Forgejo instance the loop runs against.
+	web := "https://git.msgmate.io/msgmate-io/open-chat-go-ci/pulls/1207"
+	if got := repoFromPullURL(web); got != "msgmate-io/open-chat-go-ci" {
+		t.Fatalf("repoFromPullURL(%q) = %q", web, got)
+	}
+	action := postActionPullRequestReview{Pull: &web}
+	if got := reviewTargetEndpoint(action, "https://git.msgmate.io/api/v1"); got != "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/1207/reviews" {
+		t.Fatalf("forgejo review endpoint = %q", got)
+	}
+	// An API URL of either forge is used as-is; no github host is assumed.
+	api := "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/1207"
+	action = postActionPullRequestReview{Pull: &api}
+	if got := reviewTargetEndpoint(action, ""); got != api+"/reviews" {
+		t.Fatalf("forgejo api review endpoint = %q", got)
+	}
+	// The historical GitHub shapes keep working unchanged.
+	for _, tc := range []struct{ in, want string }{
+		{"https://github.com/msgmate-io/open-chat-go/pull/42", "msgmate-io/open-chat-go"},
+		{"https://api.github.com/repos/msgmate-io/open-chat-go/pulls/42", "msgmate-io/open-chat-go"},
+		{"https://github.com/msgmate-io/open-chat-go", "msgmate-io/open-chat-go"},
+		{"", ""},
+	} {
+		if got := repoFromPullURL(tc.in); got != tc.want {
+			t.Fatalf("repoFromPullURL(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// TestCI1207ForgeAPIBaseIsConfigurable pins that every tracker write of the post
+// actions (issue comment, pull request review) follows the configured forge REST
+// base, so pointing the deployment at Forgejo moves the whole loop. Folded over
+// from #233 onto the per-repo routing of this branch.
+func TestCI1207ForgeAPIBaseIsConfigurable(t *testing.T) {
+	t.Setenv(githublinks.EnvGitProvider, githublinks.ProviderForgejo)
+	t.Setenv(githublinks.EnvGitForgejoOwners, "all")
+	t.Setenv(githublinks.EnvGitWebBase, "")
+	t.Setenv(githublinks.EnvGitHubAPIBase, "")
+	t.Setenv(githublinks.EnvGitAPIBase, "")
+
+	if got := gitAPIBase(); got != "https://api.github.com" {
+		t.Fatalf("unset base = %q, want the GitHub API host", got)
+	}
+
+	t.Setenv(githublinks.EnvGitAPIBase, "https://git.msgmate.io/api/v1/")
+	if got := gitAPIBase(); got != "https://git.msgmate.io/api/v1" {
+		t.Fatalf("configured base = %q", got)
+	}
+	if got := reviewsEndpoint("", "msgmate-io/open-chat-go-ci", 1207); got != "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/1207/reviews" {
+		t.Fatalf("reviews endpoint = %q", got)
+	}
+	if got := commentTargetEndpoint(postActionGithubComment{Repo: "msgmate-io/open-chat-go-ci", Number: 1207}, ""); got != "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207/comments" {
+		t.Fatalf("comment endpoint = %q", got)
 	}
 }

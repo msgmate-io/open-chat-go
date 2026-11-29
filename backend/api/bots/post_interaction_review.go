@@ -203,7 +203,18 @@ func repoFromPullURL(rawURL string) string {
 		}
 		return slugFromSegments(segments)
 	}
-	return slugFromSegments(strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/"))
+	return slugFromSegments(pullURLSlugParts(strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")))
+}
+
+// pullURLSlugParts drops the REST prefix a pull request API URL carries in front
+// of the repository slug. api.github.com serves
+// /repos/{owner}/{repo}/pulls/{n}, so the leading `repos` segment is part of the
+// API path and not of the slug (ci#1207: #233's review path pinned this).
+func pullURLSlugParts(parts []string) []string {
+	for len(parts) > 2 && (parts[0] == "repos" || parts[0] == "api" || parts[0] == "v1") {
+		parts = parts[1:]
+	}
+	return parts
 }
 
 // slugFromSegments joins the first two path segments into an owner/repo slug.
