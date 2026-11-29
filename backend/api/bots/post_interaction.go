@@ -13,6 +13,7 @@ import (
 	"backend/api/msgmate"
 	"backend/chatstate"
 	"backend/database"
+	"backend/devloop"
 	"backend/githublinks"
 	"backend/logging"
 	"backend/ticketcontinuity"
@@ -676,6 +677,19 @@ func planImplementationTicketRef(action postActionPlanAutoImplement) ticketconti
 	return ref
 }
 
+// gitForgePlaybook renders the forge routing block for a plan dispatch whose
+// repository lives on the self-hosted Forgejo instance (git.msgmate.io). The
+// block itself lives in backend/devloop so it is testable without the database
+// and HTTP plumbing of this package; a repository served by github.com gets no
+// block at all, which keeps those prompts byte-identical (ci#1207).
+func gitForgePlaybook(action postActionPlanAutoImplement) string {
+	ticket := ""
+	if ref := planImplementationTicketRef(action); ref.Valid() {
+		ticket = ref.String()
+	}
+	return devloop.ForgePlaybook(action.Repo, ticket)
+}
+
 // buildPlanImplementationPrompt renders the coding-agent prompt for the plan.
 // The `requireConfirmation` flag reflects the ci#1028 gate: a plan posted for a
 // non-`[WIP]` issue is approved for autonomous continuation, while an explicit
@@ -714,6 +728,10 @@ func buildPlanImplementationPrompt(action postActionPlanAutoImplement, replyText
 	}
 	if action.Issue != nil && strings.TrimSpace(*action.Issue) != "" {
 		fmt.Fprintf(&b, "- Issue/PR URL: %s\n", githublinks.HumanURL(*action.Issue))
+	}
+	if playbook := gitForgePlaybook(action); playbook != "" {
+		b.WriteString("\n")
+		b.WriteString(playbook)
 	}
 	b.WriteString("\nPlan (verbatim):\n```\n")
 	b.WriteString(strings.TrimSpace(replyText))

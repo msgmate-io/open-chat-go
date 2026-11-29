@@ -1,0 +1,70 @@
+// Package devloop renders the prompt fragments that keep the automatic
+// development loop (ci.msgmate.io) working on the git forge the deployment is
+// configured with.
+package devloop
+
+import (
+	"fmt"
+	"strings"
+
+	"backend/githublinks"
+)
+
+// ForgePlaybook renders the forge routing block that a dispatched development
+// agent needs when the task repository lives on the self-hosted Forgejo
+// instance (git.msgmate.io). It returns "" for a repository that is served by
+// github.com, which keeps those prompts byte-identical to before.
+//
+// ci#1207: the durable agent playbooks are written for github.com and its `gh`
+// CLI, which only speaks the api.github.com REST API and therefore fails against
+// Forgejo. A development agent dispatched onto git.msgmate.io kept retrying `gh
+// pr create` and the automatic loop stalled, so the dispatch prompt names the
+// forge that actually serves the repository, the push target, the REST base and
+// the trunk the pull request has to target.
+//
+// ticketLine is the tracker ticket the agent serves (for example
+// "msgmate-io/open-chat-go-ci#1207"); an empty string skips the tracker bullet.
+func ForgePlaybook(repo, ticketLine string) string {
+	slug := strings.Trim(strings.TrimSpace(repo), "/")
+	if slug == "" || !githublinks.RepoOnForgejo(slug) {
+		return ""
+	}
+	webBase := strings.TrimRight(strings.TrimSpace(githublinks.WebBaseForRepo(slug)), "/")
+	apiBase := strings.TrimRight(strings.TrimSpace(githublinks.APIBaseForRepo(slug)), "/")
+	host := webBase
+	if host == "" {
+		host = apiBase
+	}
+
+	var b strings.Builder
+	b.WriteString("Forge (ci#1207):\n")
+	if host != "" {
+		fmt.Fprintf(&b, "- This repository is served by the self-hosted Forgejo at %s, not by github.com.\n", host)
+	} else {
+		b.WriteString("- This repository is served by a self-hosted Forgejo instance, not by github.com.\n")
+	}
+	b.WriteString("- Push the branch to this repository's own `origin` remote with plain git. Do not add\n")
+	b.WriteString("  a remote, or a URL rewrite, that points at github.com.\n")
+	b.WriteString("- The `gh` CLI only talks to the api.github.com REST API, so `gh pr create`,\n")
+	b.WriteString("  `gh pr view` and friends fail here with an authentication or 404 error. Do not\n")
+	b.WriteString("  retry them and do not give up on the pull request: `github_pr_edit` already\n")
+	b.WriteString("  resolves the forge per repository, and a plain `curl` against the Forgejo REST\n")
+	b.WriteString("  API below opens and updates the pull request. Keep using plain `git` for the\n")
+	b.WriteString("  commits and the push.\n")
+	if apiBase != "" {
+		fmt.Fprintf(&b, "- Forgejo REST base: %s (Gitea/Forgejo API v1, plain `application/json`).\n", apiBase)
+		b.WriteString("  A pull request is `POST <base>/repos/<owner>/<name>/pulls` with `head`, `base`,\n")
+		b.WriteString("  `title` and `body`; comments are `POST <base>/repos/<owner>/<name>/issues/<n>/comments`.\n")
+		b.WriteString("  Send the API token as `Authorization: token $TOKEN`, read it from the environment\n")
+		b.WriteString("  or the credential helper the sandbox already installed, and never echo it into\n")
+		b.WriteString("  logs, files, commit messages or the chat.\n")
+	}
+	b.WriteString("- Target trunk: `dev`. Open the pull request against `dev` (never `main`), carry only\n")
+	b.WriteString("  the ordinary code-change label and never push to `dev` or `main` directly.\n")
+	b.WriteString("- The pull request body needs the standalone line that closes the tracker ticket\n")
+	b.WriteString("  (`Closes <owner>/<name>#<n>`), otherwise the merge gate rejects it.\n")
+	if line := strings.TrimSpace(ticketLine); line != "" {
+		fmt.Fprintf(&b, "- Tracker ticket: %s\n", line)
+	}
+	return b.String()
+}

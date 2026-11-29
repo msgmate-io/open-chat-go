@@ -134,6 +134,37 @@ pass the value in as the `forgejo_token` input. The rule is enforced by
 `github.com` credential rewrite exists without the matching Forgejo one, or when
 a `profile-setup` call site forgets the input.
 
+### The dispatch prompt names the forge the repository actually lives on (ci#1207)
+
+The durable agent playbooks only describe github.com and its `gh` CLI, which
+speaks nothing but the `api.github.com` REST API. An agent dispatched onto
+`git.msgmate.io` therefore kept retrying `gh pr create` (authentication/404) and
+the automatic development loop stalled before the pull request existed.
+
+`buildPlanImplementationPrompt` now appends a forge routing block for plan
+dispatches whose repository is served by the Forgejo instance, rendered by
+`backend/devloop.ForgePlaybook`:
+
+- the forge host that serves the repository, so the agent stops assuming
+  github.com;
+- push the branch to the repository's own `origin` remote with plain git, and do
+  not install a github.com remote or URL rewrite;
+- `gh` fails here - do not retry it; open the pull request through the typed
+  tooling (`github_pr_edit` resolves the forge per repository) or the Forgejo
+  REST base printed in the block;
+- the REST base (`<web base>/api/v1`, Gitea/Forgejo API v1) with the `pulls` and
+  `issue comments` endpoints, and the instruction to send the token as
+  `Authorization: token $TOKEN` from the environment or credential helper it
+  already has - never echoed into logs, files, commits or the chat;
+- the trunk and gate rules the loop relies on: target `dev`, carry only the
+  ordinary code-change label, and keep the standalone
+  `Closes <owner>/<name>#<n>` tracker line in the pull request body.
+
+A repository that resolves to github.com gets **no** block, so GitHub-deployment
+prompts stay byte-identical, and the block never contains a secret value: it is
+unit tested in `backend/devloop/forge_playbook_test.go` (Forgejo repo, GitHub
+repo, plain deployment, missing ticket, credential leak).
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
