@@ -63,6 +63,26 @@ func TestHumanURL(t *testing.T) {
 			in:   "   ",
 			want: "",
 		},
+		{
+			name: "forgejo issue api url becomes web url (ci#1207)",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo pull api url becomes web url (ci#1207)",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go/pulls/1234",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go/pulls/1234",
+		},
+		{
+			name: "forgejo api root is left untouched",
+			in:   "https://git.msgmate.io/api/v1/repos/",
+			want: "https://git.msgmate.io/api/v1/repos/",
+		},
+		{
+			name: "forgejo web url is left untouched",
+			in:   "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
 	}
 
 	for _, tc := range cases {
