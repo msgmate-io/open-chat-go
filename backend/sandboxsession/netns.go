@@ -103,11 +103,15 @@ const (
 
 // DefaultNetnsEgressHosts are the endpoints the credential flow of ci#497 and
 // `gh` need, probed from *inside* the namespace by the verification script so a
-// namespace that lost its egress is never mistaken for a working boundary.
+// namespace that lost its egress is never mistaken for a working boundary. The
+// self-hosted Forgejo instance (git.msgmate.io) is included because the
+// automatic development loop of ci.msgmate.io clones, pushes and reads tickets
+// there (ci#1207); both git over HTTPS and its `/api/v1` REST live on that host.
 var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",
+	"git.msgmate.io",
 }
 
 // Sentinel errors callers can match with errors.Is.

@@ -4,6 +4,8 @@ package githublinks
 import (
 	"net/url"
 	"strings"
+
+	"backend/gitforge"
 )
 
 const (
@@ -12,14 +14,16 @@ const (
 	gitHubReposPath = "/repos/"
 )
 
-// HumanURL converts a GitHub REST API URL into the equivalent human-browsable
-// web URL, so links relayed inside chat messages, coding-agent trigger
-// messages and notifications are clickable in the chat UI.
+// HumanURL converts a REST API URL of a supported forge into the equivalent
+// human-browsable web URL, so links relayed inside chat messages, coding-agent
+// trigger messages and notifications are clickable in the chat UI.
 //
 //	https://api.github.com/repos/{owner}/{repo}/issues/{n}
 //	=> https://github.com/{owner}/{repo}/issues/{n}
+//	https://git.msgmate.io/api/v1/repos/{owner}/{repo}/issues/{n}
+//	=> https://git.msgmate.io/{owner}/{repo}/issues/{n}
 //
-// Values that are not GitHub API URLs (already human URLs, empty strings,
+// Values that are not recognized API URLs (already human URLs, empty strings,
 // unrelated URLs) are returned trimmed and otherwise unchanged, so the helper
 // is safe to apply unconditionally.
 func HumanURL(raw string) string {
@@ -31,9 +35,16 @@ func HumanURL(raw string) string {
 	if err != nil || parsed == nil {
 		return trimmed
 	}
-	if !strings.EqualFold(parsed.Hostname(), gitHubAPIHost) {
-		return trimmed
+	if strings.EqualFold(parsed.Hostname(), gitHubAPIHost) {
+		return humanGitHubURL(trimmed, parsed)
 	}
+	if forgejoWebURL := gitforge.HumanURL(trimmed); forgejoWebURL != "" {
+		return forgejoWebURL
+	}
+	return trimmed
+}
+
+func humanGitHubURL(trimmed string, parsed *url.URL) string {
 	path := parsed.EscapedPath()
 	if !strings.HasPrefix(path, gitHubReposPath) {
 		return trimmed

@@ -13,6 +13,7 @@ import (
 	"backend/api/msgmate"
 	"backend/chatstate"
 	"backend/database"
+	"backend/gitforge"
 	"backend/githublinks"
 	"backend/logging"
 
@@ -241,11 +242,16 @@ func composePostCommentBody(action postActionGithubComment, replyText, defaultHe
 	return body
 }
 
-// postGithubInteractionComment posts the composed comment to GitHub.
+// postGithubInteractionComment posts the composed comment to the forge that
+// hosts the target issue: GitHub or the self-hosted Forgejo instance (ci#1207).
 func postGithubInteractionComment(action postActionGithubComment, replyText string) error {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	target := ""
+	if action.Issue != nil {
+		target = strings.TrimSpace(*action.Issue)
+	}
+	token, tokenEnv := gitforge.TokenForURL(target)
 	if token == "" {
-		return fmt.Errorf("%s is not configured; skipping github post action", postGithubTokenEnv)
+		return fmt.Errorf("%s is not configured; skipping github post action", tokenEnv)
 	}
 	body := composePostCommentBody(action, replyText, postActionDefaultReportHeader)
 	return postGithubIssueComment(token, action, body)
@@ -253,7 +259,13 @@ func postGithubInteractionComment(action postActionGithubComment, replyText stri
 
 // postGithubIssueComment POSTs a comment body to the action's target.
 func postGithubIssueComment(token string, action postActionGithubComment, body string) error {
-	endpoint := strings.TrimSpace(commentTargetEndpoint(action, "https://api.github.com"))
+	apiBase := "https://api.github.com"
+	if action.Issue != nil && gitforge.IsForgejoURL(*action.Issue) {
+		// A self-contained Forgejo issue URL already carries its own host, so no
+		// GitHub API base may be assumed (ci#1207).
+		apiBase = ""
+	}
+	endpoint := strings.TrimSpace(commentTargetEndpoint(action, apiBase))
 	if endpoint == "" {
 		return fmt.Errorf("no github target endpoint could be derived from the post action")
 	}
@@ -266,7 +278,7 @@ func postGithubIssueComment(token string, action postActionGithubComment, body s
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", gitforge.AcceptHeader(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -301,6 +313,10 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 		comment.Header = &header
 	}
 	body := composePostCommentBody(comment, replyText, postActionPlanImplementHeader)
+	if comment.Issue != nil && gitforge.IsForgejoURL(*comment.Issue) {
+		// A self-hosted Forgejo issue URL carries its own API host (ci#1207).
+		apiBase = ""
+	}
 	endpoint := strings.TrimSpace(commentTargetEndpoint(comment, apiBase))
 	if endpoint == "" {
 		return fmt.Errorf("no github target endpoint could be derived from the plan post action")
@@ -314,7 +330,7 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", gitforge.AcceptHeader(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -337,6 +353,11 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 		issue = strings.TrimSpace(*action.Issue)
 	}
 	if issue != "" {
+		if base == "" {
+			if endpoint := gitforge.IssueComments(issue); endpoint != "" {
+				return endpoint
+			}
+		}
 		return strings.TrimSuffix(issue, "/") + "/comments"
 	}
 	if strings.TrimSpace(action.Repo) == "" || action.Number == 0 {

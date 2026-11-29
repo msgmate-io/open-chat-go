@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
+
+	"backend/gitforge"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -137,10 +138,20 @@ func reviewsEndpoint(apiBase, repo string, number int) string {
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
 // request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+//
+// The URL may belong to the self-hosted Forgejo instance (ci#1207): its REST
+// surface lives under the same host at `/api/v1/repos/...`, so the provider is
+// resolved from the URL before the endpoint is rendered instead of assuming
+// GitHub everywhere.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
 	if strings.Contains(trimmed, "api.github.com/repos/") {
 		return trimmed + "/reviews"
+	}
+	if gitforge.IsForgejoURL(trimmed) {
+		if forgejoEndpoint := gitforge.PullReviews(trimmed); forgejoEndpoint != "" {
+			return forgejoEndpoint
+		}
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	repo := repoFromPullURL(trimmed)
@@ -202,9 +213,9 @@ func pullNumber(raw *string) int {
 
 // runPullRequestReview submits the finished interaction as a pull request review.
 func runPullRequestReview(action postActionPullRequestReview, replyText string) error {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token, tokenEnv := gitforge.TokenForURL(stringValuePtr(action.Pull))
 	if token == "" {
-		return fmt.Errorf("%s is not configured; skipping pull request review post action", postGithubTokenEnv)
+		return fmt.Errorf("%s is not configured; skipping pull request review post action", tokenEnv)
 	}
 	return submitPullRequestReview(token, action, replyText)
 }
