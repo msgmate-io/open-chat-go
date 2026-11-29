@@ -84,6 +84,11 @@ wired up correctly: it resolves the API root, probes `<api>/version` and the
 ticket repository, checks that a tracker identity is configured (and never
 prints it) and re-uses the pool egress gate to confirm a sandbox can reach the
 Forgejo. It exits non-zero while the loop cannot work, so it can gate a rollout.
+Its hermetic contract (API-root derivation, loud failure without a tracker
+identity, no token value ever printed) is itself asserted by
+`development/scripts/tests/test_forgejo_loop_readiness.sh`, which PR CI runs -
+together with a guard that fails if the workflow stops calling it, so the
+readiness signal cannot silently rot.
 
 ### The promotion hop is agent-closable, and verifying it is the price
 
