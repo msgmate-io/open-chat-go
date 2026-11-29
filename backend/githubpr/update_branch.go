@@ -236,13 +236,18 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (*htt
 	if err != nil {
 		return nil, fmt.Errorf("building github request: %w", err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("Accept", githublinks.AcceptHeaderForEndpoint(endpoint))
+	// X-GitHub-Api-Version is a GitHub-only pin; Forgejo ignores it at best.
+	if !githublinks.ProviderForgejoFor(githublinks.ProviderForEndpoint(endpoint)) {
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if token := c.token(); token != "" {
-		req.Header.Set("Authorization", githublinks.AuthSchemeForEndpoint(endpoint)+" "+token)
+		if header := githublinks.AuthorizationHeaderForEndpoint(endpoint, token); header != "" {
+			req.Header.Set("Authorization", header)
+		}
 	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {

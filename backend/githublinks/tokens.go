@@ -84,6 +84,16 @@ func AuthorizationHeader(repo, token string) string {
 	return AuthSchemeForRepo(repo) + " " + strings.TrimSpace(token)
 }
 
+// AuthorizationHeaderForEndpoint renders the header value for one REST endpoint,
+// so a call site that only knows the URL it is about to hit (the PR client, the
+// PR edit tool) still sends the scheme its host accepts. Empty token renders "".
+func AuthorizationHeaderForEndpoint(endpoint, token string) string {
+	if strings.TrimSpace(token) == "" {
+		return ""
+	}
+	return AuthSchemeForEndpoint(endpoint) + " " + strings.TrimSpace(token)
+}
+
 // TokenForRepo returns the first non-empty credential configured for the forge
 // that hosts repo, together with the environment variable it came from. An
 // empty token means "not configured"; callers must treat that as "post

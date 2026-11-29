@@ -564,16 +564,7 @@ func gitAcceptHeader() string {
 // split deployment (tickets on github.com, code on git.msgmate.io) sends the
 // right content negotiation to each host.
 func gitAcceptHeaderFor(endpoint string) string {
-	if endpoint != "" {
-		if githublinks.ProviderForgejoFor(githublinks.ProviderForEndpoint(endpoint)) {
-			return "application/json"
-		}
-		return "application/vnd.github+json"
-	}
-	if githublinks.ProviderForgejoFor(githublinks.Provider()) {
-		return "application/json"
-	}
-	return "application/vnd.github+json"
+	return githublinks.AcceptHeaderForEndpoint(endpoint)
 }
 
 // gitAuthorizationHeader renders the tracker Authorization header for one

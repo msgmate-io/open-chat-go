@@ -149,6 +149,43 @@ func TestAuthorizationHeaderPerEndpoint(t *testing.T) {
 	}
 }
 
+// TestAcceptHeaderFollowsForge pins the second half of the ci#1207 header
+// contract: GitHub wants its vendor media type, Forgejo answers plain JSON.
+func TestAcceptHeaderFollowsForge(t *testing.T) {
+	clearTokenEnv(t)
+	t.Setenv(EnvGitProvider, ProviderForgejo)
+	t.Setenv(EnvGitWebBase, "https://git.msgmate.io")
+
+	if got := AcceptHeaderForEndpoint("https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1"); got != "application/json" {
+		t.Fatalf("forgejo Accept = %q, want application/json", got)
+	}
+	if got := AcceptHeaderForEndpoint("https://api.github.com/repos/msgmate-io/open-chat-go/pulls/1"); got != "application/vnd.github+json" {
+		t.Fatalf("github Accept = %q, want application/vnd.github+json", got)
+	}
+	// No endpoint keeps the deployment-wide provider, which is the Forgejo host.
+	if got := AcceptHeaderForEndpoint(""); got != "application/json" {
+		t.Fatalf("default Accept = %q, want application/json", got)
+	}
+}
+
+// TestAuthorizationHeaderForEndpoint guards the empty-token path the PR client
+// relies on: no credential means no Authorization header at all.
+func TestAuthorizationHeaderForEndpoint(t *testing.T) {
+	clearTokenEnv(t)
+	t.Setenv(EnvGitProvider, ProviderForgejo)
+	t.Setenv(EnvGitWebBase, "https://git.msgmate.io")
+
+	if got := AuthorizationHeaderForEndpoint("https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/1", " pat "); got != "token pat" {
+		t.Fatalf("forgejo endpoint header = %q, want %q", got, "token pat")
+	}
+	if got := AuthorizationHeaderForEndpoint("https://api.github.com/repos/msgmate-io/open-chat-go/pulls/1", "pat"); got != "Bearer pat" {
+		t.Fatalf("github endpoint header = %q, want %q", got, "Bearer pat")
+	}
+	if got := AuthorizationHeaderForEndpoint("https://api.github.com/repos/msgmate-io/open-chat-go/pulls/1", ""); got != "" {
+		t.Fatalf("empty token must not render a header, got %q", got)
+	}
+}
+
 // TestTokenEnvForRepoReturnsCopy guards the documented copy semantics.
 func TestTokenEnvForRepoReturnsCopy(t *testing.T) {
 	clearTokenEnv(t)
