@@ -224,11 +224,15 @@ func (c *Client) httpClient() *http.Client {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	// endpoint carries the forge that hosts this repository (ci#1207): the
+	// Authorization scheme and media type are resolved from it, so a split
+	// deployment does not send GitHub's headers to git.msgmate.io.
+	endpoint := c.baseURL() + path
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL()+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
 	if err != nil {
 		return nil, fmt.Errorf("building github request: %w", err)
 	}
@@ -238,7 +242,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (*htt
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if token := c.token(); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Authorization", githublinks.AuthSchemeForEndpoint(endpoint)+" "+token)
 	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {

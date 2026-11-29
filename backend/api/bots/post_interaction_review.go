@@ -299,7 +299,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", gitAuthorizationHeader(endpoint, token))
 	req.Header.Set("Accept", gitAcceptHeaderFor(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)

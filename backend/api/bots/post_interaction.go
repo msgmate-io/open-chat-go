@@ -291,7 +291,7 @@ func postGithubIssueComment(token string, action postActionGithubComment, body s
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", gitAuthorizationHeader(endpoint, token))
 	req.Header.Set("Accept", gitAcceptHeaderFor(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
@@ -339,7 +339,7 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", gitAuthorizationHeader(endpoint, token))
 	req.Header.Set("Accept", gitAcceptHeaderFor(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
@@ -576,6 +576,17 @@ func gitAcceptHeaderFor(endpoint string) string {
 	return "application/vnd.github+json"
 }
 
+// gitAuthorizationHeader renders the tracker Authorization header for one
+// endpoint. GitHub accepts `Bearer`, Gitea/Forgejo wants `token`; a hardcoded
+// scheme makes the write-back to a git.msgmate.io ticket fail with 401 while the
+// loop still believes it reported back (ci#1207).
+func gitAuthorizationHeader(endpoint, token string) string {
+	if strings.TrimSpace(token) == "" {
+		return ""
+	}
+	return githublinks.AuthSchemeForEndpoint(endpoint) + " " + strings.TrimSpace(token)
+}
+
 // gitAPIBaseEnv overrides the git forge REST base used by the post-action
 // executor (ci#1207). The automatic development loop runs against the Forgejo
 // instance behind ci.msgmate.io (git.msgmate.io), so the tracker REST calls must
@@ -633,7 +644,7 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", gitAuthorizationHeader(endpoint, token))
 	req.Header.Set("Accept", gitAcceptHeaderFor(endpoint))
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {

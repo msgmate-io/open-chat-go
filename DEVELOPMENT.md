@@ -66,7 +66,8 @@ sandbox egress allow-list, workspace netns hosts) uses that resolution:
 | `OPEN_CHAT_GIT_WEB_BASE` | human-browsable base, e.g. `https://git.msgmate.io`; used for links and to derive the REST base |
 | `OPEN_CHAT_GIT_API_BASE` | explicit REST base, e.g. `https://git.msgmate.io/api/v1`; wins when set |
 | `OPEN_CHAT_GITHUB_API_BASE` | legacy GitHub-only REST override, still honoured so existing deployments are unchanged |
-| `OPEN_CHAT_GITHUB_POST_TOKEN` | token used for the tracker REST calls (same variable for either forge) |
+| `OPEN_CHAT_GITHUB_POST_TOKEN` | token used for the tracker REST calls on `github.com` (unchanged for existing deployments) |
+| `OPEN_CHAT_GIT_FORGEJO_TOKEN` | token used for the Forgejo REST calls; a github.com PAT is never sent to the Forgejo host (fallbacks `FORGEJO_TOKEN`, `GITEA_TOKEN`) |
 | `OPEN_CHAT_GIT_FORGEJO_OWNERS` | comma-separated owners that live on the Forgejo instance when it only hosts part of the projects (default `open-chat`; `all`/`*`/empty means "Forgejo owns everything") |
 
 A deployment on Forgejo sets `OPEN_CHAT_GIT_PROVIDER=forgejo` and

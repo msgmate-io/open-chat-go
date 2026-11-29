@@ -92,6 +92,63 @@ func TestTokenForRepoDefaultDeploymentStaysGitHub(t *testing.T) {
 	}
 }
 
+// TestAuthSchemeForRepoMatchesForge pins the ci#1207 authentication contract:
+// GitHub takes `Bearer`, Gitea/Forgejo takes `token`. A hardcoded `Bearer` makes
+// every write-back to a git.msgmate.io ticket 401 while the development loop
+// still believes it reported its result.
+func TestAuthSchemeForRepoMatchesForge(t *testing.T) {
+	clearTokenEnv(t)
+	t.Setenv(EnvGitProvider, ProviderForgejo)
+	t.Setenv(EnvGitWebBase, "https://git.msgmate.io")
+	// The split-forge deployment lists its ticket owners so a bare
+	// "owner/repo" reference (no URL) still resolves to the Forgejo host.
+	t.Setenv(EnvGitForgejoOwners, "msgmate-io,open-chat")
+
+	cases := []struct {
+		repo   string
+		scheme string
+	}{
+		{"https://git.msgmate.io/msgmate-io/open-chat-go-ci", "token"},
+		{"msgmate-io/open-chat-go-ci", "token"},
+		{"open-chat/open-chat-go", "token"},
+		{"https://github.com/msgmate-io/open-chat-go", "Bearer"},
+		// A bare owner/repo whose owner is not in the Forgejo owner list is a
+		// github.com repository even in the split deployment.
+		{"someotherorg/other-repo", "Bearer"},
+	}
+	for _, tc := range cases {
+		if got := AuthSchemeForRepo(tc.repo); got != tc.scheme {
+			t.Fatalf("AuthSchemeForRepo(%q) = %q, want %q", tc.repo, got, tc.scheme)
+		}
+	}
+}
+
+// TestAuthorizationHeaderPerEndpoint documents the endpoint-based resolution the
+// post actions use: the same token is rendered with the scheme of the host the
+// request actually goes to.
+func TestAuthorizationHeaderPerEndpoint(t *testing.T) {
+	clearTokenEnv(t)
+	t.Setenv(EnvGitProvider, ProviderForgejo)
+	t.Setenv(EnvGitWebBase, "https://git.msgmate.io")
+
+	if got := AuthorizationHeader("https://git.msgmate.io/msgmate-io/open-chat-go-ci", "pat"); got != "token pat" {
+		t.Fatalf("forgejo AuthorizationHeader = %q, want %q", got, "token pat")
+	}
+	if got := AuthorizationHeader("https://github.com/msgmate-io/open-chat-go", "pat"); got != "Bearer pat" {
+		t.Fatalf("github AuthorizationHeader = %q, want %q", got, "Bearer pat")
+	}
+	if got := AuthorizationHeader("https://github.com/msgmate-io/open-chat-go", "  "); got != "" {
+		t.Fatalf("empty token must not render a header, got %q", got)
+	}
+
+	if got := AuthSchemeForEndpoint("https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1/comments"); got != "token" {
+		t.Fatalf("AuthSchemeForEndpoint(forgejo) = %q, want %q", got, "token")
+	}
+	if got := AuthSchemeForEndpoint("https://api.github.com/repos/msgmate-io/open-chat-go/issues/1/comments"); got != "Bearer" {
+		t.Fatalf("AuthSchemeForEndpoint(github) = %q, want %q", got, "Bearer")
+	}
+}
+
 // TestTokenEnvForRepoReturnsCopy guards the documented copy semantics.
 func TestTokenEnvForRepoReturnsCopy(t *testing.T) {
 	clearTokenEnv(t)

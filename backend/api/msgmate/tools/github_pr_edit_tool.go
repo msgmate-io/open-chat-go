@@ -336,7 +336,7 @@ func githubPREditDo(client *http.Client, method, endpoint, token string, payload
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", githublinks.AuthSchemeForEndpoint(endpoint)+" "+token)
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

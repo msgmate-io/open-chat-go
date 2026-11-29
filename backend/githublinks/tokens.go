@@ -46,6 +46,44 @@ func TokenEnvForRepo(repo string) []string {
 	return TokenEnvForProvider(ProviderForRepo(repo))
 }
 
+// AuthSchemeForProvider returns the Authorization scheme a forge expects in
+// front of a personal access token. GitHub wants `Bearer`; Gitea/Forgejo wants
+// the historical `token` prefix. Sending the wrong scheme does not fail loudly -
+// the forge answers 401 and the development loop silently drops the comment - so
+// the scheme is resolved next to the credential instead of being hardcoded per
+// call site (ci#1207).
+func AuthSchemeForProvider(provider string) string {
+	if ProviderForgejoFor(provider) {
+		return "token"
+	}
+	return "Bearer"
+}
+
+// AuthSchemeForRepo resolves the Authorization scheme for one repository
+// reference, mirroring TokenForRepo: github.com keeps `Bearer`, a repository
+// served by the self-hosted forge gets `token`.
+func AuthSchemeForRepo(repo string) string {
+	return AuthSchemeForProvider(ProviderForRepo(repo))
+}
+
+// AuthSchemeForEndpoint resolves the scheme for one REST endpoint, so a tracker
+// call that only carries a URL (the post actions, review submission) still sends
+// the header its host accepts.
+func AuthSchemeForEndpoint(endpoint string) string {
+	return AuthSchemeForProvider(ProviderForEndpoint(endpoint))
+}
+
+// AuthorizationHeader renders the complete header value for a token resolved
+// through TokenForRepo, e.g. "Bearer <pat>" for github.com and "token <pat>" for
+// git.msgmate.io. It returns "" when no token is configured, which callers treat
+// as "post anonymously or skip".
+func AuthorizationHeader(repo, token string) string {
+	if strings.TrimSpace(token) == "" {
+		return ""
+	}
+	return AuthSchemeForRepo(repo) + " " + strings.TrimSpace(token)
+}
+
 // TokenForRepo returns the first non-empty credential configured for the forge
 // that hosts repo, together with the environment variable it came from. An
 // empty token means "not configured"; callers must treat that as "post
