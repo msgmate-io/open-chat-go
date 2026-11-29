@@ -329,7 +329,10 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 
 // commentTargetEndpoint derives the comment collection endpoint of a github
 // comment action. An explicit `issue_url` wins; otherwise repo+number is used.
-// A non-empty apiBase overrides the public GitHub API host (used by tests).
+// A non-empty apiBase overrides the default API host (used by tests); when it is
+// empty the host is derived from the action's own tracker URL, so a dispatch
+// pointing at the self-hosted Forgejo (git.msgmate.io) posts there instead of
+// silently falling back to api.github.com (ci#1207).
 func commentTargetEndpoint(action postActionGithubComment, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	issue := ""
@@ -337,16 +340,52 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 		issue = strings.TrimSpace(*action.Issue)
 	}
 	if issue != "" {
+		if endpoint := issueCommentsEndpointFromURL(issue, base); endpoint != "" {
+			return endpoint
+		}
 		return strings.TrimSuffix(issue, "/") + "/comments"
 	}
 	if strings.TrimSpace(action.Repo) == "" || action.Number == 0 {
 		return ""
 	}
+	// A bare repo+number carries no forge hint, so it keeps the GitHub default
+	// unless the caller (or OPEN_CHAT_GITHUB_API_BASE) overrides it.
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = forgeDefaultAPIBase
 	}
 	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, action.Number)
+}
+
+// forgeDefaultAPIBase is the API base used when neither an explicit override nor
+// the action's own tracker URL names a forge (the historical GitHub default).
+const forgeDefaultAPIBase = "https://api.github.com"
+
+// issueCommentsEndpointFromURL resolves the comment collection endpoint of an
+// issue/pull request URL. The URL may be a forge REST API URL (the sub-resource
+// is appended to it) or a browsable web URL on a known forge (it is rebased onto
+// that forge's API). Unknown hosts yield "" so the caller keeps appending.
+func issueCommentsEndpointFromURL(raw, apiBase string) string {
+	trimmed := strings.TrimSuffix(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return ""
+	}
+	if githublinks.IsAPIURL(trimmed) {
+		return trimmed + "/comments"
+	}
+	repo := githublinks.RepoFromURL(trimmed)
+	number := githublinks.TrailingNumber(trimmed)
+	if repo == "" || number == 0 {
+		return ""
+	}
+	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	if base == "" {
+		base = githublinks.APIBaseForURL(trimmed)
+	}
+	if base == "" {
+		base = forgeDefaultAPIBase
+	}
+	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, number)
 }
 
 // postActionsAlreadyRan reports whether the interaction's post-actions were
@@ -538,13 +577,36 @@ func planImplementationGitHubAPIBase() string {
 
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
 // the existing post token.
+//
+// The action's own issue URL decides which tracker is read when it names a known
+// forge, so a plan dispatch that points at the self-hosted Forgejo
+// (git.msgmate.io, ci#1207) resolves its title there instead of asking
+// api.github.com about a repository that only exists on the Forgejo. A bare
+// repo+number keeps the historical GitHub default (overridable through
+// OPEN_CHAT_GITHUB_API_BASE).
 func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (string, error) {
 	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
 	if token == "" {
 		return "", fmt.Errorf("%s is not configured", postGithubTokenEnv)
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
-	return fetchIssueTitleTo(planImplementationGitHubAPIBase(), token, repo, action.Number)
+	number := action.Number
+	base := planImplementationGitHubAPIBase()
+	if action.Issue != nil {
+		issueURL := strings.TrimSpace(*action.Issue)
+		if derived := githublinks.APIBaseForURL(issueURL); derived != "" {
+			if trimmed := strings.TrimRight(strings.TrimSpace(os.Getenv(planImplementationGitHubAPIBaseEnv)), "/"); trimmed == "" {
+				base = derived
+			}
+		}
+		if fromURL := githublinks.RepoFromURL(issueURL); fromURL != "" {
+			repo = fromURL
+		}
+		if fromURL := githublinks.TrailingNumber(issueURL); fromURL != 0 {
+			number = fromURL
+		}
+	}
+	return fetchIssueTitleTo(base, token, repo, number)
 }
 
 // fetchIssueTitleTo GETs an issue's title from the GitHub API. The apiBase

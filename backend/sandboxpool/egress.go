@@ -98,12 +98,17 @@ const ProbeScriptPath = "development/scripts/sandbox-pool-egress-gate.sh"
 // like a dedicated pod: cluster DNS (which the kubelet/CoreDNS of the pool
 // namespace answers) plus the GitHub and GitHub API endpoints the credential
 // flow of ci#497 and `gh` need (github.com for git, api.github.com for the API,
-// uploads.github.com for release/asset uploads).
+// uploads.github.com for release/asset uploads) and the self-hosted CI forge
+// (git.msgmate.io) that hosts the open-chat-go-ci tracker and its git remotes,
+// so the automatic development loop keeps working after the tracker moved there
+// (ci#1207). The forge serves its web UI, its git smart-HTTP remote and its
+// /api/v1 REST API on the same host.
 var DefaultEgressTargets = []Target{
 	{Name: "cluster-dns", Kind: KindDNS, Host: "kubernetes.default.svc.cluster.local"},
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+	{Name: "ci-forgejo", Kind: KindTCP, Host: "git.msgmate.io", Port: 443},
 }
 
 // Sentinel errors callers can match with errors.Is.
