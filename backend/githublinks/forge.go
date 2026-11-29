@@ -237,6 +237,11 @@ func (f Forge) APIURLFor(raw string) string {
 	if path == "" {
 		return ""
 	}
+	// A browsable URL carries the repo slug directly after the host, while the
+	// REST API nests it under `/repos/`.
+	if !strings.HasPrefix(path, "repos/") {
+		path = "repos/" + path
+	}
 	return f.APIBase + "/" + path
 }
 
