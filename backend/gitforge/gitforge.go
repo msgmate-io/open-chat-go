@@ -344,7 +344,20 @@ func HumanURL(rawURL string) string {
 	if ref.Kind == "" || ref.Number == 0 {
 		return web
 	}
-	return fmt.Sprintf("%s/%s/%d", web, ref.Kind, ref.Number)
+	return fmt.Sprintf("%s/%s/%d", web, kindPathSegment(ref.Kind), ref.Number)
+}
+
+// kindPathSegment renders a classified kind as the path segment the web UI uses:
+// Forgejo and GitHub both serve /issues/{n} and /pulls/{n}, never /issue/{n}.
+func kindPathSegment(kind string) string {
+	switch kind {
+	case KindIssue:
+		return "issues"
+	case KindPull:
+		return "pulls"
+	default:
+		return kind
+	}
 }
 
 // TokenForURL resolves the API token for a forge URL. It returns the trimmed

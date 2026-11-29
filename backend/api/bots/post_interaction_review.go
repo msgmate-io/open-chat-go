@@ -115,8 +115,10 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 		repo = strings.Trim(strings.TrimSpace(action.Org), "/") + "/" + repo
 	}
 	if number := pullNumber(action.Pull); number != 0 {
-		if repo == "" {
-			// A bare pull URL carries the repository itself (web or API form).
+		if repo == "" || gitforge.IsForgejoURL(stringValuePtr(action.Pull)) {
+			// A bare pull URL carries the repository itself (web or API form);
+			// a Forgejo pull URL is also authoritative over a separate repo
+			// field, because only it names the self-hosted API host (ci#1207).
 			return reviewEndpointFromPullURL(*action.Pull, base, number)
 		}
 		return reviewsEndpoint(base, repo, number)

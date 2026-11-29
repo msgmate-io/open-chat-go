@@ -425,10 +425,10 @@ func runPlanAutoImplement(db *gorm.DB, queueClient *asynq.Client, queueInspector
 	if strings.TrimSpace(action.Bot) == "" {
 		return fmt.Errorf("plan_auto_implement action has no bot configured")
 	}
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token, tokenEnv := gitforge.TokenForURL(planAutoImplementTarget(action))
 	var commentErr error
 	if token == "" {
-		commentErr = fmt.Errorf("%s is not configured; skipping plan comment post action", postGithubTokenEnv)
+		commentErr = fmt.Errorf("%s is not configured; skipping plan comment post action", tokenEnv)
 	} else {
 		commentErr = postPlanAutoImplementCommentTo("", token, action, replyText)
 	}
@@ -557,15 +557,47 @@ func planImplementationGitHubAPIBase() string {
 	return "https://api.github.com"
 }
 
+// planAutoImplementTarget returns the URL that identifies the forge hosting the
+// plan_auto_implement target (ci#1207): the issue URL when the dispatching action
+// carries one, so a git.msgmate.io issue is authenticated with the Forgejo token.
+func planAutoImplementTarget(action postActionPlanAutoImplement) string {
+	if action.Issue != nil {
+		if issue := strings.TrimSpace(*action.Issue); issue != "" {
+			return issue
+		}
+	}
+	return strings.Trim(strings.TrimSpace(action.Repo), "/")
+}
+
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
-// the existing post token.
+// the token of the forge that hosts the issue (ci#1207). A self-hosted Forgejo
+// issue - the ci.msgmate.io tickets live on git.msgmate.io - is read from its own
+// REST surface instead of GitHub's, and an `issue_url` that carries the host is
+// authoritative over any configured GitHub API base.
 func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (string, error) {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	issueURL := ""
+	if action.Issue != nil {
+		issueURL = strings.TrimSpace(*action.Issue)
+	}
+	token, tokenEnv := gitforge.TokenForURL(issueURL)
 	if token == "" {
-		return "", fmt.Errorf("%s is not configured", postGithubTokenEnv)
+		return "", fmt.Errorf("%s is not configured", tokenEnv)
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
-	return fetchIssueTitleTo(planImplementationGitHubAPIBase(), token, repo, action.Number)
+	number := action.Number
+	apiBase := planImplementationGitHubAPIBase()
+	if ref, ok := gitforge.Classify(issueURL); ok && ref.Provider == gitforge.ProviderForgejo {
+		if base := gitforge.APIBase(ref.Provider, ref.Host); base != "" {
+			apiBase = base
+		}
+		if repo == "" {
+			repo = ref.RepoSlug()
+		}
+		if number <= 0 {
+			number = ref.Number
+		}
+	}
+	return fetchIssueTitleTo(apiBase, token, repo, number)
 }
 
 // fetchIssueTitleTo GETs an issue's title from the GitHub API. The apiBase
@@ -585,14 +617,14 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", gitforge.AcceptHeader(base))
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("github api returned status %d fetching the issue title", resp.StatusCode)
+		return "", fmt.Errorf("forge api returned status %d fetching the issue title", resp.StatusCode)
 	}
 	payload := struct {
 		Title string `json:"title"`
