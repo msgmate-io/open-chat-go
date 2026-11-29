@@ -137,7 +137,9 @@ func probeTicket(ticket string) devloop.PreflightCheck {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		check.Fix = "the forge rejected the credential: set the token variable this forge expects (a github.com PAT is refused on git.msgmate.io)"
 	case http.StatusNotFound:
-		check.Fix = "routing points at the wrong forge, or the ticket number does not exist there"
+		// A private tracker answers 404 - not 401 - to a request that carries no
+		// credential, so an unset token looks exactly like a wrong forge here.
+		check.Fix = "the forge has no such ticket for this caller: the routing may point at the wrong forge, or the tracker is private and the probe carried no credential (set the token variable for this forge first)"
 	case http.StatusTooManyRequests:
 		check.Fix = "the forge rate-limited the probe; retry later"
 	default:
