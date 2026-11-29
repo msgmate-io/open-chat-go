@@ -101,13 +101,17 @@ const (
 	NetnsResolvConfDir = "/etc/netns"
 )
 
-// DefaultNetnsEgressHosts are the endpoints the credential flow of ci#497 and
-// `gh` need, probed from *inside* the namespace by the verification script so a
-// namespace that lost its egress is never mistaken for a working boundary.
+// DefaultNetnsEgressHosts are the endpoints the credential flow of ci#497,
+// `gh` and the automatic development loop of ci#1207 need, probed from *inside*
+// the namespace by the verification script so a namespace that lost its egress
+// is never mistaken for a working boundary. git.msgmate.io is the Forgejo host
+// that carries the open-chat-go-ci tickets and pull requests, so without it a
+// pooled namespace cannot clone, push or open PRs for the loop.
 var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",
+	"git.msgmate.io",
 }
 
 // Sentinel errors callers can match with errors.Is.

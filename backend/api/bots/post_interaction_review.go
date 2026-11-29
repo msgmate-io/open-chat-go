@@ -130,7 +130,7 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = forgeAPIBase()
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
@@ -139,34 +139,75 @@ func reviewsEndpoint(apiBase, repo string, number int) string {
 // request URL: an API URL is used as-is, a web URL is rebased onto the API host.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if strings.Contains(trimmed, "/api/v1/repos/") || strings.Contains(trimmed, "api.github.com/repos/") {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
+	}
+	if base == "" {
+		base = forgeAPIBase()
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// forgeAPIBase resolves the REST base of the forge the post actions talk to.
+// OPEN_CHAT_GITHUB_API_BASE overrides the public GitHub host; the automatic
+// development loop of ci#1207 points it at the Forgejo instance
+// (https://git.msgmate.io/api/v1).
+func forgeAPIBase() string {
+	if base := strings.TrimSuffix(strings.TrimSpace(os.Getenv(planImplementationGitHubAPIBaseEnv)), "/"); base != "" {
+		return base
+	}
+	return defaultForgeAPIBase
+}
+
+// repoFromPullURL extracts owner/repo from a forge web pull request URL. It
+// understands the GitHub (`https://github.com/{owner}/{repo}/pull/{n}`) and the
+// Forgejo/Gitea (`https://git.msgmate.io/{owner}/{repo}/pulls/{n}`) shapes, as
+// well as the API form (`.../api/v1/repos/{owner}/{repo}/pulls/{n}`) of both, so
+// a pull URL handed over by the ci#1207 loop resolves on either forge.
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
 		return ""
 	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
+	hasScheme := false
+	if idx := strings.Index(trimmed, "://"); idx >= 0 {
+		trimmed = trimmed[idx+3:]
+		hasScheme = true
+	}
+	parts := strings.Split(strings.Trim(trimmed, "/"), "/")
 	if len(parts) < 2 {
 		return ""
 	}
-	return parts[0] + "/" + parts[1]
+	// A leading host segment (scheme form, or a bare `host.tld/o/r` form) is not
+	// part of the repository slug.
+	if hasScheme || strings.Contains(parts[0], ".") || strings.Contains(parts[0], ":") {
+		if len(parts) < 3 {
+			return ""
+		}
+		parts = parts[1:]
+	}
+	// Drop the REST prefix the same host serves its API under: `/api/v1/` and
+	// `/repos/` for Forgejo/Gitea and api.github.com.
+	for len(parts) > 2 && (parts[0] == "api" || parts[0] == "v1" || parts[0] == "repos") {
+		if parts[0] == "api" && len(parts) > 3 && parts[1] == "v1" {
+			parts = parts[2:]
+			continue
+		}
+		parts = parts[1:]
+	}
+	if len(parts) < 2 {
+		return ""
+	}
+	owner, repo := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+	if owner == "" || repo == "" {
+		return ""
+	}
+	return owner + "/" + repo
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL
@@ -243,7 +284,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", forgeAcceptHeader)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {

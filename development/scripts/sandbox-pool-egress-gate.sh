@@ -42,8 +42,10 @@ TIMEOUT_MS="${SANDBOX_POOL_EGRESS_TIMEOUT_MS:-5000}"
 
 # The endpoints a pooled sandbox must reach to behave exactly like a dedicated
 # pod: cluster DNS plus the GitHub endpoints of the credential flow (ci#497) and
-# `gh`.
-DEFAULT_TARGETS="dns:kubernetes.default.svc.cluster.local,tcp:github.com:443,tcp:api.github.com:443,tcp:uploads.github.com:443"
+# `gh`, and the Forgejo host the automatic development loop of ci#1207 runs
+# against (git.msgmate.io) - a pool that cannot reach it cannot clone, push or
+# open pull requests on open-chat-go-ci issues.
+DEFAULT_TARGETS="dns:kubernetes.default.svc.cluster.local,tcp:github.com:443,tcp:api.github.com:443,tcp:uploads.github.com:443,tcp:git.msgmate.io:443"
 TARGETS="${SANDBOX_POOL_EGRESS_TARGETS:-$DEFAULT_TARGETS}"
 
 while [ "$#" -gt 0 ]; do
