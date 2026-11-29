@@ -224,6 +224,34 @@ note "     development/scripts/check_sandbox_go_offline_build.sh ."
 note "   it runs 'go build ./...' with GOPROXY=off / -mod=readonly / GOTOOLCHAIN=local"
 note "   and prints 'go: MISSING', 'go_work: MISSING' or 'go_build: OK|FAILED'."
 
+# ci#1207: the development loop of ci.msgmate.io runs against the Forgejo forge
+# at git.msgmate.io - tickets live in msgmate-io/open-chat-go-ci and code review
+# in msgmate-io/open-chat-go. An agent that can reach github.com but not the
+# forge cannot fetch its ticket, push a branch or open the pull request, and the
+# failure looks like an auth/HTTP error rather than a missing egress rule. The
+# probe therefore reports the forge as guidance (WARN) instead of flipping the
+# readiness exit code: a sandbox may legitimately be offline for local checks,
+# and PR CI stays the authoritative gate.
+note "== forge reachability (git.msgmate.io, ci#1207) =="
+forge_host="${OPENCHAT_FORGE_HOST:-git.msgmate.io}"
+forge_probe_url="${OPENCHAT_FORGE_PROBE_URL:-https://$forge_host/api/v1/version}"
+forge_probe=""
+if command -v curl >/dev/null 2>&1; then
+  forge_probe=$(curl -sS -m "${OPENCHAT_FORGE_PROBE_TIMEOUT:-8}" -o /dev/null \
+    -w '%{http_code}' "$forge_probe_url" 2>/dev/null || true)
+fi
+if [ "$forge_probe" = "200" ]; then
+  note "ok   $forge_host answers the Forgejo API ($forge_probe_url)"
+elif [ -n "$forge_probe" ] && [ "$forge_probe" != "000" ]; then
+  note "WARN $forge_host answered HTTP $forge_probe at $forge_probe_url"
+  note "     a non-200 answer usually means a missing/expired token, not a network gap:"
+  note "     the git integration bootstrap uses provider: forgejo with base_url https://$forge_host."
+else
+  note "WARN $forge_host is not reachable from this sandbox ($forge_probe_url)."
+  note "     Then do NOT improvise: report the gap and keep the change. 'git push' and the"
+  note "     typed forge tools cannot work without it; PR CI is still the authoritative gate."
+fi
+
 if [ "$status" -eq 0 ]; then
   note "== ready: local targeted Go checks can run =="
 else

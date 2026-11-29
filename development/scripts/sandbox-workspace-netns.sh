@@ -265,7 +265,7 @@ fi
 # verify: the acceptance criteria of ci#612, probed from inside the namespace.
 NS="$(namespace_name)"
 if [ -z "$EGRESS_HOSTS" ]; then
-  EGRESS_HOSTS=",github.com,api.github.com"
+  EGRESS_HOSTS=",github.com,api.github.com,git.msgmate.io"
 fi
 
 entries=""
