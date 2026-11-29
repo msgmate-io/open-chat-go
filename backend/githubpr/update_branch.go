@@ -145,10 +145,12 @@ var UpdateBranchToolSpec = ToolSpec{
 	},
 }
 
-// TokenFromEnv resolves the GitHub token the same way the rest of the backend
-// does, so the route needs no new secret plumbing.
+// TokenFromEnv resolves the token the same way the rest of the backend does, so
+// the route needs no new secret plumbing. The tracker token of the git
+// integration comes last so a Forgejo CI deployment works without a GitHub PAT
+// (ci#1207).
 func TokenFromEnv() string {
-	for _, key := range []string{"OPEN_CHAT_GITHUB_POST_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"} {
+	for _, key := range []string{"OPEN_CHAT_GITHUB_POST_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "OPEN_CHAT_GIT_TOKEN"} {
 		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
 			return value
 		}

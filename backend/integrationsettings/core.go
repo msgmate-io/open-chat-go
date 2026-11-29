@@ -70,6 +70,16 @@ var coreEnvDescriptions = map[string]string{
 	"OPEN_CHAT_SEAL_KEY":          "Key used to seal/encrypt stored secrets.",
 	"OPEN_CHAT_GITHUB_POST_TOKEN": "GitHub token used by the server for posting comments (CI bots).",
 	"OPEN_CHAT_DEPLOYMENT_TYPE":   "Explicit deployment type reported in the UI (managed/container/service/binary).",
+
+	// Forge selection for the CI loop's ticket/PR writes (ci#1207): the same
+	// typed tools serve a public GitHub deployment and a self-hosted Forgejo CI
+	// forge (git.msgmate.io).
+	"OPEN_CHAT_GIT_PROVIDER":    "Git forge used for CI tickets/PRs (github or forgejo; default github).",
+	"OPEN_CHAT_GIT_BASE_URL":    "Forge web base URL, eg https://git.msgmate.io (default https://github.com).",
+	"OPEN_CHAT_GIT_API_BASE":    "Forge REST API base override, eg https://git.msgmate.io/api/v1.",
+	"OPEN_CHAT_GIT_TOKEN":       "Forge token used for CI ticket comments and PR writes (falls back to the GitHub post token).",
+	"OPEN_CHAT_GITHUB_API_BASE": "Legacy alias for OPEN_CHAT_GIT_API_BASE.",
+	"OPEN_CHAT_GITHUB_REPO":     "Default owner/name the CI tools act on when the call names no repository.",
 }
 
 // coreBootstrapSectionForKey returns the bootstrap subsection for a synthetic
