@@ -108,6 +108,10 @@ var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",
+	// ci#1207: the Forgejo instance that hosts the CI tickets and the CI
+	// repository. A namespace that cannot reach it cannot run the automatic
+	// development loop, so it is part of the verified egress set.
+	"git.msgmate.io",
 }
 
 // Sentinel errors callers can match with errors.Is.

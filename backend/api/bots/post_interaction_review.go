@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -139,7 +140,9 @@ func reviewsEndpoint(apiBase, repo string, number int) string {
 // request URL: an API URL is used as-is, a web URL is rebased onto the API host.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if strings.Contains(trimmed, "api.github.com/repos/") || isForgeAPIURL(trimmed) {
+		// ci#1207: a Forgejo REST URL (git.msgmate.io/api/v1/repos/...)
+		// already is the API form of the pull request.
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
@@ -155,15 +158,55 @@ func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// isForgeAPIURL reports whether the URL is a Forgejo/Gitea REST URL.
+func isForgeAPIURL(raw string) bool {
+	marker := "/api/v1/repos/"
+	idx := strings.Index(raw, marker)
+	if idx < 0 {
+		return false
+	}
+	return strings.Count(strings.Trim(raw[idx+len(marker):], "/"), "/") >= 1
+}
+
+// repoFromPullURL extracts owner/repo from a GitHub or Forgejo web/API pull
+// request URL.
 func repoFromPullURL(rawURL string) string {
 	marker := "github.com/"
 	idx := strings.Index(rawURL, marker)
 	if idx < 0 {
-		return ""
+		// ci#1207: the automatic development loop runs against Forgejo, where
+		// pull request links arrive as
+		// https://git.msgmate.io/{owner}/{repo}/pulls/{n} (web) or
+		// https://git.msgmate.io/api/v1/repos/{owner}/{repo}/pulls/{n} (REST).
+		if forgeIdx := strings.Index(rawURL, "/api/v1/repos/"); forgeIdx >= 0 {
+			return slugFromSegments(strings.Split(strings.Trim(rawURL[forgeIdx+len("/api/v1/repos/"):], "/"), "/"))
+		}
+		parsed, err := url.Parse(rawURL)
+		if err != nil || parsed.Host == "" {
+			return ""
+		}
+		segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+		// Only treat the URL as a forge pull request link when it actually
+		// carries a pull segment; anything else keeps the historical behaviour
+		// of returning no repo.
+		hasPull := false
+		for _, segment := range segments {
+			if segment == "pull" || segment == "pulls" {
+				hasPull = true
+				break
+			}
+		}
+		if !hasPull {
+			return ""
+		}
+		return slugFromSegments(segments)
 	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
+	return slugFromSegments(strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/"))
+}
+
+// slugFromSegments joins the first two path segments into an owner/repo slug.
+func slugFromSegments(parts []string) string {
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
 		return ""
 	}
 	return parts[0] + "/" + parts[1]
@@ -209,9 +252,11 @@ func runPullRequestReview(action postActionPullRequestReview, replyText string) 
 	return submitPullRequestReview(token, action, replyText)
 }
 
-// submitPullRequestReview posts the review to GitHub.
+// submitPullRequestReview posts the review to the configured git forge.
 func submitPullRequestReview(token string, action postActionPullRequestReview, replyText string) error {
-	return submitPullRequestReviewTo("", token, action, replyText)
+	// ci#1207: default to the configured forge (OPEN_CHAT_GIT_API_BASE) so the
+	// review post action works against git.msgmate.io as well as GitHub.
+	return submitPullRequestReviewTo(gitAPIBase(), token, action, replyText)
 }
 
 // submitPullRequestReviewTo posts the review to GitHub, letting tests point the
@@ -243,7 +288,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", gitAcceptHeader())
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {

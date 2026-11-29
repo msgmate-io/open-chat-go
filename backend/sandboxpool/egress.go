@@ -104,6 +104,11 @@ var DefaultEgressTargets = []Target{
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+	// ci#1207: the CI/deployment forge behind ci.msgmate.io is git.msgmate.io
+	// (Forgejo). A pooled coding sandbox that cannot dial it cannot clone, push
+	// or drive `gh`-equivalent API calls against the tickets it is meant to work,
+	// so the forge is part of the baseline gate next to github.com.
+	{Name: "forge", Kind: KindTCP, Host: "git.msgmate.io", Port: 443},
 }
 
 // Sentinel errors callers can match with errors.Is.

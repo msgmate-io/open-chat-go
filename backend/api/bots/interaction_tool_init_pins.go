@@ -138,6 +138,12 @@ func repoAndNumberFromIssueURL(raw string) (string, string) {
 		return "", ""
 	}
 	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	// ci#1207: a Forgejo (git.msgmate.io) API URL carries the REST prefix
+	// /api/v1/repos/{owner}/{repo}/{...}; strip it so the CI tickets pinned by
+	// the git integration resolve to the same repo/number as a GitHub URL.
+	if len(parts) >= 3 && parts[0] == "api" && parts[2] == "repos" {
+		parts = parts[3:]
+	}
 	if len(parts) < 4 {
 		return "", ""
 	}

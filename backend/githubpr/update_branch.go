@@ -23,6 +23,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"backend/githublinks"
 )
 
 const (
@@ -187,6 +189,11 @@ func (c *Client) baseURL() string {
 		if base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/"); base != "" {
 			return base
 		}
+	}
+	// ci#1207: honour the configured forge REST base so the typed git tools work
+	// against git.msgmate.io (Forgejo) as well as github.com.
+	if base := githublinks.ForgeAPIBase(); base != "" {
+		return base
 	}
 	return DefaultBaseURL
 }

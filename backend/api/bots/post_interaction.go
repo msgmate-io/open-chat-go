@@ -253,7 +253,7 @@ func postGithubInteractionComment(action postActionGithubComment, replyText stri
 
 // postGithubIssueComment POSTs a comment body to the action's target.
 func postGithubIssueComment(token string, action postActionGithubComment, body string) error {
-	endpoint := strings.TrimSpace(commentTargetEndpoint(action, "https://api.github.com"))
+	endpoint := strings.TrimSpace(commentTargetEndpoint(action, gitAPIBase()))
 	if endpoint == "" {
 		return fmt.Errorf("no github target endpoint could be derived from the post action")
 	}
@@ -266,7 +266,7 @@ func postGithubIssueComment(token string, action postActionGithubComment, body s
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", gitAcceptHeader())
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -314,7 +314,7 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", gitAcceptHeader())
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -526,14 +526,36 @@ func titleCarriesWipMarker(title, marker string) bool {
 	return strings.Contains(strings.ToLower(title), strings.ToLower(marker))
 }
 
-// planImplementationGitHubAPIBase is the GitHub API host used to resolve an
-// issue title; OPEN_CHAT_GITHUB_API_BASE overrides it (tests point it at a local
-// server).
-func planImplementationGitHubAPIBase() string {
-	if base := strings.TrimRight(strings.TrimSpace(os.Getenv(planImplementationGitHubAPIBaseEnv)), "/"); base != "" {
-		return base
+// gitAcceptHeader is the Accept header used by the tracker REST calls. Forgejo
+// rejects/ignores GitHub's vendor media type, so a Forgejo deployment gets plain
+// JSON (ci#1207).
+func gitAcceptHeader() string {
+	if githublinks.ProviderForgejoFor(githublinks.Provider()) {
+		return "application/json"
 	}
-	return "https://api.github.com"
+	return "application/vnd.github+json"
+}
+
+// gitAPIBaseEnv overrides the git forge REST base used by the post-action
+// executor (ci#1207). The automatic development loop runs against the Forgejo
+// instance behind ci.msgmate.io (git.msgmate.io), so the tracker REST calls must
+// follow the configured forge instead of always hitting api.github.com.
+const gitAPIBaseEnv = githublinks.EnvGitAPIBase
+
+// gitAPIBase resolves the tracker REST base: OPEN_CHAT_GIT_API_BASE wins, then
+// OPEN_CHAT_GIT_WEB_BASE (+ OPEN_CHAT_GIT_PROVIDER), then the historical
+// OPEN_CHAT_GITHUB_API_BASE (kept so existing deployments keep working), then
+// GitHub. A forge web base is normalized onto its REST base, so
+// `https://git.msgmate.io` becomes `https://git.msgmate.io/api/v1`.
+func gitAPIBase() string {
+	return githublinks.ForgeAPIBase()
+}
+
+// planImplementationGitHubAPIBase is the tracker API host used to resolve an
+// issue title; OPEN_CHAT_GITHUB_API_BASE overrides it (tests point it at a local
+// server) and OPEN_CHAT_GIT_API_BASE points it at another forge (ci#1207).
+func planImplementationGitHubAPIBase() string {
+	return gitAPIBase()
 }
 
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
@@ -564,7 +586,7 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", gitAcceptHeader())
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
 		return "", err
