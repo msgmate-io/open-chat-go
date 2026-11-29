@@ -256,6 +256,35 @@ func TestSplitForgeOwnerRouting(t *testing.T) {
 			t.Fatalf("APIBaseForRepo() = %q, want api.github.com", got)
 		}
 	})
+
+	// The tracker itself may move to the Forgejo instance while keeping the
+	// msgmate-io owner, so a full ticket URL has to win over the owner split
+	// (ci#1207).
+	t.Run("full forgejo url beats the owner split", func(t *testing.T) {
+		t.Setenv(EnvGitProvider, ProviderForgejo)
+		t.Setenv(EnvGitWebBase, "https://git.msgmate.io")
+		for _, name := range []string{EnvGitAPIBase, EnvGitHubAPIBase, EnvGitForgejoOwners} {
+			t.Setenv(name, "")
+		}
+		tracker := "https://git.msgmate.io/msgmate-io/open-chat-go-ci"
+		if got := APIBaseForRepo(tracker); got != "https://git.msgmate.io/api/v1" {
+			t.Fatalf("APIBaseForRepo(%q) = %q", tracker, got)
+		}
+		if got := WebBaseForRepo("https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207"); got != "https://git.msgmate.io" {
+			t.Fatalf("WebBaseForRepo() = %q", got)
+		}
+		if got := ProviderForRepo(tracker); got != ProviderForgejo {
+			t.Fatalf("ProviderForRepo() = %q", got)
+		}
+		// The bare owner reference keeps the split default: github.com.
+		if got := ProviderForRepo("msgmate-io/open-chat-go-ci"); got != ProviderGitHub {
+			t.Fatalf("ProviderForRepo(bare) = %q, want github", got)
+		}
+		// An explicit github.com URL is never routed to the Forgejo instance.
+		if got := ProviderForRepo("https://github.com/msgmate-io/open-chat-go-ci"); got != ProviderGitHub {
+			t.Fatalf("ProviderForRepo(github url) = %q", got)
+		}
+	})
 }
 
 func TestProviderForEndpoint(t *testing.T) {

@@ -218,17 +218,69 @@ func ownerOf(repo string) string {
 	return ""
 }
 
+// forgeHostOf extracts the lower-cased host of a full repository URL. A bare
+// "owner/name" reference has no host and returns "".
+func forgeHostOf(repo string) string {
+	ref := strings.TrimSpace(repo)
+	if ref == "" || !strings.Contains(ref, "://") {
+		return ""
+	}
+	parsed, err := url.Parse(ref)
+	if err != nil || parsed == nil || parsed.Host == "" {
+		return ""
+	}
+	return strings.ToLower(parsed.Hostname())
+}
+
+// hostOnForgejo reports whether a host belongs to the configured Forgejo
+// instance. A deployment that has not configured a web/API base, and a host that
+// is not named after the configured base, fall back to the GitHub hosts so
+// nothing is routed to a forge that was never configured.
+func hostOnForgejo(host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return false
+	}
+	for _, base := range []string{ForgeWebBase(), ForgeAPIBase()} {
+		parsed, err := url.Parse(strings.TrimSpace(base))
+		if err != nil || parsed == nil || parsed.Host == "" {
+			continue
+		}
+		if forged := strings.ToLower(parsed.Hostname()); forged != "" && forged != gitHubWebHost && forged != gitHubAPIHost && forged == host {
+			return true
+		}
+	}
+	return false
+}
+
 // RepoOnForgejo reports whether repositories of that owner live on the Forgejo
 // host. It is false for every owner when Forgejo is not the configured provider.
 func RepoOnForgejo(repo string) bool {
 	if !ProviderForgejoFor(Provider()) {
 		return false
 	}
-	owners := ForgejoOwners()
-	if owners == nil {
-		return true
+	// A full URL names its forge explicitly, so a recognized host wins over the
+	// owner split (ci#1207): the ticket tracker moved to
+	// https://git.msgmate.io/msgmate-io/open-chat-go-ci, whose owner also exists
+	// on github.com, so only the host can decide which forge serves the
+	// reference. Unknown hosts fall through to the owner rule below so proxies
+	// and test servers keep working.
+	if owners := ForgejoOwners(); owners != nil {
+		if host := forgeHostOf(repo); host != "" {
+			if hostOnForgejo(host) {
+				return true
+			}
+			if host == gitHubWebHost || host == gitHubAPIHost {
+				return false
+			}
+		}
+		return ownerInList(ownerOf(repo), owners)
 	}
-	owner := ownerOf(repo)
+	return true
+}
+
+// ownerInList reports whether the owner appears in the configured owner list.
+func ownerInList(owner string, owners []string) bool {
 	if owner == "" {
 		return true
 	}
