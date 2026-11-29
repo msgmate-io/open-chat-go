@@ -27,6 +27,12 @@ func HumanURL(raw string) string {
 	if trimmed == "" {
 		return ""
 	}
+	// Self-hosted Forgejo/Gitea trackers (ci#1207, eg git.msgmate.io) serve
+	// their REST API on the web host under /api/v1, so their API URLs map back
+	// to a clickable web URL there.
+	if human := selfHostedHumanURL(trimmed); human != trimmed {
+		return human
+	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed == nil {
 		return trimmed
