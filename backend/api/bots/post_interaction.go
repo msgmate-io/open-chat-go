@@ -337,6 +337,15 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 		issue = strings.TrimSpace(*action.Issue)
 	}
 	if issue != "" {
+		// A self-hosted Gitea/Forgejo (ci#1207, git.msgmate.io) issue URL may be
+		// relayed in its human-browsable form. Its REST API lives under
+		// /api/v1/repos/{owner}/{repo}/issues/{n}, so the comment collection must
+		// be derived rather than blindly appended.
+		if !githublinks.IsForgeAPIURL(issue) {
+			if endpoint, ok := githublinks.ForgeIssueCommentEndpoint(issue); ok {
+				return endpoint
+			}
+		}
 		return strings.TrimSuffix(issue, "/") + "/comments"
 	}
 	if strings.TrimSpace(action.Repo) == "" || action.Number == 0 {
