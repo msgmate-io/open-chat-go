@@ -31,12 +31,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/githublinks"
 )
 
 const (
-	// defaultGitHubAPIBase is the public GitHub REST API. The stub tests point
-	// the tool elsewhere through init["github_api_base"].
-	defaultGitHubAPIBase = "https://api.github.com"
 	// githubTrunkBranch is the branch this repo develops on; a retarget away
 	// from it needs allow_base_retarget.
 	githubTrunkBranch = "dev"
@@ -46,6 +45,14 @@ const (
 	// the turn; the env fallbacks are the same ones the bot post-actions use.
 	githubTokenInitKey = "github_token"
 )
+
+// defaultGitHubAPIBase resolves the REST API base of the configured git host.
+// It is api.github.com unless OPEN_CHAT_GIT_API_BASE points the loop at a
+// self-hosted Forgejo instance (ci#1207); Forgejo serves the same
+// /repos/{o}/{r}/pulls and /repos/{o}/{r}/issues shapes under /api/v1.
+func defaultGitHubAPIBase() string {
+	return githublinks.APIBase()
+}
 
 // githubTokenEnvNames is the fallback order for a GitHub token: the coder's
 // post-action PAT first, then the sandbox-exported tokens.
@@ -109,7 +116,7 @@ var GitHubPREditToolDef = ToolDefinition{
 		}
 		apiBase := strings.TrimSpace(githubStringFromInit(init, "github_api_base"))
 		if apiBase == "" {
-			apiBase = defaultGitHubAPIBase
+			apiBase = defaultGitHubAPIBase()
 		}
 		result, err := runGitHubPREdit(newAPIHTTPClient(), apiBase, token, in)
 		if err != nil {

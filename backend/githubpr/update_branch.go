@@ -23,6 +23,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"backend/githublinks"
 )
 
 const (
@@ -188,7 +190,10 @@ func (c *Client) baseURL() string {
 			return base
 		}
 	}
-	return DefaultBaseURL
+	// githublinks.APIBase honours OPEN_CHAT_GIT_API_BASE so the development
+	// loop can drive a self-hosted Forgejo instance (git.msgmate.io, ci#1207)
+	// and still defaults to the public GitHub REST API.
+	return githublinks.APIBase()
 }
 
 func (c *Client) token() string {

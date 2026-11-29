@@ -52,6 +52,43 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+### Pointing the development loop at a self-hosted git host (ci#1207)
+
+The automatic development loop (issue intake, coding agents, PR targeting,
+post-action comments) used to assume public GitHub in four separate places.
+`backend/githublinks` now resolves the git host once, so a deployment can drive
+the Forgejo instance at `git.msgmate.io` - and the `open-chat-go-ci` issue
+tracker that lives there - with two environment variables:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `OPEN_CHAT_GIT_API_BASE` | REST API base the loop writes to; Forgejo serves the same `/repos/{o}/{r}/issues` and `/pulls` shapes under `/api/v1` | `https://api.github.com` |
+| `OPEN_CHAT_GIT_WEB_BASE` | web base used to turn API URLs back into human links | derived from the API base, else `https://github.com` |
+
+What honours them today:
+
+- `githubpr.Client` (`github_pr_update_branch`) and the `github_pr_edit`
+  typed tool default their base URL to `githublinks.APIBase()`, so a PR write
+  on `git.msgmate.io` is addressed to `https://git.msgmate.io/api/v1`.
+- The bot post-action comment endpoints (`backend/api/bots`) post reviews and
+  comments to `githublinks.APIBase()` and derive `owner/repo` from both GitHub
+  and Forgejo URLs (`githublinks.ParseRepoURL`).
+- `sandboxpool.NewGate` and the sandbox netns allow list append
+  `githublinks.GitHosts()` to the egress allow list, so a coding sandbox can
+  reach the host for git-over-HTTPS, the REST API and the web UI without a
+  per-host override. With neither variable set the list stays public GitHub, so
+  the hosted default is unchanged.
+
+Sanity check after setting the variables:
+
+```bash
+docker compose run --rm backend ash -c 'OPEN_CHAT_GIT_API_BASE=https://git.msgmate.io/api/v1 go test ./githublinks/...'
+```
+
+Tickets in `open-chat-go-ci` still need the `Closes msgmate-io/open-chat-go-ci#<n>`
+line in every PR body; the merge-gate rule is about the ticket text, not about
+which host resolves it.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
