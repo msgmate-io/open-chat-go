@@ -59,4 +59,12 @@ status=$?
 set -e
 [ "$status" -ne 0 ] || fail "readiness check exited 0 without a tracker identity"
 
+# --- 3. the gate is wired into PR CI ---------------------------------------
+# A self-test nobody runs proves nothing: the workflow has to invoke it, so a
+# rollout cannot quietly lose the readiness signal again.
+WORKFLOW="$REPO_ROOT/.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml"
+[ -f "$WORKFLOW" ] || fail "PR CI workflow is missing: $WORKFLOW"
+grep -q 'test_forgejo_loop_readiness.sh' "$WORKFLOW" ||
+	fail "PR CI workflow does not run test_forgejo_loop_readiness.sh"
+
 printf 'ok: check-forgejo-loop-readiness self-test passed\n'

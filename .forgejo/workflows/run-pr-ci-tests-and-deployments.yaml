@@ -3350,6 +3350,18 @@ jobs:
           set -euo pipefail
           bash development/scripts/tests/test_sandbox_pool_egress_gate.sh
 
+      # ci#1207: the automatic development loop files its tickets AND its pull
+      # requests on the self-hosted Forgejo (git.msgmate.io), so the
+      # "can the loop work?" readiness check and the tracker URL/token mapping
+      # are load-bearing. Pin the readiness script contract hermetically (api
+      # root derivation from OPEN_CHAT_TRACKER_API_BASE, loud failure without a
+      # tracker identity, and no token value ever printed) so a rollout can
+      # rely on its exit code.
+      - name: Forgejo tracker loop readiness unit tests
+        run: |
+          set -euo pipefail
+          bash development/scripts/tests/test_forgejo_loop_readiness.sh
+
       # ci#745: every PR-CI progress-comment step must address an explicit,
       # non-empty repository/PR target and must skip (instead of 404-looping)
       # when that target is empty. Pins the workflow wiring; the helper's
