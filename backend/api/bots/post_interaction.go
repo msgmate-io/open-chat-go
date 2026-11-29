@@ -252,9 +252,9 @@ func composePostCommentBody(action postActionGithubComment, replyText, defaultHe
 
 // postGithubInteractionComment posts the composed comment to GitHub.
 func postGithubInteractionComment(action postActionGithubComment, replyText string) error {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token := resolveTrackerToken(commentTargetEndpoint(action, ""))
 	if token == "" {
-		return fmt.Errorf("%s is not configured; skipping github post action", postGithubTokenEnv)
+		return fmt.Errorf("%s is not configured; skipping github post action", postTokenEnvHelp())
 	}
 	body := composePostCommentBody(action, replyText, postActionDefaultReportHeader)
 	return postGithubIssueComment(token, action, body)
@@ -390,6 +390,41 @@ func trackerAPIBaseFromEnv() string {
 	return strings.TrimSuffix(strings.TrimSpace(os.Getenv(postTrackerAPIBaseEnv)), "/")
 }
 
+// postTrackerTokenNames are the variables that may carry the identity of the
+// self-hosted tracker bot, in priority order (ci#1207).
+var postTrackerTokenNames = []string{"OPEN_CHAT_TRACKER_TOKEN", "FORGEJO_TOKEN", "GITEA_TOKEN"}
+
+// postTokenEnvHelp names the variables a deployment can set to give the loop a
+// tracker identity, so an unconfigured run says what to configure.
+func postTokenEnvHelp() string {
+	return postGithubTokenEnv + "/" + strings.Join(postTrackerTokenNames, "/")
+}
+
+// resolveTrackerToken returns the bearer token for the tracker an endpoint
+// lives on. A GitHub endpoint keeps using OPEN_CHAT_GITHUB_POST_TOKEN exactly as
+// before; a self-hosted Forgejo/Gitea endpoint prefers the tracker identity and
+// only falls back to the GitHub token, so a deployment that reuses one bot
+// identity keeps working.
+func resolveTrackerToken(endpoint string) string {
+	trackerToken := ""
+	for _, name := range postTrackerTokenNames {
+		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+			trackerToken = value
+			break
+		}
+	}
+	githubToken := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	if base := githublinks.TrackerAPIBase(strings.TrimSpace(endpoint)); base != "" && base != gitHubAPIDefaultBase {
+		if trackerToken != "" {
+			return trackerToken
+		}
+	}
+	if githubToken != "" {
+		return githubToken
+	}
+	return trackerToken
+}
+
 // trackerAcceptHeader returns the Accept header matching the API the endpoint
 // lives on: GitHub keeps its versioned media type, a self-hosted Forgejo/Gitea
 // endpoint (ci#1207) gets plain JSON.
@@ -455,10 +490,10 @@ func runPlanAutoImplement(db *gorm.DB, queueClient *asynq.Client, queueInspector
 	if strings.TrimSpace(action.Bot) == "" {
 		return fmt.Errorf("plan_auto_implement action has no bot configured")
 	}
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token := resolveTrackerToken(planImplementationGitHubAPIBase())
 	var commentErr error
 	if token == "" {
-		commentErr = fmt.Errorf("%s is not configured; skipping plan comment post action", postGithubTokenEnv)
+		commentErr = fmt.Errorf("%s is not configured; skipping plan comment post action", postTokenEnvHelp())
 	} else {
 		commentErr = postPlanAutoImplementCommentTo("", token, action, replyText)
 	}
@@ -592,16 +627,16 @@ func planImplementationGitHubAPIBase() string {
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
 // the existing post token, on the tracker the action's issue URL points at.
 func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (string, error) {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
-	if token == "" {
-		return "", fmt.Errorf("%s is not configured", postGithubTokenEnv)
-	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	base := planImplementationGitHubAPIBase()
 	if action.Issue != nil {
 		if fromURL := githublinks.TrackerAPIBase(strings.TrimSpace(*action.Issue)); fromURL != "" {
 			base = fromURL
 		}
+	}
+	token := resolveTrackerToken(base)
+	if token == "" {
+		return "", fmt.Errorf("%s is not configured", postTokenEnvHelp())
 	}
 	return fetchIssueTitleTo(base, token, repo, action.Number)
 }

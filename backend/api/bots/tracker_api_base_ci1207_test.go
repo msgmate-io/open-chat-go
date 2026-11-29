@@ -67,3 +67,70 @@ func TestTrackerAPIBaseResolvesForgejo(t *testing.T) {
 		}
 	})
 }
+
+// TestResolveTrackerToken covers the identity half of ci#1207: the self-hosted
+// Forgejo uses its own bot token, while a GitHub endpoint keeps using
+// OPEN_CHAT_GITHUB_POST_TOKEN exactly as before. A deployment that reuses a
+// single identity (only the GitHub token set) must still work against either
+// tracker.
+func TestResolveTrackerToken(t *testing.T) {
+	const (
+		githubToken = "github-token-value"
+		trackerTok  = "tracker-token-value"
+		forgejoTok  = "forgejo-token-value"
+	)
+	githubEndpoint := gitHubAPIDefaultBase + "/repos/msgmate-io/open-chat-go-ci/issues/1207/comments"
+	forgejoEndpoint := "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207/comments"
+
+	clear := func(t *testing.T) {
+		t.Helper()
+		t.Setenv(postGithubTokenEnv, "")
+		t.Setenv("OPEN_CHAT_TRACKER_TOKEN", "")
+		t.Setenv("FORGEJO_TOKEN", "")
+		t.Setenv("GITEA_TOKEN", "")
+	}
+
+	t.Run("forgejo endpoint prefers the tracker identity", func(t *testing.T) {
+		clear(t)
+		t.Setenv(postGithubTokenEnv, githubToken)
+		t.Setenv("OPEN_CHAT_TRACKER_TOKEN", trackerTok)
+		if got := resolveTrackerToken(forgejoEndpoint); got != trackerTok {
+			t.Fatalf("resolveTrackerToken(forgejo) = %q, want the tracker token", got)
+		}
+	})
+
+	t.Run("forgejo endpoint falls back to the forgejo variable", func(t *testing.T) {
+		clear(t)
+		t.Setenv("FORGEJO_TOKEN", forgejoTok)
+		if got := resolveTrackerToken(forgejoEndpoint); got != forgejoTok {
+			t.Fatalf("resolveTrackerToken(forgejo) = %q, want FORGEJO_TOKEN", got)
+		}
+	})
+
+	t.Run("forgejo endpoint falls back to the github token", func(t *testing.T) {
+		clear(t)
+		t.Setenv(postGithubTokenEnv, githubToken)
+		if got := resolveTrackerToken(forgejoEndpoint); got != githubToken {
+			t.Fatalf("resolveTrackerToken(forgejo) = %q, want the github token fallback", got)
+		}
+	})
+
+	t.Run("github endpoint keeps the github token", func(t *testing.T) {
+		clear(t)
+		t.Setenv(postGithubTokenEnv, githubToken)
+		t.Setenv("OPEN_CHAT_TRACKER_TOKEN", trackerTok)
+		if got := resolveTrackerToken(githubEndpoint); got != githubToken {
+			t.Fatalf("resolveTrackerToken(github) = %q, want the github token", got)
+		}
+	})
+
+	t.Run("no identity configured", func(t *testing.T) {
+		clear(t)
+		if got := resolveTrackerToken(forgejoEndpoint); got != "" {
+			t.Fatalf("resolveTrackerToken() = %q, want empty", got)
+		}
+		if help := postTokenEnvHelp(); help == "" {
+			t.Fatal("postTokenEnvHelp() must name the configurable variables")
+		}
+	})
+}

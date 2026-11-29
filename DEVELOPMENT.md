@@ -79,6 +79,12 @@ A Forgejo token is used the same way the GitHub one is (`Authorization: Bearer`)
 so the deployment only needs the tracker base plus the Forgejo token of the bot
 identity that is allowed to comment on the tracker.
 
+`development/scripts/check-forgejo-loop-readiness.sh` proves a deployment is
+wired up correctly: it resolves the API root, probes `<api>/version` and the
+ticket repository, checks that a tracker identity is configured (and never
+prints it) and re-uses the pool egress gate to confirm a sandbox can reach the
+Forgejo. It exits non-zero while the loop cannot work, so it can gate a rollout.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so

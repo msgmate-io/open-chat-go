@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 
 	"backend/githublinks"
@@ -202,9 +201,9 @@ func pullNumber(raw *string) int {
 
 // runPullRequestReview submits the finished interaction as a pull request review.
 func runPullRequestReview(action postActionPullRequestReview, replyText string) error {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token := resolveTrackerToken(reviewTargetEndpoint(action, ""))
 	if token == "" {
-		return fmt.Errorf("%s is not configured; skipping pull request review post action", postGithubTokenEnv)
+		return fmt.Errorf("%s is not configured; skipping pull request review post action", postTokenEnvHelp())
 	}
 	return submitPullRequestReview(token, action, replyText)
 }
