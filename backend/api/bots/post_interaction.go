@@ -15,6 +15,7 @@ import (
 	"backend/database"
 	"backend/githublinks"
 	"backend/logging"
+	"backend/trackerhost"
 
 	"github.com/hibiken/asynq"
 	"gorm.io/gorm"
@@ -37,6 +38,11 @@ const (
 	// postGithubTokenEnv must hold a GitHub PAT able to comment on the target
 	// repositories (same credential opencode's executor uses).
 	postGithubTokenEnv = "OPEN_CHAT_GITHUB_POST_TOKEN"
+	// postTrackerTokenEnv is the ci#1207 fallback PAT for the Forgejo tracker at
+	// git.msgmate.io: when the loop's tickets live there, the GitHub token does
+	// not authenticate and every write-back was rejected. The GitHub env wins so
+	// an existing deployment keeps its credential.
+	postTrackerTokenEnv = "OPEN_CHAT_TRACKER_POST_TOKEN"
 	// postGithubCommentTimeout bounds each GitHub API call.
 	postGithubCommentTimeout = 30 * time.Second
 	// postGithubMaxCommentBody caps the comment body.
@@ -54,9 +60,9 @@ const (
 	// implementation dispatch, every other issue is dispatched autonomously once
 	// the plan has been posted.
 	planImplementationWIPTitleMarker = "[WIP]"
-	// planImplementationGitHubAPIBaseEnv overrides the GitHub API host used to
+	// planImplementationGitHubAPIBaseEnv overrides the tracker API host used to
 	// resolve the triggering issue's title (tests point it at a local server).
-	planImplementationGitHubAPIBaseEnv = "OPEN_CHAT_GITHUB_API_BASE"
+	planImplementationGitHubAPIBaseEnv = trackerhost.EnvLegacyAPIBase
 
 	postActionDefaultReportHeader    = "<!-- open-chat-post-interaction -->\n## Open-Chat interaction report"
 	postActionPlanImplementHeader    = "<!-- open-chat-post-interaction -->\n## Implementation plan"
@@ -241,19 +247,46 @@ func composePostCommentBody(action postActionGithubComment, replyText, defaultHe
 	return body
 }
 
-// postGithubInteractionComment posts the composed comment to GitHub.
+// postGithubInteractionComment posts the composed comment to the tracker.
 func postGithubInteractionComment(action postActionGithubComment, replyText string) error {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token := postTrackerToken()
 	if token == "" {
-		return fmt.Errorf("%s is not configured; skipping github post action", postGithubTokenEnv)
+		return fmt.Errorf("%s is not configured; skipping github post action", postTrackerTokenEnv)
 	}
 	body := composePostCommentBody(action, replyText, postActionDefaultReportHeader)
 	return postGithubIssueComment(token, action, body)
 }
 
+// postTrackerToken resolves the credential the post actions write back with. The
+// GitHub env keeps precedence so an existing deployment is unaffected; the
+// tracker env is the ci#1207 fallback for the Forgejo instance.
+func postTrackerToken() string {
+	if token := strings.TrimSpace(os.Getenv(postGithubTokenEnv)); token != "" {
+		return token
+	}
+	return strings.TrimSpace(os.Getenv(postTrackerTokenEnv))
+}
+
+// trackerAPIBase returns the API base the post actions write back to. An
+// explicit OPEN_CHAT_TRACKER_API_BASE / OPEN_CHAT_GITHUB_API_BASE wins,
+// otherwise the GitHub API host is used, so pointing the loop at
+// https://git.msgmate.io/api/v1 routes every write-back to the ci tickets.
+func trackerAPIBase() string {
+	return trackerhost.APIBase()
+}
+
+// trackerAcceptHeader returns the Accept header the tracker's REST API expects.
+// GitHub keeps its versioned media type; Forgejo answers plain JSON.
+func trackerAcceptHeader(endpoint string) string {
+	if trackerhost.IsForgejo(endpoint) {
+		return "application/json"
+	}
+	return "application/vnd.github+json"
+}
+
 // postGithubIssueComment POSTs a comment body to the action's target.
 func postGithubIssueComment(token string, action postActionGithubComment, body string) error {
-	endpoint := strings.TrimSpace(commentTargetEndpoint(action, "https://api.github.com"))
+	endpoint := strings.TrimSpace(commentTargetEndpoint(action, trackerAPIBase()))
 	if endpoint == "" {
 		return fmt.Errorf("no github target endpoint could be derived from the post action")
 	}
@@ -265,8 +298,8 @@ func postGithubIssueComment(token string, action postActionGithubComment, body s
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	trackerhost.SetAuth(req, token)
+	req.Header.Set("Accept", trackerAcceptHeader(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -313,8 +346,8 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	trackerhost.SetAuth(req, token)
+	req.Header.Set("Accept", trackerAcceptHeader(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -337,16 +370,27 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 		issue = strings.TrimSpace(*action.Issue)
 	}
 	if issue != "" {
-		return strings.TrimSuffix(issue, "/") + "/comments"
+		trimmed := strings.TrimSuffix(issue, "/")
+		// An API-form issue URL (GitHub's /repos/... or Forgejo's
+		// /api/v1/repos/...) is already an endpoint: only the collection suffix is
+		// missing. A human web URL is rebased onto the tracker API instead, so a
+		// ticket url copy-pasted from git.msgmate.io still posts a comment.
+		if strings.Contains(trimmed, "/repos/") {
+			if strings.HasSuffix(trimmed, "/comments") {
+				return trimmed
+			}
+			return trimmed + "/comments"
+		}
+		if endpoint := trackerhost.IssueCommentsEndpointFromURL(trimmed, base); endpoint != "" {
+			return endpoint
+		}
+		return trimmed + "/comments"
 	}
 	if strings.TrimSpace(action.Repo) == "" || action.Number == 0 {
 		return ""
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
-	if base == "" {
-		base = "https://api.github.com"
-	}
-	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, action.Number)
+	return trackerhost.IssueCommentsEndpoint(base, repo, action.Number)
 }
 
 // postActionsAlreadyRan reports whether the interaction's post-actions were
@@ -404,10 +448,10 @@ func runPlanAutoImplement(db *gorm.DB, queueClient *asynq.Client, queueInspector
 	if strings.TrimSpace(action.Bot) == "" {
 		return fmt.Errorf("plan_auto_implement action has no bot configured")
 	}
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token := postTrackerToken()
 	var commentErr error
 	if token == "" {
-		commentErr = fmt.Errorf("%s is not configured; skipping plan comment post action", postGithubTokenEnv)
+		commentErr = fmt.Errorf("%s is not configured; skipping plan comment post action", postTrackerTokenEnv)
 	} else {
 		commentErr = postPlanAutoImplementCommentTo("", token, action, replyText)
 	}
@@ -526,22 +570,23 @@ func titleCarriesWipMarker(title, marker string) bool {
 	return strings.Contains(strings.ToLower(title), strings.ToLower(marker))
 }
 
-// planImplementationGitHubAPIBase is the GitHub API host used to resolve an
-// issue title; OPEN_CHAT_GITHUB_API_BASE overrides it (tests point it at a local
-// server).
+// planImplementationGitHubAPIBase is the tracker API base used to resolve an
+// issue title. OPEN_CHAT_TRACKER_API_BASE (or its pre-ci#1207 alias
+// OPEN_CHAT_GITHUB_API_BASE) overrides it, so the loop can resolve titles from
+// the Forgejo tickets at git.msgmate.io; tests point it at a local server.
 func planImplementationGitHubAPIBase() string {
 	if base := strings.TrimRight(strings.TrimSpace(os.Getenv(planImplementationGitHubAPIBaseEnv)), "/"); base != "" {
-		return base
+		return trackerhost.NormalizeAPIBase(base)
 	}
-	return "https://api.github.com"
+	return trackerAPIBase()
 }
 
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
 // the existing post token.
 func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (string, error) {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token := postTrackerToken()
 	if token == "" {
-		return "", fmt.Errorf("%s is not configured", postGithubTokenEnv)
+		return "", fmt.Errorf("%s is not configured", postTrackerTokenEnv)
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	return fetchIssueTitleTo(planImplementationGitHubAPIBase(), token, repo, action.Number)
@@ -554,24 +599,23 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	if repo == "" || number <= 0 {
 		return "", fmt.Errorf("no repository/number to resolve an issue title from")
 	}
-	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
-	if base == "" {
-		base = "https://api.github.com"
+	endpoint := trackerhost.IssueEndpoint(apiBase, repo, number)
+	if endpoint == "" {
+		return "", fmt.Errorf("no tracker endpoint could be derived for %s#%d", repo, number)
 	}
-	endpoint := fmt.Sprintf("%s/repos/%s/issues/%d", base, repo, number)
 	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	trackerhost.SetAuth(req, token)
+	req.Header.Set("Accept", trackerAcceptHeader(endpoint))
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("github api returned status %d fetching the issue title", resp.StatusCode)
+		return "", fmt.Errorf("tracker api returned status %d fetching the issue title", resp.StatusCode)
 	}
 	payload := struct {
 		Title string `json:"title"`
@@ -581,7 +625,7 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	}
 	title := strings.TrimSpace(payload.Title)
 	if title == "" {
-		return "", fmt.Errorf("github returned an empty title for %s#%d", repo, number)
+		return "", fmt.Errorf("tracker returned an empty title for %s#%d", repo, number)
 	}
 	return title, nil
 }
