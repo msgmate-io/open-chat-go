@@ -15,6 +15,7 @@ import (
 	"backend/database"
 	"backend/githublinks"
 	"backend/logging"
+	"backend/ticketcontinuity"
 
 	"github.com/hibiken/asynq"
 	"gorm.io/gorm"
@@ -647,6 +648,34 @@ func interactionHumanOwner(db *gorm.DB, chatUUID string) (*database.User, error)
 	return nil, fmt.Errorf("chat %s has no human owner to dispatch the implementation interaction", chatUUID)
 }
 
+// planImplementationTicketRef resolves the tracker ticket a plan_auto_implement
+// dispatch serves, so the ci#1207 continuity instruction can name it. The
+// dispatch payload carries either the issue URL (Forgejo on git.msgmate.io or the
+// GitHub mirror) or just owner/repo plus the number; both are accepted and an
+// unresolvable payload yields an invalid reference, which suppresses the
+// instruction instead of emitting a wrong ticket.
+func planImplementationTicketRef(action postActionPlanAutoImplement) ticketcontinuity.Ref {
+	if action.Issue != nil {
+		if ref, ok := ticketcontinuity.RefFromIssueURL(strings.TrimSpace(*action.Issue)); ok {
+			return ref
+		}
+	}
+	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
+	owner, name, found := strings.Cut(repo, "/")
+	if !found || action.Number <= 0 {
+		return ticketcontinuity.Ref{}
+	}
+	ref := ticketcontinuity.Ref{
+		Owner:  strings.TrimSpace(owner),
+		Repo:   strings.TrimSpace(name),
+		Number: action.Number,
+	}
+	if !ref.Valid() {
+		return ticketcontinuity.Ref{}
+	}
+	return ref
+}
+
 // buildPlanImplementationPrompt renders the coding-agent prompt for the plan.
 // The `requireConfirmation` flag reflects the ci#1028 gate: a plan posted for a
 // non-`[WIP]` issue is approved for autonomous continuation, while an explicit
@@ -658,6 +687,12 @@ func buildPlanImplementationPrompt(action postActionPlanAutoImplement, replyText
 	b.WriteString("Your durable playbook is part of your agent definition (system_prompt); follow it.\n")
 	b.WriteString("Implement the plan fully on a separate PR with ALL applicable CI labels, then\n")
 	b.WriteString("post a follow-up comment in the issue thread summarizing what you did.\n\n")
+	// ci#1207: one branch per ticket. The loop must continue the pull request an
+	// earlier dispatch already opened instead of starting another parallel one.
+	if instruction := ticketcontinuity.Instruction(planImplementationTicketRef(action)); instruction != "" {
+		b.WriteString(instruction)
+		b.WriteString("\n")
+	}
 	b.WriteString("Approval state (ci#1028):\n")
 	if requireConfirmation {
 		b.WriteString("- This dispatch is gated: it needs an explicit human approval message before\n")
