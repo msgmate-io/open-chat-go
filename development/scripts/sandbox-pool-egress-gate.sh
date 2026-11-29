@@ -44,6 +44,9 @@ TIMEOUT_MS="${SANDBOX_POOL_EGRESS_TIMEOUT_MS:-5000}"
 # pod: cluster DNS plus the GitHub endpoints of the credential flow (ci#497) and
 # `gh`, plus the Forgejo forge that owns the ci tickets and repositories
 # (ci#1207, git.msgmate.io) so an agent can clone/push and drive the ticket API.
+# The self-hosted instance hosts the migrated repositories, the ci tracker and
+# the coding-sandbox clones, so one entry serves both the routing and the
+# Forgejo git-credentials halves of ci#1207.
 DEFAULT_TARGETS="dns:kubernetes.default.svc.cluster.local,tcp:github.com:443,tcp:api.github.com:443,tcp:uploads.github.com:443,tcp:git.msgmate.io:443"
 TARGETS="${SANDBOX_POOL_EGRESS_TARGETS:-$DEFAULT_TARGETS}"
 

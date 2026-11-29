@@ -88,6 +88,7 @@ jobs:
           # needs the Forgejo automation token; the GitHub credential below is
           # only for the Homebrew tap / source-PR API.
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       - name: Resolve inputs
         id: inputs

@@ -116,6 +116,23 @@ ticket, because every dispatch branched from `dev` without looking. The
 `Serves`/`ExistingPullRequest` are pure (no network) so the decision is unit
 tested for the Forgejo and GitHub forms; a dispatch whose ticket cannot be
 resolved emits no instruction rather than naming the wrong ticket.
+### CI jobs authenticate against the Forgejo forge (ci#1207)
+
+Because the migrated integration repositories are private, every CI job that
+checks them out needs credentials for `git.msgmate.io` in addition to GitHub
+(ci#1207). The convention the workflows follow is one `insteadOf` rewrite per
+host, installed from the `GIT_FORGEJO_TOKEN` secret (falling back to the job's
+own bot token):
+
+```bash
+git config --global url."https://oauth2:${GIT_FORGEJO_TOKEN}@git.msgmate.io/".insteadOf "https://git.msgmate.io/"
+```
+
+`.forgejo/actions/profile-setup` cannot read the `secrets` context, so callers
+pass the value in as the `forgejo_token` input. The rule is enforced by
+`development/scripts/tests/test_forgejo_git_credentials.py`, which fails when a
+`github.com` credential rewrite exists without the matching Forgejo one, or when
+a `profile-setup` call site forgets the input.
 
 ### The promotion hop is agent-closable, and verifying it is the price
 
