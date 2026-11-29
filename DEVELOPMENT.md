@@ -52,6 +52,28 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+#### Posting back to the forge (ci#1207)
+
+The loop is only closed if the bots can *answer on the ticket they are working
+on*, and the ticket lives on `git.msgmate.io` while the code is mirrored on
+GitHub. Every delivery path therefore has to follow the URL it was handed
+instead of assuming `api.github.com`:
+
+- `githublinks.ForgeIssueCommentEndpoint` / `ForgeIssueEndpoint` /
+  `ForgePullReviewEndpoint` map a Gitea/Forgejo web or API URL onto the forge's
+  own `/api/v1/repos/{owner}/{repo}/...` route. GitHub shapes are unchanged.
+- Plan comments, auto-implement comments and PR reviews authenticate with
+  `Authorization: token <t>` plus `application/json` on a forge endpoint, and
+  keep `Bearer` plus the GitHub media type on `api.github.com`.
+- `OPEN_CHAT_FORGE_TOKEN` holds the forge credential; when it is unset the
+  GitHub post token (`OPEN_CHAT_GITHUB_POST_TOKEN`) is used, which is the
+  historical single-token setup. It is registered as a sensitive runtime value,
+  so the admin env panel masks it.
+
+A `401` on a comment/review post means the credential or the scheme is wrong,
+not that the ticket is unlinked: check the `Authorization` scheme in the backend
+log line for the request before re-triaging the loop.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
