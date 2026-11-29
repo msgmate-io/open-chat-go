@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 )
 
@@ -118,6 +117,13 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 			// A bare pull URL carries the repository itself (web or API form).
 			return reviewEndpointFromPullURL(*action.Pull, base, number)
 		}
+		if base == "" {
+			// The URL already identifies the forge (ci#1207): a Forgejo web
+			// or API pull URL maps to that instance's review endpoint.
+			if endpoint := postInteractionForge().PullReviewEndpointFor(*action.Pull); endpoint != "" {
+				return endpoint
+			}
+		}
 		return reviewsEndpoint(base, repo, number)
 	}
 	if repo == "" || action.Number <= 0 {
@@ -130,7 +136,9 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		// ci#1207: fall back to the configured forge's REST base instead of
+		// the hardcoded public GitHub host.
+		base = postInteractionAPIBase()
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
@@ -143,14 +151,19 @@ func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	if base == "" {
+		// The URL may name a non-GitHub forge (ci#1207): resolve it against
+		// the configured forge first, which also rewrites a forgejo web URL
+		// into its `/api/v1/repos/...` REST form.
+		forge := postInteractionForge()
+		if endpoint := forge.PullReviewEndpointFor(trimmed); endpoint != "" {
+			return endpoint
+		}
+		base = postInteractionAPIBase()
+	}
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
@@ -202,7 +215,7 @@ func pullNumber(raw *string) int {
 
 // runPullRequestReview submits the finished interaction as a pull request review.
 func runPullRequestReview(action postActionPullRequestReview, replyText string) error {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token := postInteractionToken()
 	if token == "" {
 		return fmt.Errorf("%s is not configured; skipping pull request review post action", postGithubTokenEnv)
 	}
@@ -242,7 +255,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", postInteractionAuthHeader(token))
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
