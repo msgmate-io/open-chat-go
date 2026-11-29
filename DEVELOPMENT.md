@@ -52,6 +52,32 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+#### Forgejo credentials and the agent loop (ci#1207)
+
+The agent loop that implements `msgmate-io/open-chat-go-ci` tickets talks to
+`git.msgmate.io` through `backend/gitforge`, which picks the forge from the URL
+and then the matching credential:
+
+| variable | used for | notes |
+| --- | --- | --- |
+| `OPEN_CHAT_FORGEJO_POST_TOKEN` | Forgejo hosts (`git.msgmate.io` and any host in `OPEN_CHAT_FORGEJO_HOSTS`) | registered as `Sensitive`: the value is never returned by the settings API, only the variable name |
+| `OPEN_CHAT_FORGEJO_HOSTS` | extra Forgejo hosts, comma separated, bare host names | `git.msgmate.io` is always recognised |
+| `OPEN_CHAT_GITHUB_POST_TOKEN` | `github.com` targets (the code mirror, releases) | unchanged |
+
+Both Forgejo variables appear in the core settings definition
+(`backend/integrationsettings`) and the runtime snapshot
+(`backend/cmd/server.go`), so "is the loop credential wired on this host?" is
+answerable from the settings API instead of a shell in the pod. If the token is
+missing, `gitforge.TokenForURL` fails with the *name* of the variable it
+expected - never a value - and tickets keep their `test` PR left unposted rather
+than silently falling back to an unauthenticated request.
+
+Egress follows the same host: `git.msgmate.io:443` is part of
+`sandboxpool.DefaultEgressTargets` and `sandboxsession.DefaultNetnsEgressHosts`,
+so a sandbox that can clone and push to the ci repository is not reported as a
+broken network boundary. When a trigger message relays a Forgejo API URL,
+`githublinks` rewrites it to the browsable `https://git.msgmate.io/...` form.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
