@@ -23,6 +23,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"backend/gitforge"
 )
 
 const (
@@ -182,13 +184,16 @@ func (c *Client) RunUpdateBranchTool(ctx context.Context, raw []byte) (*UpdateBr
 	return c.UpdateBranch(ctx, req)
 }
 
+// baseURL resolves the REST root: an explicit Client.BaseURL wins, otherwise
+// the configured forge (ci#1207) - public GitHub by default, Forgejo
+// `<OPEN_CHAT_GIT_BASE_URL>/api/v1` when OPEN_CHAT_GIT_PROVIDER selects one.
 func (c *Client) baseURL() string {
 	if c != nil {
 		if base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/"); base != "" {
 			return base
 		}
 	}
-	return DefaultBaseURL
+	return gitforge.Current().APIBase(DefaultBaseURL)
 }
 
 func (c *Client) token() string {
@@ -231,7 +236,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (*htt
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if token := c.token(); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		gitforge.Current().Authorize(req, token)
 	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {

@@ -31,12 +31,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/gitforge"
 )
 
 const (
-	// defaultGitHubAPIBase is the public GitHub REST API. The stub tests point
-	// the tool elsewhere through init["github_api_base"].
-	defaultGitHubAPIBase = "https://api.github.com"
 	// githubTrunkBranch is the branch this repo develops on; a retarget away
 	// from it needs allow_base_retarget.
 	githubTrunkBranch = "dev"
@@ -109,7 +108,10 @@ var GitHubPREditToolDef = ToolDefinition{
 		}
 		apiBase := strings.TrimSpace(githubStringFromInit(init, "github_api_base"))
 		if apiBase == "" {
-			apiBase = defaultGitHubAPIBase
+			// Follow the configured forge (ci#1207): public GitHub unless
+			// OPEN_CHAT_GIT_PROVIDER selects a self-hosted Forgejo such as
+			// git.msgmate.io, where the PR edit tools must hit /api/v1.
+			apiBase = gitforge.Current().APIBase("")
 		}
 		result, err := runGitHubPREdit(newAPIHTTPClient(), apiBase, token, in)
 		if err != nil {
@@ -328,7 +330,7 @@ func githubPREditDo(client *http.Client, method, endpoint, token string, payload
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Authorization", "Bearer "+token)
+	gitforge.Current().Authorize(req, token)
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

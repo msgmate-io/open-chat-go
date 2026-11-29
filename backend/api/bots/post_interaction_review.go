@@ -126,47 +126,42 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 	return reviewsEndpoint(base, repo, action.Number)
 }
 
-// reviewsEndpoint renders the review collection endpoint of one pull request.
+// reviewsEndpoint renders the review collection endpoint of one pull request on
+// the configured forge. Forgejo and GitHub share this REST shape
+// (`/repos/{owner}/{repo}/pulls/{n}/reviews`), only the root differs, so the
+// endpoint follows gitforge (ci#1207).
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = gitForgeAPIBase("")
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL: an API URL is used as-is, a web URL is rebased onto the REST root
+// of the configured forge.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if strings.Contains(trimmed, "/repos/") && strings.Contains(trimmed, "/pulls/") {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	if base == "" {
+		base = gitForgeAPIBase("")
+	}
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// repoFromPullURL extracts owner/repo from a browser-facing pull request URL of
+// the configured forge (GitHub `/{owner}/{repo}/pull/N`, Forgejo
+// `/{owner}/{repo}/pulls/N`).
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
-		return ""
-	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[0] + "/" + parts[1]
+	return gitForgeRepoFromPath(rawURL)
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL
@@ -242,7 +237,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	applyGitForgeAuth(req, token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
