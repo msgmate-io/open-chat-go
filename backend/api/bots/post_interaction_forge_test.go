@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -94,6 +96,26 @@ func TestForgeCommentEndpointForGithubFallback(t *testing.T) {
 	tracker := postActionGithubComment{Repo: "msgmate-io/open-chat-go-ci", Number: 1207}
 	if got := commentTargetEndpoint(tracker, ""); got != "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207/comments" {
 		t.Fatalf("forge endpoint = %q", got)
+	}
+}
+
+func TestCiDeploymentPassesForgeLoopCredentials(t *testing.T) {
+	// ci#1207: the ci deployment profile is what the coder sandbox suite starts
+	// the backend from. If the forge credential/endpoint are not forwarded
+	// there, the automatic development loop silently falls back to the GitHub
+	// PAT and cannot comment on the git.msgmate.io tracker.
+	raw, err := os.ReadFile("../../../docker-compose.ci.yaml")
+	if err != nil {
+		t.Fatalf("read ci deployment profile: %v", err)
+	}
+	profile := string(raw)
+	for _, key := range []string{forgeTokenEnv, forgeAPIBaseEnv} {
+		if !strings.Contains(profile, "${"+key+":-}") {
+			t.Errorf("docker-compose.ci.yaml must pass %s through to the backend service", key)
+		}
+		if !strings.Contains(profile, key) {
+			t.Errorf("docker-compose.ci.yaml must mention %s", key)
+		}
 	}
 }
 

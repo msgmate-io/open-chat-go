@@ -65,6 +65,11 @@ services:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      # ci#1207: credential/endpoint for the self-hosted Forgejo tracker
+      # (git.msgmate.io/msgmate-io/open-chat-go-ci) the automatic development
+      # loop comments on. Unset keeps the documented GitHub fallback.
+      OPEN_CHAT_FORGE_POST_TOKEN: ${OPEN_CHAT_FORGE_POST_TOKEN:-}
+      OPEN_CHAT_FORGE_API_BASE: ${OPEN_CHAT_FORGE_API_BASE:-}
       BROWSER_TOKEN_TTL_SECONDS: ${BROWSER_TOKEN_TTL_SECONDS:-900}
       BROWSER_TOKEN_MAX_TTL_SECONDS: ${BROWSER_TOKEN_MAX_TTL_SECONDS:-3600}
     env_file:

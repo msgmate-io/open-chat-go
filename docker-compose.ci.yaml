@@ -45,6 +45,12 @@ services:
       # same lever and is forwarded too, so an existing deployment keeps working.
       OCI_CONFIRMABLE_PARK_WAIT: ${OCI_CONFIRMABLE_PARK_WAIT:-}
       OCI_CONFIRMABLE_IN_TURN_PARK_BUDGET: ${OCI_CONFIRMABLE_IN_TURN_PARK_BUDGET:-}
+      # ci#1207: the automatic development loop posts its plan/report comments
+      # to the self-hosted Forgejo tracker (git.msgmate.io/msgmate-io/open-chat-go-ci).
+      # Forward its credential so the loop never falls back to the GitHub PAT for
+      # a forge request; leaving it empty keeps the documented fallback.
+      OPEN_CHAT_FORGE_POST_TOKEN: ${OPEN_CHAT_FORGE_POST_TOKEN:-}
+      OPEN_CHAT_FORGE_API_BASE: ${OPEN_CHAT_FORGE_API_BASE:-}
       # Deterministic benchmark runs + stall detection for headless runs.
       OPENCODE_TEMPERATURE: ${OPENCODE_TEMPERATURE:-}
       OPENCODE_NO_PROGRESS_TIMEOUT_SECONDS: ${OPENCODE_NO_PROGRESS_TIMEOUT_SECONDS:-}
