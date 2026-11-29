@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -130,7 +132,7 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = githublinks.APIBase()
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
@@ -139,14 +141,14 @@ func reviewsEndpoint(apiBase, repo string, number int) string {
 // request URL: an API URL is used as-is, a web URL is rebased onto the API host.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if githublinks.IsAPIURL(trimmed) {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	repo := repoFromPullURL(trimmed)
 	if base == "" || repo == "" {
 		if base == "" {
-			base = "https://api.github.com"
+			base = githublinks.APIBase()
 		}
 		if repo == "" {
 			return ""
@@ -155,18 +157,11 @@ func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// repoFromPullURL extracts owner/repo from a pull request URL. Both the GitHub
+// shape (web or API) and the Forgejo shape (`/api/v1/repos/...`) are supported,
+// so the review bot works against git.msgmate.io too (ci#1207).
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
-		return ""
-	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[0] + "/" + parts[1]
+	return githublinks.RepoFromURL(rawURL)
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL

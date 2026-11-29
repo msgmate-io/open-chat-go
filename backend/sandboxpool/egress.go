@@ -44,6 +44,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"backend/githublinks"
 )
 
 // Probe kinds. A dns probe resolves a name, a tcp probe dials host:port.
@@ -104,6 +106,41 @@ var DefaultEgressTargets = []Target{
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+}
+
+// GitHostEgressTargets returns the additional egress targets implied by the
+// configured git host (githublinks.APIBase / OPEN_CHAT_GIT_API_BASE, ci#1207).
+// When the automatic development loop runs against the self-hosted Forgejo
+// instance git.msgmate.io, the pool has to reach it exactly like github.com:
+// git over HTTPS, the REST API and the web UI all live on that one host.
+//
+// The public GitHub defaults are already covered by DefaultEgressTargets, so
+// this returns an empty list for them and the built-in behaviour is unchanged.
+func GitHostEgressTargets() []Target {
+	targets := []Target{}
+	for _, host := range githublinks.GitHosts() {
+		targets = append(targets, Target{Name: "git-host", Kind: KindTCP, Host: host, Port: 443})
+	}
+	return targets
+}
+
+// appendEgressTargets adds targets that are not yet part of list, keyed by
+// kind/host/port, so an env-provided or configured git host never duplicates a
+// built-in probe.
+func appendEgressTargets(list []Target, extra ...Target) []Target {
+	for _, candidate := range extra {
+		found := false
+		for _, existing := range list {
+			if existing.Kind == candidate.Kind && existing.Host == candidate.Host && existing.Port == candidate.Port {
+				found = true
+				break
+			}
+		}
+		if !found {
+			list = append(list, candidate)
+		}
+	}
+	return list
 }
 
 // Sentinel errors callers can match with errors.Is.
@@ -310,6 +347,7 @@ func NewGate(targets []Target) *Gate {
 	if len(targets) == 0 {
 		targets = DefaultEgressTargets
 	}
+	targets = appendEgressTargets(append([]Target(nil), targets...), GitHostEgressTargets()...)
 	gate := &Gate{
 		targets:      append([]Target(nil), targets...),
 		timeout:      DefaultProbeTimeout,

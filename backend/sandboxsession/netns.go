@@ -40,6 +40,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // Deployment levers. All of them are optional.
@@ -108,6 +110,27 @@ var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",
+}
+
+// NetnsEgressHosts returns the egress hosts a namespace must reach: the GitHub
+// defaults above plus the configured git host when the automatic development
+// loop runs against the self-hosted Forgejo instance (ci#1207). With the
+// default GitHub configuration the result is identical to
+// DefaultNetnsEgressHosts.
+func NetnsEgressHosts() []string {
+	hosts := append([]string(nil), DefaultNetnsEgressHosts...)
+	seen := map[string]bool{}
+	for _, host := range hosts {
+		seen[host] = true
+	}
+	for _, host := range githublinks.GitHosts() {
+		if seen[host] {
+			continue
+		}
+		seen[host] = true
+		hosts = append(hosts, host)
+	}
+	return hosts
 }
 
 // Sentinel errors callers can match with errors.Is.
@@ -437,7 +460,7 @@ func NewNetnsPlan(identity WorkspaceIdentity) (NetnsPlan, error) {
 		Sidecar:             DefaultSlirpSidecar(),
 		Command:             []string{DefaultNetnsBinary, "netns", "exec", namespace, "--"},
 		ResolvConfPath:      NetnsResolvConfDir + "/" + namespace + "/resolv.conf",
-		EgressHosts:         append([]string(nil), DefaultNetnsEgressHosts...),
+		EgressHosts:         NetnsEgressHosts(),
 	}
 	if err := plan.Validate(); err != nil {
 		return NetnsPlan{}, err

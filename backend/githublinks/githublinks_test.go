@@ -63,6 +63,28 @@ func TestHumanURL(t *testing.T) {
 			in:   "   ",
 			want: "",
 		},
+		{
+			// ci#1207: the automatic development loop drives the self-hosted
+			// Forgejo instance, whose REST paths carry an /api/v1 prefix.
+			name: "forgejo issue api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo pull api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go/pulls/42",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go/pulls/42",
+		},
+		{
+			name: "forgejo api url keeps its query",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207?state=open",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207?state=open",
+		},
+		{
+			name: "forgejo web url is left untouched",
+			in:   "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
 	}
 
 	for _, tc := range cases {
@@ -72,4 +94,36 @@ func TestHumanURL(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAPIBaseAndWebBase(t *testing.T) {
+	t.Run("github defaults", func(t *testing.T) {
+		t.Setenv(EnvAPIBase, "")
+		t.Setenv(EnvWebBase, "")
+		if got := APIBase(); got != DefaultAPIBase {
+			t.Fatalf("APIBase() = %q, want %q", got, DefaultAPIBase)
+		}
+		if got := WebBase(); got != DefaultWebBase {
+			t.Fatalf("WebBase() = %q, want %q", got, DefaultWebBase)
+		}
+	})
+
+	t.Run("forgejo api base derives the web base", func(t *testing.T) {
+		t.Setenv(EnvAPIBase, "https://git.msgmate.io/api/v1/")
+		t.Setenv(EnvWebBase, "")
+		if got, want := APIBase(), "https://git.msgmate.io/api/v1"; got != want {
+			t.Fatalf("APIBase() = %q, want %q", got, want)
+		}
+		if got, want := WebBase(), "https://git.msgmate.io"; got != want {
+			t.Fatalf("WebBase() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("explicit web base wins", func(t *testing.T) {
+		t.Setenv(EnvAPIBase, "https://api.github.com")
+		t.Setenv(EnvWebBase, "https://git.msgmate.io/")
+		if got, want := WebBase(), "https://git.msgmate.io"; got != want {
+			t.Fatalf("WebBase() = %q, want %q", got, want)
+		}
+	})
 }
