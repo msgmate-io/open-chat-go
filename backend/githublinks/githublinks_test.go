@@ -73,3 +73,29 @@ func TestHumanURL(t *testing.T) {
 		})
 	}
 }
+
+// TestHumanURLForgejo covers the ci#1207 loop: ticket and pull-request links of
+// the Forgejo forge must be relayed as clickable web URLs, not API URLs.
+func TestHumanURLForgejo(t *testing.T) {
+	check := func(in, want string) {
+		t.Helper()
+		if got := HumanURL(in); got != want {
+			t.Fatalf("HumanURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// API URLs of the Forgejo forge become clickable web URLs.
+	check("https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
+		"https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207")
+	check("https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go/pulls/4711",
+		"https://git.msgmate.io/msgmate-io/open-chat-go/pulls/4711")
+	check(" https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/9 ",
+		"https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/9")
+	// Already-human Forgejo URLs are untouched.
+	check("https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		"https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207")
+	// The GitHub mapping keeps working and unrelated hosts stay untouched.
+	check("https://api.github.com/repos/msgmate-io/open-chat-go/issues/1",
+		"https://github.com/msgmate-io/open-chat-go/issues/1")
+	check("https://git-mirror.msgmate.io/api/v1/repos/msgmate-io/open-chat-go",
+		"https://git-mirror.msgmate.io/api/v1/repos/msgmate-io/open-chat-go")
+}

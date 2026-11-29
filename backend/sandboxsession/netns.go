@@ -108,6 +108,12 @@ var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",
+	// git.msgmate.io is the authoritative Forgejo forge of this deployment
+	// (ci#1207). Both the git transport and the REST API behind it live on that
+	// host, so a namespace that cannot reach it silently loses every development
+	// agent's ability to fetch a ticket or push a branch while the GitHub
+	// endpoints above still answer.
+	"git.msgmate.io",
 }
 
 // Sentinel errors callers can match with errors.Is.

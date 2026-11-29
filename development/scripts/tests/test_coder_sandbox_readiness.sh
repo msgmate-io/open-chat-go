@@ -110,6 +110,36 @@ case "$out" in
   *) fail "probe must name the go_work: MISSING verdict an implementer has to quote" ;;
 esac
 
+# 6. ci#1207: the loop of ci.msgmate.io runs against the Forgejo forge at
+#    git.msgmate.io. An agent that can reach github.com but not the forge cannot
+#    fetch its ticket or push a branch, and the failure looks like an auth error.
+#    The probe must therefore always report on the forge, and it must be
+#    overridable so it is testable without network access.
+case "$out" in
+  *"forge reachability (git.msgmate.io, ci#1207)"*) : ;;
+  *) fail "probe must report forge reachability for git.msgmate.io (ci#1207)" ;;
+esac
+
+# 6a. Unreachable forge: a refused connection (never leaves the host) must be a
+#     WARN that keeps the agent on the "report the gap, PR CI is the gate" path.
+down_out="$(OPENCHAT_FORGE_PROBE_URL="http://127.0.0.1:1/api/v1/version" \
+  OPENCHAT_FORGE_PROBE_TIMEOUT=1 bash "$SCRIPT" "$empty_root" 2>&1)"
+case "$down_out" in
+  *"is not reachable from this sandbox"*) : ;;
+  *) fail "probe must report an unreachable forge instead of staying silent" ;;
+esac
+
+# 6b. Reachable forge: a faked curl keeps the verdict hermetic and proves the
+#     success line is reached without a real forge.
+printf '#!/bin/sh\nprintf 200\n' >"$fake_bin/curl"
+chmod +x "$fake_bin/curl"
+up_out="$(PATH="$fake_bin:$PATH" bash "$SCRIPT" "$empty_root" 2>&1)"
+case "$up_out" in
+  *"ok   git.msgmate.io answers the Forgejo API"*) : ;;
+  *) fail "probe must report a reachable forge as ok" ;;
+esac
+rm -f "$fake_bin/curl"
+
 if [ "$failures" -ne 0 ]; then
   printf '%d check(s) failed\n' "$failures" >&2
   exit 1

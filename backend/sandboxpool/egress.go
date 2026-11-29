@@ -104,6 +104,11 @@ var DefaultEgressTargets = []Target{
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+	// git-msgmate is the authoritative Forgejo forge of this deployment
+	// (ci#1207): `git clone/push` AND the REST API (git.msgmate.io/api/v1) of
+	// msgmate-io/open-chat-go[-ci] are served by it, so a pool that cannot
+	// reach it breaks every development agent while `github.com` still works.
+	{Name: "git-msgmate", Kind: KindTCP, Host: "git.msgmate.io", Port: 443},
 }
 
 // Sentinel errors callers can match with errors.Is.

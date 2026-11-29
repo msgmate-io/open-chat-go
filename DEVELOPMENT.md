@@ -52,6 +52,29 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+The forge is a **hard egress dependency of every development agent** (ci#1207):
+an agent sandbox clones the ticket repository `msgmate-io/open-chat-go-ci`,
+pushes its branch to `msgmate-io/open-chat-go` and opens the pull request via the
+Forgejo REST API - all on `git.msgmate.io`. A sandbox that can reach
+`github.com` but not the forge fails with an auth/HTTP error that looks like a
+token problem, so the host is part of the allowlists themselves rather than an
+optional extra:
+
+- `backend/sandboxpool/egress.go` (`git-msgmate`) and
+  `development/scripts/sandbox-pool-egress-gate.sh` (`DEFAULT_TARGETS`) for the
+  shared sandbox pool,
+- `backend/sandboxsession/netns.go` (`DefaultNetnsEgressHosts`) and
+  `development/scripts/sandbox-workspace-netns.sh` for per-workspace namespaces,
+- `development/scripts/check_coder_sandbox_readiness.sh` reports the forge as a
+  guidance-only `WARN` (it must not flip the readiness exit code: a sandbox may
+  legitimately be offline for local checks and PR CI stays the gate).
+
+Relayed forge `*_url` values are normalized by `backend/githublinks`: both
+`api.github.com/repos/...` and `git.msgmate.io/api/v1/repos/...` become
+clickable web URLs, so a ticket or pull-request link an agent quotes in chat is
+never an unclickable API URL. When a forge call fails, check egress before
+rotating the token.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
