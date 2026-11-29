@@ -31,6 +31,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/githublinks"
 )
 
 const (
@@ -48,11 +50,30 @@ const (
 )
 
 // githubTokenEnvNames is the fallback order for a GitHub token: the coder's
-// post-action PAT first, then the sandbox-exported tokens.
+// post-action PAT first, then the sandbox-exported tokens, then the tracker
+// token of the git integration (ci#1207: a Forgejo CI deployment pins
+// OPEN_CHAT_GIT_TOKEN instead of the GitHub post token).
 var githubTokenEnvNames = []string{
 	"OPEN_CHAT_GITHUB_POST_TOKEN",
 	"GITHUB_TOKEN",
 	"GH_TOKEN",
+	"OPEN_CHAT_GIT_TOKEN",
+}
+
+// githubForge is the forge the typed PR writes talk to. It is resolved from the
+// environment (githublinks.ForgeFromEnv) so a deployment whose tickets live on
+// the Forgejo CI forge (git.msgmate.io) addresses `<base>/api/v1` with the
+// `token` auth scheme instead of hardcoded api.github.com + `Bearer`.
+func githubForge() githublinks.Forge { return githublinks.ForgeFromEnv() }
+
+// githubAPIBase resolves the REST base for a typed PR write: an explicit
+// `github_api_base` init override wins (the stub tests use it), otherwise the
+// configured forge's API base.
+func githubAPIBase(init map[string]interface{}) string {
+	if base := strings.TrimSpace(githubStringFromInit(init, "github_api_base")); base != "" {
+		return base
+	}
+	return githubForge().APIBase
 }
 
 // GitHubPREditInput is the tool input. Every optional field that is empty is
@@ -107,10 +128,7 @@ var GitHubPREditToolDef = ToolDefinition{
 			return "", fmt.Errorf("github_pr_edit needs a GitHub token: set %s in the tool init or export one of %s",
 				githubTokenInitKey, strings.Join(githubTokenEnvNames, ", "))
 		}
-		apiBase := strings.TrimSpace(githubStringFromInit(init, "github_api_base"))
-		if apiBase == "" {
-			apiBase = defaultGitHubAPIBase
-		}
+		apiBase := githubAPIBase(init)
 		result, err := runGitHubPREdit(newAPIHTTPClient(), apiBase, token, in)
 		if err != nil {
 			return "", err
@@ -328,7 +346,9 @@ func githubPREditDo(client *http.Client, method, endpoint, token string, payload
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Authorization", "Bearer "+token)
+	// The auth scheme follows the configured forge: `Bearer` on GitHub,
+	// `token` on the Forgejo CI forge (ci#1207).
+	req.Header.Set("Authorization", githubForge().AuthorizationHeader(token))
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

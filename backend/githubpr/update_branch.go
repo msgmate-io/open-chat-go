@@ -23,6 +23,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"backend/githublinks"
 )
 
 const (
@@ -182,13 +184,26 @@ func (c *Client) RunUpdateBranchTool(ctx context.Context, raw []byte) (*UpdateBr
 	return c.UpdateBranch(ctx, req)
 }
 
+// baseURL resolves the REST base: an explicit client base wins, then the
+// configured forge (ci#1207). A Forgejo CI deployment whose tickets live on
+// git.msgmate.io must not silently fall back to the public api.github.com host,
+// otherwise every update-branch call answers 401/404 against the wrong forge.
 func (c *Client) baseURL() string {
 	if c != nil {
 		if base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/"); base != "" {
 			return base
 		}
 	}
+	if forge := githublinks.ForgeFromEnv(); forge.IsForgejo() {
+		return forge.APIBase
+	}
 	return DefaultBaseURL
+}
+
+// authHeader renders the Authorization value the configured forge expects
+// (`Bearer` on GitHub, `token` on Forgejo).
+func (c *Client) authHeader(token string) string {
+	return githublinks.ForgeFromEnv().AuthorizationHeader(token)
 }
 
 func (c *Client) token() string {
@@ -231,7 +246,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (*htt
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if token := c.token(); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Authorization", c.authHeader(token))
 	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
