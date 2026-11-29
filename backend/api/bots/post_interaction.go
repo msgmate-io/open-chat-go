@@ -58,6 +58,13 @@ const (
 	// resolve the triggering issue's title (tests point it at a local server).
 	planImplementationGitHubAPIBaseEnv = "OPEN_CHAT_GITHUB_API_BASE"
 
+	// forgeTokenEnv optionally holds a self-hosted Gitea/Forgejo token
+	// (ci#1207, git.msgmate.io). When it is unset the GitHub post token is
+	// reused, so a single-credential deployment keeps working unchanged.
+	forgeTokenEnv = "OPEN_CHAT_FORGE_TOKEN"
+	// forgeAuthScheme is the authorization scheme Gitea/Forgejo expect.
+	forgeAuthScheme = "token"
+
 	postActionDefaultReportHeader    = "<!-- open-chat-post-interaction -->\n## Open-Chat interaction report"
 	postActionPlanImplementHeader    = "<!-- open-chat-post-interaction -->\n## Implementation plan"
 	postActionEmptyReplyPlaceholder  = "(the interaction finished without a final text message)"
@@ -265,8 +272,7 @@ func postGithubIssueComment(token string, action postActionGithubComment, body s
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	applyTrackerAuth(req, token, "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -277,6 +283,24 @@ func postGithubIssueComment(token string, action postActionGithubComment, body s
 		return fmt.Errorf("github api returned status %d posting issue comment", resp.StatusCode)
 	}
 	return nil
+}
+
+// applyTrackerAuth sets the authorization and accept headers for a tracker
+// request. A self-hosted Gitea/Forgejo endpoint (ci#1207, git.msgmate.io) wants
+// the `token` scheme and plain JSON, while GitHub wants `Bearer` plus its
+// `vnd.github+json` media type; picking the wrong pair makes the forge answer
+// 401 and silently breaks the development loop's comment posting.
+func applyTrackerAuth(req *http.Request, token, githubAccept string) {
+	if req == nil {
+		return
+	}
+	if githublinks.IsForgeAPIURL(req.URL.String()) {
+		req.Header.Set("Authorization", forgeAuthScheme+" "+token)
+		req.Header.Set("Accept", "application/json")
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", githubAccept)
 }
 
 // postPlanAutoImplementCommentTo posts the finished plan as the plan role's
@@ -313,8 +337,9 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	// A plan comment relayed to a self-hosted forge (ci#1207, git.msgmate.io)
+	// needs the forge token scheme; applyTrackerAuth picks the right pair.
+	applyTrackerAuth(req, token, "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -548,12 +573,71 @@ func planImplementationGitHubAPIBase() string {
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
 // the existing post token.
 func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (string, error) {
+	// A tracker URL relayed by the git integration may belong to the
+	// self-hosted forge (ci#1207, git.msgmate.io); its issue then lives under
+	// /api/v1/repos/... and must be read there instead of on GitHub, otherwise
+	// the title lookup 404s and the dispatch stays gated forever.
+	issue := ""
+	if action.Issue != nil {
+		issue = strings.TrimSpace(*action.Issue)
+	}
+	if endpoint, ok := githublinks.ForgeIssueEndpoint(issue); ok {
+		return fetchForgeIssueTitle(endpoint, forgeIssueToken())
+	}
 	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
 	if token == "" {
 		return "", fmt.Errorf("%s is not configured", postGithubTokenEnv)
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	return fetchIssueTitleTo(planImplementationGitHubAPIBase(), token, repo, action.Number)
+}
+
+// fetchForgeIssueTitle GETs an issue's title from a self-hosted forge API
+// endpoint (`.../api/v1/repos/{owner}/{repo}/issues/{n}`). Gitea/Forgejo accept
+// the `token` authorization scheme and answer with a plain issue document.
+func fetchForgeIssueTitle(endpoint, token string) (string, error) {
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return "", fmt.Errorf("no forge issue endpoint to resolve a title from")
+	}
+	if token == "" {
+		return "", fmt.Errorf("%s is not configured", forgeTokenEnv)
+	}
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", forgeAuthScheme+" "+token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return "", fmt.Errorf("forge api returned status %d fetching the issue title", resp.StatusCode)
+	}
+	payload := struct {
+		Title string `json:"title"`
+	}{}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return "", fmt.Errorf("decode the forge issue title: %w", err)
+	}
+	title := strings.TrimSpace(payload.Title)
+	if title == "" {
+		return "", fmt.Errorf("forge returned an empty title for %s", endpoint)
+	}
+	return title, nil
+}
+
+// forgeIssueToken returns the credential used against the self-hosted forge. A
+// dedicated OPEN_CHAT_FORGE_TOKEN wins; the GitHub post token is the fallback so
+// a single-token deployment keeps working unchanged.
+func forgeIssueToken() string {
+	if token := strings.TrimSpace(os.Getenv(forgeTokenEnv)); token != "" {
+		return token
+	}
+	return strings.TrimSpace(os.Getenv(postGithubTokenEnv))
 }
 
 // fetchIssueTitleTo GETs an issue's title from the GitHub API. The apiBase

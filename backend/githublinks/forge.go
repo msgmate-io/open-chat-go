@@ -123,6 +123,28 @@ func ForgeIssueCommentEndpoint(raw string) (string, bool) {
 		parts[offset] + "/" + parts[offset+1] + "/issues/" + parts[offset+3] + "/comments", true
 }
 
+// ForgePullReviewEndpoint returns the review-collection API endpoint for a pull
+// request on a self-hosted Gitea/Forgejo instance, accepting either the web or
+// the API form of the URL. Gitea/Forgejo keep reviews under `pulls/{n}/reviews`
+// (unlike comments, which live on the issue route), so this cannot reuse
+// ForgeIssueCommentEndpoint. An `issues/{n}` URL is not a pull request and is
+// rejected.
+func ForgePullReviewEndpoint(raw string) (string, bool) {
+	parsed, parts, ok := forgeIssuePath(raw)
+	if !ok {
+		return "", false
+	}
+	offset := 0
+	if parts[0] == "repos" {
+		offset = 1
+	}
+	if parts[offset+2] != "pulls" {
+		return "", false
+	}
+	return forgeScheme(parsed) + "://" + parsed.Host + forgeAPIReposPrefix +
+		parts[offset] + "/" + parts[offset+1] + "/pulls/" + parts[offset+3] + "/reviews", true
+}
+
 // ForgeRepoAndNumber splits a forge issue or pull URL (web or API form) into its
 // `owner/repo` slug and numeric reference.
 func ForgeRepoAndNumber(raw string) (string, string, bool) {

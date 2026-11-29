@@ -115,3 +115,34 @@ func TestIsGitHubHost(t *testing.T) {
 		}
 	}
 }
+
+// TestForgePullReviewEndpoint covers the review-role delivery path (ci#1207):
+// a pull request on the self-hosted forge must resolve to its own
+// `/api/v1/repos/.../pulls/{n}/reviews` endpoint, from both the web and the API
+// URL shape, and public GitHub must never be treated as a forge.
+func TestForgePullReviewEndpoint(t *testing.T) {
+	cases := map[string]string{
+		"https://git.msgmate.io/msgmate-io/open-chat-go-ci/pulls/1207":           "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/1207/reviews",
+		"https://git.msgmate.io/msgmate-io/open-chat-go-ci/pulls/1207/files":     "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/1207/reviews",
+		"https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/7": "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/7/reviews",
+	}
+	for in, want := range cases {
+		got, ok := ForgePullReviewEndpoint(in)
+		if !ok {
+			t.Fatalf("ForgePullReviewEndpoint(%q) not ok", in)
+		}
+		if got != want {
+			t.Fatalf("ForgePullReviewEndpoint(%q) = %q; want %q", in, got, want)
+		}
+	}
+	for _, in := range []string{
+		"https://github.com/msgmate-io/open-chat-go/pull/1207",
+		"https://api.github.com/repos/msgmate-io/open-chat-go/pulls/1207",
+		"https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		"",
+	} {
+		if got, ok := ForgePullReviewEndpoint(in); ok {
+			t.Fatalf("ForgePullReviewEndpoint(%q) = %q, true; want false", in, got)
+		}
+	}
+}

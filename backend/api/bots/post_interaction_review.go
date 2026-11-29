@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -142,6 +144,13 @@ func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	if strings.Contains(trimmed, "api.github.com/repos/") {
 		return trimmed + "/reviews"
 	}
+	// A self-hosted Gitea/Forgejo (ci#1207, git.msgmate.io) pull request URL,
+	// either web or API form, resolves on the forge itself. Deriving the endpoint
+	// from the instance host avoids falling back to api.github.com, where that
+	// pull request does not exist.
+	if endpoint, ok := githublinks.ForgePullReviewEndpoint(trimmed); ok {
+		return endpoint
+	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	repo := repoFromPullURL(trimmed)
 	if base == "" || repo == "" {
@@ -242,8 +251,9 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	// A review posted to a self-hosted forge (ci#1207, git.msgmate.io) needs the
+	// `token` authorization scheme; applyTrackerAuth picks the right pair.
+	applyTrackerAuth(req, token, "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
