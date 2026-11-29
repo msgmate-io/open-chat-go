@@ -131,13 +131,22 @@ func repoAndNumberFromPostActions(config map[string]interface{}) (string, string
 }
 
 // repoAndNumberFromIssueURL splits an issue/pull URL into its repo slug and
-// number.
+// number. It accepts the web form
+// (https://github.com/o/r/issues/7, https://git.msgmate.io/o/r/issues/7) and the
+// forge API form (https://git.msgmate.io/api/v1/repos/o/r/issues/7) of ci#1207,
+// so a post action configured with either tracker URL still yields a pin - and
+// therefore still grants the pinned write tool.
 func repoAndNumberFromIssueURL(raw string) (string, string) {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Host == "" {
 		return "", ""
 	}
 	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	// Drop the forge API prefix ("api/v1/repos") so both URL shapes share the
+	// web layout: {owner}/{repo}/issues|pull/{number}.
+	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "repos" {
+		parts = parts[3:]
+	}
 	if len(parts) < 4 {
 		return "", ""
 	}

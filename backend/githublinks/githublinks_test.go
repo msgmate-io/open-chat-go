@@ -63,6 +63,33 @@ func TestHumanURL(t *testing.T) {
 			in:   "   ",
 			want: "",
 		},
+		{
+			// ci#1207: the CI tracker lives on the self-hosted forge, so its
+			// API links must be relayed as browsable web links too.
+			name: "forgejo api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo api pull url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go/pulls/240",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go/pulls/240",
+		},
+		{
+			name: "forgejo web url is left untouched",
+			in:   "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo api host without repos path is left untouched",
+			in:   "https://git.msgmate.io/api/v1/user",
+			want: "https://git.msgmate.io/api/v1/user",
+		},
+		{
+			name: "forgejo repos path without repository is left untouched",
+			in:   "https://git.msgmate.io/api/v1/repos/",
+			want: "https://git.msgmate.io/api/v1/repos/",
+		},
 	}
 
 	for _, tc := range cases {
