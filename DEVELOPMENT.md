@@ -52,6 +52,28 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+#### Pointing the agent loop at the forge (ci#1207)
+
+The typed ticket/PR writes (issue comment, PR review, `github_pr_edit`,
+`github_pr_update_branch`) derive their endpoint and auth scheme from one
+resolution helper, `githublinks.ForgeFromEnv()`; nothing hardcodes
+`api.github.com` any more. A deployment selects its forge with:
+
+| Variable | Meaning |
+| --- | --- |
+| `OPEN_CHAT_GIT_PROVIDER` | `github` (default) or `forgejo` |
+| `OPEN_CHAT_GIT_BASE_URL` | web base, eg `https://git.msgmate.io` |
+| `OPEN_CHAT_GIT_API_BASE` | explicit REST base, eg `https://git.msgmate.io/api/v1` (legacy alias: `OPEN_CHAT_GITHUB_API_BASE`) |
+| `OPEN_CHAT_GIT_TOKEN` | forge token for ticket comments and PR writes; falls back from / to `OPEN_CHAT_GITHUB_POST_TOKEN` |
+| `OPEN_CHAT_GITHUB_REPO` | default `owner/name` the CI tools act on |
+
+`forgejo` resolves `<base>/api/v1` and sends `Authorization: token <pat>`;
+`github` keeps `https://api.github.com` and `Bearer`. On `ci.msgmate.io` the git
+integration already supplies the credential, so the loop posts its plan, report
+and review back to the ticket on `git.msgmate.io` and continues on its own.
+Sandbox egress allows `git.msgmate.io:443` for exactly this reason
+(`backend/sandboxpool/egress.go`, `backend/sandboxsession/netns.go`).
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
