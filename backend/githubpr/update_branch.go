@@ -148,6 +148,13 @@ var UpdateBranchToolSpec = ToolSpec{
 // TokenFromEnv resolves the GitHub token the same way the rest of the backend
 // does, so the route needs no new secret plumbing.
 func TokenFromEnv() string {
+	// ci#1207: resolve the credential the same way the rest of the forge layer
+	// does. In a split deployment (code on git.msgmate.io, tickets on
+	// github.com) this client talks to the Forgejo REST API, and a github.com
+	// PAT there would only ever produce a 401.
+	if token, _ := githublinks.TokenForRepo(RepoFromEnv()); token != "" {
+		return token
+	}
 	for _, key := range []string{"OPEN_CHAT_GITHUB_POST_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"} {
 		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
 			return value
