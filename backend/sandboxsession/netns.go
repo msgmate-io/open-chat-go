@@ -40,6 +40,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/hostcfg"
 )
 
 // Deployment levers. All of them are optional.
@@ -108,6 +110,28 @@ var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",
+}
+
+// netnsEgressHosts is DefaultNetnsEgressHosts plus the forge configured through
+// backend/hostcfg (ci#1207): a deployment whose development loop runs on
+// git.msgmate.io must verify that the namespace can still reach that forge, or
+// a broken boundary only shows up as an obscure `git push`/`gh` failure further
+// into the run. A stock GitHub deployment keeps the historic list unchanged.
+func netnsEgressHosts() []string {
+	hosts := append([]string(nil), DefaultNetnsEgressHosts...)
+	seen := make(map[string]bool, len(hosts))
+	for _, host := range hosts {
+		seen[strings.ToLower(host)] = true
+	}
+	for _, host := range []string{hostcfg.Host(), hostcfg.HostOf(hostcfg.APIBase())} {
+		host = strings.TrimSpace(host)
+		if host == "" || seen[strings.ToLower(host)] {
+			continue
+		}
+		seen[strings.ToLower(host)] = true
+		hosts = append(hosts, host)
+	}
+	return hosts
 }
 
 // Sentinel errors callers can match with errors.Is.
@@ -437,7 +461,7 @@ func NewNetnsPlan(identity WorkspaceIdentity) (NetnsPlan, error) {
 		Sidecar:             DefaultSlirpSidecar(),
 		Command:             []string{DefaultNetnsBinary, "netns", "exec", namespace, "--"},
 		ResolvConfPath:      NetnsResolvConfDir + "/" + namespace + "/resolv.conf",
-		EgressHosts:         append([]string(nil), DefaultNetnsEgressHosts...),
+		EgressHosts:         netnsEgressHosts(),
 	}
 	if err := plan.Validate(); err != nil {
 		return NetnsPlan{}, err

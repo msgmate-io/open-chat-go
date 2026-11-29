@@ -44,6 +44,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"backend/hostcfg"
 )
 
 // Probe kinds. A dns probe resolves a name, a tcp probe dials host:port.
@@ -104,6 +106,41 @@ var DefaultEgressTargets = []Target{
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+}
+
+// ForgeEgressTargets returns the TCP targets the forge configured through
+// backend/hostcfg needs (ci#1207): a deployment whose development loop runs on
+// git.msgmate.io must be able to dial that host from inside a pooled sandbox,
+// otherwise `git clone`, `git push`, `gh` and the forge API all fail after the
+// sandbox was handed out. A stock GitHub deployment yields the two GitHub
+// entries, which DefaultEgressTargets already contains.
+func ForgeEgressTargets() []Target {
+	targets := make([]Target, 0, 2)
+	for _, host := range []string{hostcfg.Host(), hostcfg.HostOf(hostcfg.APIBase())} {
+		if strings.TrimSpace(host) == "" {
+			continue
+		}
+		targets = append(targets, Target{Name: "forge:" + host, Kind: KindTCP, Host: host, Port: 443})
+	}
+	return targets
+}
+
+// defaultEgressTargets is DefaultEgressTargets plus the configured forge, with
+// duplicates removed so the historic GitHub default keeps its exact shape.
+func defaultEgressTargets() []Target {
+	targets := append([]Target(nil), DefaultEgressTargets...)
+	seen := make(map[string]bool, len(targets))
+	for _, target := range targets {
+		seen[target.Kind+"|"+target.Host] = true
+	}
+	for _, target := range ForgeEgressTargets() {
+		if seen[target.Kind+"|"+target.Host] {
+			continue
+		}
+		seen[target.Kind+"|"+target.Host] = true
+		targets = append(targets, target)
+	}
+	return targets
 }
 
 // Sentinel errors callers can match with errors.Is.
@@ -308,7 +345,7 @@ var (
 // NewGate builds a gate for the given targets, configured from the environment.
 func NewGate(targets []Target) *Gate {
 	if len(targets) == 0 {
-		targets = DefaultEgressTargets
+		targets = defaultEgressTargets()
 	}
 	gate := &Gate{
 		targets:      append([]Target(nil), targets...),
@@ -339,7 +376,7 @@ func NewGate(targets []Target) *Gate {
 
 // DefaultGate is the process-wide gate used on the lease path.
 func DefaultGate() *Gate {
-	defaultGateOnce.Do(func() { defaultGate = NewGate(DefaultEgressTargets) })
+	defaultGateOnce.Do(func() { defaultGate = NewGate(defaultEgressTargets()) })
 	return defaultGate
 }
 

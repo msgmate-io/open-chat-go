@@ -23,6 +23,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"backend/hostcfg"
 )
 
 const (
@@ -188,7 +190,7 @@ func (c *Client) baseURL() string {
 			return base
 		}
 	}
-	return DefaultBaseURL
+	return hostcfg.APIBase()
 }
 
 func (c *Client) token() string {
@@ -231,7 +233,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (*htt
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if token := c.token(); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Authorization", hostcfg.AuthorizationHeader(c.baseURL(), token))
 	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {

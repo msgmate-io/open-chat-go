@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
+
+	"backend/hostcfg"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -130,7 +133,7 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = hostcfg.APIBase()
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
@@ -139,6 +142,9 @@ func reviewsEndpoint(apiBase, repo string, number int) string {
 // request URL: an API URL is used as-is, a web URL is rebased onto the API host.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
+	if strings.Contains(trimmed, "/repos/") && strings.Contains(trimmed, "/pulls/") && strings.Contains(trimmed, "/api/") {
+		return trimmed + "/reviews"
+	}
 	if strings.Contains(trimmed, "api.github.com/repos/") {
 		return trimmed + "/reviews"
 	}
@@ -146,7 +152,7 @@ func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	repo := repoFromPullURL(trimmed)
 	if base == "" || repo == "" {
 		if base == "" {
-			base = "https://api.github.com"
+			base = hostcfg.APIBase()
 		}
 		if repo == "" {
 			return ""
@@ -155,18 +161,25 @@ func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// repoFromPullURL extracts owner/repo from a forge web pull request URL. The
+// host is not hardcoded (any forge is accepted, ci#1207): the path segment in
+// front of the pull request is what identifies the repository.
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed == nil {
 		return ""
 	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
-		return ""
+	parts := strings.Split(strings.Trim(parsed.EscapedPath(), "/"), "/")
+	for index := 2; index < len(parts); index++ {
+		if !strings.EqualFold(parts[index], "pull") && !strings.EqualFold(parts[index], "pulls") {
+			continue
+		}
+		if index+1 >= len(parts) {
+			return ""
+		}
+		return parts[index-2] + "/" + parts[index-1]
 	}
-	return parts[0] + "/" + parts[1]
+	return ""
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL
@@ -242,7 +255,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", hostcfg.AuthorizationHeader(endpoint, token))
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)

@@ -31,12 +31,16 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/hostcfg"
 )
 
 const (
-	// defaultGitHubAPIBase is the public GitHub REST API. The stub tests point
-	// the tool elsewhere through init["github_api_base"].
-	defaultGitHubAPIBase = "https://api.github.com"
+	// defaultGitHubAPIBase is the public GitHub REST API; a deployment running
+	// the development loop on another forge overrides it through
+	// hostcfg/OPEN_CHAT_GITHUB_API_BASE (ci#1207). The stub tests point the tool
+	// elsewhere through init["github_api_base"].
+	defaultGitHubAPIBase = hostcfg.DefaultAPIBase
 	// githubTrunkBranch is the branch this repo develops on; a retarget away
 	// from it needs allow_base_retarget.
 	githubTrunkBranch = "dev"
@@ -109,7 +113,7 @@ var GitHubPREditToolDef = ToolDefinition{
 		}
 		apiBase := strings.TrimSpace(githubStringFromInit(init, "github_api_base"))
 		if apiBase == "" {
-			apiBase = defaultGitHubAPIBase
+			apiBase = hostcfg.APIBase()
 		}
 		result, err := runGitHubPREdit(newAPIHTTPClient(), apiBase, token, in)
 		if err != nil {
@@ -328,7 +332,7 @@ func githubPREditDo(client *http.Client, method, endpoint, token string, payload
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", hostcfg.AuthorizationHeader(endpoint, token))
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
