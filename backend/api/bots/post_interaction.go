@@ -243,11 +243,35 @@ func composePostCommentBody(action postActionGithubComment, replyText, defaultHe
 	return body
 }
 
+// postTokenForRepo resolves the credential for one tracker repository, so the
+// split-forge deployment (tickets on Forgejo, code on git.msgmate.io) sends the
+// Forgejo token instead of the GitHub PAT (ci#1207). For github.com repositories
+// the historical OPEN_CHAT_GITHUB_POST_TOKEN still wins so existing single-forge
+// deployments keep their behaviour. The legacy variable is never used as a
+// fallback for the self-hosted forge: sending a github.com PAT to
+// git.msgmate.io both fails and leaks the credential to another host. It also
+// returns the environment variable that was consulted so "not configured"
+// errors name the right knob.
+func postTokenForRepo(repo string) (token string, tokenEnv string) {
+	if value, env := githublinks.TokenForRepo(repo); value != "" {
+		return value, env
+	}
+	envs := githublinks.TokenEnvForRepo(repo)
+	if len(envs) == 0 {
+		return "", postGithubTokenEnv
+	}
+	if envs[0] == postGithubTokenEnv {
+		// github.com-hosted repository: the legacy post token is authoritative.
+		return strings.TrimSpace(os.Getenv(postGithubTokenEnv)), postGithubTokenEnv
+	}
+	return "", envs[0]
+}
+
 // postGithubInteractionComment posts the composed comment to GitHub.
 func postGithubInteractionComment(action postActionGithubComment, replyText string) error {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token, tokenEnv := postTokenForRepo(action.Repo)
 	if token == "" {
-		return fmt.Errorf("%s is not configured; skipping github post action", postGithubTokenEnv)
+		return fmt.Errorf("%s is not configured; skipping github post action", tokenEnv)
 	}
 	body := composePostCommentBody(action, replyText, postActionDefaultReportHeader)
 	return postGithubIssueComment(token, action, body)
@@ -407,10 +431,10 @@ func runPlanAutoImplement(db *gorm.DB, queueClient *asynq.Client, queueInspector
 	if strings.TrimSpace(action.Bot) == "" {
 		return fmt.Errorf("plan_auto_implement action has no bot configured")
 	}
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token, tokenEnv := postTokenForRepo(action.Repo)
 	var commentErr error
 	if token == "" {
-		commentErr = fmt.Errorf("%s is not configured; skipping plan comment post action", postGithubTokenEnv)
+		commentErr = fmt.Errorf("%s is not configured; skipping plan comment post action", tokenEnv)
 	} else {
 		commentErr = postPlanAutoImplementCommentTo("", token, action, replyText)
 	}
@@ -584,9 +608,9 @@ func planImplementationGitHubAPIBase() string {
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
 // the existing post token.
 func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (string, error) {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token, tokenEnv := postTokenForRepo(action.Repo)
 	if token == "" {
-		return "", fmt.Errorf("%s is not configured", postGithubTokenEnv)
+		return "", fmt.Errorf("%s is not configured", tokenEnv)
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	return fetchIssueTitleTo(planImplementationGitHubAPIBase(), token, repo, action.Number)
