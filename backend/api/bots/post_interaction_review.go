@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -126,31 +128,29 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 	return reviewsEndpoint(base, repo, action.Number)
 }
 
-// reviewsEndpoint renders the review collection endpoint of one pull request.
+// reviewsEndpoint renders the review collection endpoint of one pull request on
+// the tracker the action targets (GitHub by default, a self-hosted Forgejo via
+// OPEN_CHAT_TRACKER_API_BASE, ci#1207).
 func reviewsEndpoint(apiBase, repo string, number int) string {
-	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
-	if base == "" {
-		base = "https://api.github.com"
-	}
-	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
+	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", resolveTrackerAPIBase(apiBase, nil), repo, number)
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL: a self-hosted Forgejo/Gitea URL (web or API form, ci#1207) yields
+// that tracker's review endpoint, a GitHub API URL is used as-is and a GitHub web
+// URL is rebased onto the API host.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
+	if api := githublinks.PullReviewsEndpoint(trimmed); api != "" {
+		return api
+	}
 	if strings.Contains(trimmed, "api.github.com/repos/") {
 		return trimmed + "/reviews"
 	}
-	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	base := resolveTrackerAPIBase(apiBase, &trimmed)
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
@@ -243,7 +243,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", trackerAcceptHeader(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {

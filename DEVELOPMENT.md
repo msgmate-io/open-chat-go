@@ -52,6 +52,33 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+### Posting the loop's reports back to the Forgejo tracker (ci#1207)
+
+The tickets the development loop works on (`msgmate-io/open-chat-go-ci`) live in
+that same Forgejo, so the post-interaction hook has to post issue comments, pull
+request reviews and issue-title lookups against `git.msgmate.io` instead of the
+public GitHub API. It does that without a second code path:
+
+- An issue/pull URL that names a tracker decides on its own: `backend/githublinks`
+  maps a web URL (`https://git.msgmate.io/{owner}/{repo}/issues/{n}`) onto the
+  REST endpoint (`https://git.msgmate.io/api/v1/repos/{owner}/{repo}/issues/{n}`)
+  and back. GitHub URLs keep resolving exactly as before.
+- `OPEN_CHAT_TRACKER_API_BASE` (eg `https://git.msgmate.io/api/v1`) is the
+  fallback for actions that carry no URL of their own, so repo+number targets
+  reach the self-hosted tracker too. Unset means the public GitHub API.
+  `OPEN_CHAT_GITHUB_API_BASE` still wins for the issue-title lookup, which is how
+  the tests point it at a local server.
+- The `Accept` header follows the resolved endpoint: `application/vnd.github+json`
+  on GitHub, plain `application/json` on Forgejo/Gitea.
+- The sandbox egress boundary (`backend/sandboxpool`, `backend/sandboxsession`
+  and `development/scripts/sandbox-pool-egress-gate.sh`) probes `git.msgmate.io`
+  next to the GitHub endpoints, so a pooled or netns sandbox can clone, push and
+  file tickets against the tracker it is actually working in.
+
+A Forgejo token is used the same way the GitHub one is (`Authorization: Bearer`),
+so the deployment only needs the tracker base plus the Forgejo token of the bot
+identity that is allowed to comment on the tracker.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
