@@ -104,6 +104,9 @@ var DefaultEgressTargets = []Target{
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+	// ci#1207: after the migration the private integrations, the ci tracker and
+	// the coding-sandbox repos live on the self-hosted Forgejo instance.
+	{Name: "forgejo", Kind: KindTCP, Host: "git.msgmate.io", Port: 443},
 }
 
 // Sentinel errors callers can match with errors.Is.

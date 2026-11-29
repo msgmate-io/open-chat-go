@@ -108,6 +108,8 @@ var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",
+	// ci#1207: the Forgejo instance that hosts the migrated repositories.
+	"git.msgmate.io",
 }
 
 // Sentinel errors callers can match with errors.Is.

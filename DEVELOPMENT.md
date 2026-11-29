@@ -52,6 +52,22 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+Because the migrated integration repositories are private, every CI job that
+checks them out needs credentials for `git.msgmate.io` in addition to GitHub
+(ci#1207). The convention the workflows follow is one `insteadOf` rewrite per
+host, installed from the `GIT_FORGEJO_TOKEN` secret (falling back to the job's
+own bot token):
+
+```bash
+git config --global url."https://oauth2:${GIT_FORGEJO_TOKEN}@git.msgmate.io/".insteadOf "https://git.msgmate.io/"
+```
+
+`.forgejo/actions/profile-setup` cannot read the `secrets` context, so callers
+pass the value in as the `forgejo_token` input. The rule is enforced by
+`development/scripts/tests/test_forgejo_git_credentials.py`, which fails when a
+`github.com` credential rewrite exists without the matching Forgejo one, or when
+a `profile-setup` call site forgets the input.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
