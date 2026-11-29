@@ -37,6 +37,10 @@ const (
 	// defaultGitHubAPIBase is the public GitHub REST API. The stub tests point
 	// the tool elsewhere through init["github_api_base"].
 	defaultGitHubAPIBase = "https://api.github.com"
+	// trackerAPIBaseEnv carries the API root of the tracker the loop actually
+	// works in (ci#1207); setting it moves this route onto the self-hosted
+	// Forgejo at git.msgmate.io.
+	trackerAPIBaseEnv = "OPEN_CHAT_TRACKER_API_BASE"
 	// githubTrunkBranch is the branch this repo develops on; a retarget away
 	// from it needs allow_base_retarget.
 	githubTrunkBranch = "dev"
@@ -108,6 +112,12 @@ var GitHubPREditToolDef = ToolDefinition{
 				githubTokenInitKey, strings.Join(githubTokenEnvNames, ", "))
 		}
 		apiBase := strings.TrimSpace(githubStringFromInit(init, "github_api_base"))
+		if apiBase == "" {
+			// ci#1207: the ci.msgmate.io development loop edits its pull
+			// requests in the self-hosted Forgejo, so the route follows
+			// OPEN_CHAT_TRACKER_API_BASE when it is set.
+			apiBase = strings.TrimSpace(os.Getenv(trackerAPIBaseEnv))
+		}
 		if apiBase == "" {
 			apiBase = defaultGitHubAPIBase
 		}
@@ -326,8 +336,14 @@ func githubPREditDo(client *http.Client, method, endpoint, token string, payload
 	if err != nil {
 		return nil, fmt.Errorf("could not build the %s request: %w", method, err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	// Forgejo/Gitea (ci#1207) rejects the GitHub media type and does not know
+	// the api-version header, so the headers follow the endpoint's host.
+	if strings.Contains(strings.ToLower(endpoint), "github.com") {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	} else {
+		req.Header.Set("Accept", "application/json")
+	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")

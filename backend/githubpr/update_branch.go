@@ -31,6 +31,11 @@ const (
 	UpdateBranchToolName = "github_pr_update_branch"
 	// DefaultBaseURL is the public GitHub REST API base.
 	DefaultBaseURL = "https://api.github.com"
+	// TrackerAPIBaseEnv redirects the route at a self-hosted tracker (ci#1207):
+	// the ci.msgmate.io development loop opens its PRs in the Forgejo at
+	// git.msgmate.io, so the same route has to be reachable there, eg
+	// `https://git.msgmate.io/api/v1`. Unset means the public GitHub API.
+	TrackerAPIBaseEnv = "OPEN_CHAT_TRACKER_API_BASE"
 
 	defaultTimeout   = 30 * time.Second
 	maxErrorBodySize = 1 << 16
@@ -188,7 +193,23 @@ func (c *Client) baseURL() string {
 			return base
 		}
 	}
+	if base := trackerBaseFromEnv(); base != "" {
+		return base
+	}
 	return DefaultBaseURL
+}
+
+// trackerBaseFromEnv returns the configured self-hosted tracker API base
+// (`OPEN_CHAT_TRACKER_API_BASE`), or "" when the route should talk to the
+// public GitHub API.
+func trackerBaseFromEnv() string {
+	return strings.TrimRight(strings.TrimSpace(os.Getenv(TrackerAPIBaseEnv)), "/")
+}
+
+// isSelfHostedTracker reports whether an API base points at a Forgejo/Gitea
+// instance instead of the public GitHub API.
+func isSelfHostedTracker(base string) bool {
+	return !strings.Contains(strings.ToLower(base), "github.com")
 }
 
 func (c *Client) token() string {
@@ -197,7 +218,23 @@ func (c *Client) token() string {
 			return token
 		}
 	}
+	if isSelfHostedTracker(c.baseURL()) {
+		if token := trackerTokenFromEnv(); token != "" {
+			return token
+		}
+	}
 	return TokenFromEnv()
+}
+
+// trackerTokenFromEnv resolves the token of the self-hosted tracker identity
+// when the route is pointed at Forgejo/Gitea rather than github.com.
+func trackerTokenFromEnv() string {
+	for _, key := range []string{"OPEN_CHAT_TRACKER_TOKEN", "FORGEJO_TOKEN", "GITEA_TOKEN"} {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func (c *Client) defaultRepo() string {
@@ -225,8 +262,15 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (*htt
 	if err != nil {
 		return nil, fmt.Errorf("building github request: %w", err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	// Forgejo/Gitea rejects the GitHub media type and has no api-version
+	// header; the same route has to run there for the ci.msgmate.io loop
+	// (ci#1207), so the headers follow the resolved base.
+	if isSelfHostedTracker(c.baseURL()) {
+		req.Header.Set("Accept", "application/json")
+	} else {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
