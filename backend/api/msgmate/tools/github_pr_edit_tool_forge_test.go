@@ -53,6 +53,7 @@ func clearForgeEnv(t *testing.T) {
 		"OPEN_CHAT_GIT_PROVIDER",
 		"OPEN_CHAT_GIT_WEB_BASE",
 		"OPEN_CHAT_GIT_API_BASE",
+		"OPEN_CHAT_GIT_FORGEJO_OWNERS",
 		"OPEN_CHAT_GITHUB_API_BASE",
 	} {
 		t.Setenv(name, "")
@@ -70,7 +71,7 @@ func TestGitHubPREditFollowsForgejoForge(t *testing.T) {
 	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", webBase)
 
 	out, err := GitHubPREditToolDef.RunFunction(GitHubPREditInput{
-		Repo:       "msgmate-io/open-chat-go-ci",
+		Repo:       "open-chat/open-chat-go",
 		PullNumber: 42,
 		Title:      "new title",
 	}, map[string]interface{}{"github_token": "test-token"})
@@ -88,7 +89,7 @@ func TestGitHubPREditFollowsForgejoForge(t *testing.T) {
 	if len(stub.paths) == 0 {
 		t.Fatal("the tool never reached the configured forge")
 	}
-	if !strings.HasPrefix(stub.paths[0], "/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/42") {
+	if !strings.HasPrefix(stub.paths[0], "/api/v1/repos/open-chat/open-chat-go/pulls/42") {
 		t.Fatalf("expected a Forgejo /api/v1 REST path, got %q", stub.paths[0])
 	}
 	for _, accept := range stub.accepts {
@@ -103,7 +104,7 @@ func TestGitHubPREditFollowsForgejoForge(t *testing.T) {
 // media type.
 func TestGitHubPREditDefaultsToGitHub(t *testing.T) {
 	clearForgeEnv(t)
-	if got := resolvePREditAPIBase(nil); got != defaultGitHubAPIBase {
+	if got := resolvePREditAPIBase(nil, "msgmate-io/open-chat-go-ci"); got != defaultGitHubAPIBase {
 		t.Fatalf("expected the GitHub default %q, got %q", defaultGitHubAPIBase, got)
 	}
 }
@@ -114,7 +115,24 @@ func TestGitHubPREditHonoursExplicitAPIBase(t *testing.T) {
 	clearForgeEnv(t)
 	t.Setenv("OPEN_CHAT_GIT_PROVIDER", "forgejo")
 	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", "https://git.msgmate.io")
-	if got := resolvePREditAPIBase(map[string]interface{}{"github_api_base": "http://127.0.0.1:9999"}); got != "http://127.0.0.1:9999" {
+	if got := resolvePREditAPIBase(map[string]interface{}{"github_api_base": "http://127.0.0.1:9999"}, "open-chat/open-chat-go"); got != "http://127.0.0.1:9999" {
 		t.Fatalf("expected the explicit init base to win, got %q", got)
+	}
+}
+
+// TestGitHubPREditRoutesPerOwner is the split-forge guarantee of ci#1207: with
+// the Forgejo provider configured, an open-chat/* repository is edited on
+// git.msgmate.io while the msgmate-io/open-chat-go-ci ticket tracker keeps
+// going to github.com - one deployment, two forges, no global switch.
+func TestGitHubPREditRoutesPerOwner(t *testing.T) {
+	clearForgeEnv(t)
+	t.Setenv("OPEN_CHAT_GIT_PROVIDER", "forgejo")
+	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", "https://git.msgmate.io")
+
+	if got := resolvePREditAPIBase(nil, "open-chat/open-chat-go"); got != "https://git.msgmate.io/api/v1" {
+		t.Fatalf("open-chat repo must resolve to the Forgejo REST base, got %q", got)
+	}
+	if got := resolvePREditAPIBase(nil, "msgmate-io/open-chat-go-ci"); got != defaultGitHubAPIBase {
+		t.Fatalf("the ci ticket tracker must stay on GitHub, got %q", got)
 	}
 }

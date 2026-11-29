@@ -155,7 +155,124 @@ const (
 	// EnvGitHubAPIBase is the legacy GitHub-only override; it stays supported so
 	// existing deployments (and the existing tests) keep working.
 	EnvGitHubAPIBase = "OPEN_CHAT_GITHUB_API_BASE"
+	// EnvGitForgejoOwners lists the owners (orgs/users) that live on the Forgejo
+	// instance when it only hosts part of the projects. ci#1207: the deployment
+	// keeps its ticket tracker on github.com (msgmate-io/open-chat-go-ci) while
+	// the code lives on git.msgmate.io under open-chat/*, so a globally selected
+	// forge would send one half of the loop to the wrong host. Unset means "the
+	// Forgejo host owns every repo", which keeps single-forge deployments simple.
+	EnvGitForgejoOwners = "OPEN_CHAT_GIT_FORGEJO_OWNERS"
+	// defaultForgejoOwners is the split-forge default of this deployment.
+	defaultForgejoOwners = "open-chat"
 )
+
+// ForgejoOwners reports the owners (organizations/users) whose repositories are
+// hosted on the Forgejo instance. A nil result means "no split": the configured
+// provider applies to every owner, which is the single-forge case.
+//
+// ci#1207: this deployment keeps its ticket tracker on github.com
+// (msgmate-io/open-chat-go-ci) and its code on git.msgmate.io (open-chat/*), so
+// routing by owner is what lets the automatic development loop read a ticket on
+// one forge and open the pull request on the other.
+func ForgejoOwners() []string {
+	if !ProviderForgejoFor(Provider()) {
+		return nil
+	}
+	// An empty value means "not configured" (compose/Kubernetes often inject an
+	// empty string for an unset variable), so the deployment default applies.
+	raw := strings.TrimSpace(os.Getenv(EnvGitForgejoOwners))
+	if raw == "" {
+		raw = defaultForgejoOwners
+	}
+	if raw == "" || strings.EqualFold(raw, "all") || raw == "*" {
+		return nil
+	}
+	owners := make([]string, 0, 4)
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
+	}) {
+		if owner := strings.Trim(strings.TrimSpace(part), "/"); owner != "" {
+			owners = append(owners, owner)
+		}
+	}
+	if len(owners) == 0 {
+		return nil
+	}
+	return owners
+}
+
+// ownerOf extracts the "owner" part of an "owner/name" repository reference. A
+// full URL is accepted as well, so callers can pass whatever they hold.
+func ownerOf(repo string) string {
+	ref := strings.TrimSpace(repo)
+	if ref == "" {
+		return ""
+	}
+	if parsed, err := url.Parse(ref); err == nil && parsed.Host != "" {
+		ref = strings.Trim(parsed.EscapedPath(), "/")
+	}
+	ref = strings.Trim(ref, "/")
+	if idx := strings.Index(ref, "/"); idx > 0 {
+		return ref[:idx]
+	}
+	return ""
+}
+
+// RepoOnForgejo reports whether repositories of that owner live on the Forgejo
+// host. It is false for every owner when Forgejo is not the configured provider.
+func RepoOnForgejo(repo string) bool {
+	if !ProviderForgejoFor(Provider()) {
+		return false
+	}
+	owners := ForgejoOwners()
+	if owners == nil {
+		return true
+	}
+	owner := ownerOf(repo)
+	if owner == "" {
+		return true
+	}
+	for _, candidate := range owners {
+		if strings.EqualFold(candidate, owner) {
+			return true
+		}
+	}
+	return false
+}
+
+// ProviderForRepo reports the forge flavour that owns a repository reference.
+func ProviderForRepo(repo string) string {
+	if RepoOnForgejo(repo) {
+		return ProviderForgejo
+	}
+	return ProviderGitHub
+}
+
+// APIBaseForRepo resolves the REST base for one repository reference, so a
+// single deployment can serve both forges at once (ci#1207). The configured
+// EnvGitAPIBase override still wins globally.
+func APIBaseForRepo(repo string) string {
+	if RepoOnForgejo(repo) {
+		return ForgeAPIBase()
+	}
+	if base := strings.TrimRight(strings.TrimSpace(os.Getenv(EnvGitHubAPIBase)), "/"); base != "" {
+		if parsed, err := url.Parse(base); err != nil || parsed.Host == "" || strings.Contains(parsed.EscapedPath(), "api/v1") {
+			// An override that points at the Forgejo REST API cannot serve the
+			// GitHub-hosted repositories of the split deployment.
+			return "https://" + gitHubAPIHost
+		}
+		return base
+	}
+	return "https://" + gitHubAPIHost
+}
+
+// WebBaseForRepo resolves the human-browsable base for one repository reference.
+func WebBaseForRepo(repo string) string {
+	if RepoOnForgejo(repo) {
+		return ForgeWebBase()
+	}
+	return "https://" + gitHubWebHost
+}
 
 func envOr(keys ...string) string {
 	for _, key := range keys {
@@ -169,6 +286,26 @@ func envOr(keys ...string) string {
 // Provider reports the configured forge flavour ("" means GitHub).
 func Provider() string {
 	return strings.ToLower(strings.TrimSpace(os.Getenv(EnvGitProvider)))
+}
+
+// ProviderForEndpoint derives the forge flavour from a REST base URL, so headers
+// and error handling can adapt to the host actually being called even when the
+// deployment serves both forges at once (ci#1207).
+func ProviderForEndpoint(endpoint string) string {
+	base := strings.ToLower(strings.TrimSpace(endpoint))
+	if base == "" {
+		return Provider()
+	}
+	if strings.Contains(base, "/api/v1") {
+		return ProviderForgejo
+	}
+	if parsed, err := url.Parse(base); err == nil {
+		host := strings.ToLower(parsed.Hostname())
+		if !strings.Contains(host, "github.com") && ProviderForgejoFor(Provider()) && strings.Contains(host, "msgmate.io") {
+			return ProviderForgejo
+		}
+	}
+	return ProviderGitHub
 }
 
 // ForgeAPIBase resolves the REST base of the configured forge, falling back to

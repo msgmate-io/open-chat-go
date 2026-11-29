@@ -169,3 +169,110 @@ func TestForgeBaseResolution(t *testing.T) {
 		}
 	})
 }
+
+// ci#1207: the deployment runs a split forge. Its code lives on the Forgejo
+// instance at git.msgmate.io under open-chat/*, while the automatic development
+// loop keeps its ticket tracker on github.com (msgmate-io/open-chat-go-ci). A
+// single global provider switch cannot serve that, so ownership is resolved per
+// repository reference.
+func TestSplitForgeOwnerRouting(t *testing.T) {
+	t.Run("default split", func(t *testing.T) {
+		t.Setenv(EnvGitProvider, ProviderForgejo)
+		t.Setenv(EnvGitWebBase, "https://git.msgmate.io")
+		for _, name := range []string{EnvGitAPIBase, EnvGitHubAPIBase} {
+			t.Setenv(name, "")
+		}
+		// Unset/empty so the deployment default applies.
+		t.Setenv(EnvGitForgejoOwners, "")
+		owners := ForgejoOwners()
+		if len(owners) != 1 || owners[0] != "open-chat" {
+			t.Fatalf("ForgejoOwners() = %v, want [open-chat]", owners)
+		}
+		if got := APIBaseForRepo("open-chat/open-chat-go"); got != "https://git.msgmate.io/api/v1" {
+			t.Fatalf("APIBaseForRepo(open-chat/open-chat-go) = %q", got)
+		}
+		if got := APIBaseForRepo("msgmate-io/open-chat-go-ci"); got != "https://api.github.com" {
+			t.Fatalf("APIBaseForRepo(msgmate-io/open-chat-go-ci) = %q", got)
+		}
+		// A full URL is accepted as well, and the owner still decides.
+		if got := WebBaseForRepo("https://git.msgmate.io/open-chat/open-chat-go"); got != "https://git.msgmate.io" {
+			t.Fatalf("WebBaseForRepo(forgejo url) = %q", got)
+		}
+		if got := WebBaseForRepo("msgmate-io/open-chat-go-ci"); got != "https://github.com" {
+			t.Fatalf("WebBaseForRepo(github repo) = %q", got)
+		}
+		if got := ProviderForRepo("open-chat/open-chat-go"); got != ProviderForgejo {
+			t.Fatalf("ProviderForRepo(open-chat) = %q", got)
+		}
+		if got := ProviderForRepo("msgmate-io/open-chat-go-ci"); got != ProviderGitHub {
+			t.Fatalf("ProviderForRepo(msgmate-io) = %q", got)
+		}
+	})
+
+	t.Run("single forge deployment", func(t *testing.T) {
+		t.Setenv(EnvGitProvider, ProviderForgejo)
+		t.Setenv(EnvGitWebBase, "https://git.msgmate.io")
+		t.Setenv(EnvGitForgejoOwners, "all")
+		if owners := ForgejoOwners(); owners != nil {
+			t.Fatalf("ForgejoOwners() = %v, want nil", owners)
+		}
+		if got := APIBaseForRepo("msgmate-io/open-chat-go-ci"); got != "https://git.msgmate.io/api/v1" {
+			t.Fatalf("APIBaseForRepo() = %q", got)
+		}
+	})
+
+	t.Run("explicit owner list", func(t *testing.T) {
+		t.Setenv(EnvGitProvider, ProviderForgejo)
+		t.Setenv(EnvGitWebBase, "https://git.msgmate.io")
+		t.Setenv(EnvGitForgejoOwners, " open-chat , msgmate-io ")
+		for _, repo := range []string{"open-chat/open-chat-go", "msgmate-io/open-chat-go-ci"} {
+			if got := APIBaseForRepo(repo); got != "https://git.msgmate.io/api/v1" {
+				t.Fatalf("APIBaseForRepo(%q) = %q", repo, got)
+			}
+		}
+		if got := APIBaseForRepo("someone/else"); got != "https://api.github.com" {
+			t.Fatalf("APIBaseForRepo(someone/else) = %q", got)
+		}
+	})
+
+	t.Run("github deployment keeps github for tracked repos", func(t *testing.T) {
+		for _, name := range []string{EnvGitProvider, EnvGitWebBase, EnvGitAPIBase, EnvGitForgejoOwners} {
+			t.Setenv(name, "")
+		}
+		t.Setenv(EnvGitHubAPIBase, "https://github.example.test/api/v3")
+		if got := APIBaseForRepo("msgmate-io/open-chat-go-ci"); got != "https://github.example.test/api/v3" {
+			t.Fatalf("APIBaseForRepo() = %q", got)
+		}
+		if got := ProviderForRepo("open-chat/open-chat-go"); got != ProviderGitHub {
+			t.Fatalf("ProviderForRepo() = %q", got)
+		}
+	})
+
+	t.Run("forgejo override never leaks to github repos", func(t *testing.T) {
+		t.Setenv(EnvGitProvider, ProviderForgejo)
+		t.Setenv(EnvGitWebBase, "https://git.msgmate.io")
+		t.Setenv(EnvGitAPIBase, "https://git.msgmate.io/api/v1")
+		if got := APIBaseForRepo("msgmate-io/open-chat-go-ci"); got != "https://api.github.com" {
+			t.Fatalf("APIBaseForRepo() = %q, want api.github.com", got)
+		}
+	})
+}
+
+func TestProviderForEndpoint(t *testing.T) {
+	t.Setenv(EnvGitProvider, ProviderForgejo)
+	t.Setenv(EnvGitWebBase, "https://git.msgmate.io")
+	cases := []struct {
+		endpoint string
+		want     string
+	}{
+		{"https://git.msgmate.io/api/v1/repos/open-chat/open-chat-go", ProviderForgejo},
+		{"https://git.msgmate.io/api/v1", ProviderForgejo},
+		{"https://api.github.com/repos/msgmate-io/open-chat-go-ci", ProviderGitHub},
+		{"", ProviderForgejo},
+	}
+	for _, tc := range cases {
+		if got := ProviderForEndpoint(tc.endpoint); got != tc.want {
+			t.Fatalf("ProviderForEndpoint(%q) = %q, want %q", tc.endpoint, got, tc.want)
+		}
+	}
+}

@@ -266,7 +266,7 @@ func postGithubIssueComment(token string, action postActionGithubComment, body s
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", gitAcceptHeader())
+	req.Header.Set("Accept", gitAcceptHeaderFor(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -314,7 +314,7 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", gitAcceptHeader())
+	req.Header.Set("Accept", gitAcceptHeaderFor(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -344,8 +344,8 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if base == "" {
-		// ci#1207: the configured forge, not always api.github.com.
-		base = gitAPIBase()
+		// ci#1207: the forge that owns this repo, not always api.github.com.
+		base = gitAPIBaseForRepo(repo)
 	}
 	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, action.Number)
 }
@@ -531,6 +531,19 @@ func titleCarriesWipMarker(title, marker string) bool {
 // rejects/ignores GitHub's vendor media type, so a Forgejo deployment gets plain
 // JSON (ci#1207).
 func gitAcceptHeader() string {
+	return gitAcceptHeaderFor("")
+}
+
+// gitAcceptHeaderFor is gitAcceptHeader resolved for one tracker endpoint, so a
+// split deployment (tickets on github.com, code on git.msgmate.io) sends the
+// right content negotiation to each host.
+func gitAcceptHeaderFor(endpoint string) string {
+	if endpoint != "" {
+		if githublinks.ProviderForgejoFor(githublinks.ProviderForEndpoint(endpoint)) {
+			return "application/json"
+		}
+		return "application/vnd.github+json"
+	}
 	if githublinks.ProviderForgejoFor(githublinks.Provider()) {
 		return "application/json"
 	}
@@ -550,6 +563,13 @@ const gitAPIBaseEnv = githublinks.EnvGitAPIBase
 // `https://git.msgmate.io` becomes `https://git.msgmate.io/api/v1`.
 func gitAPIBase() string {
 	return githublinks.ForgeAPIBase()
+}
+
+// gitAPIBaseForRepo resolves the tracker REST base for one repository, so a
+// split deployment routes msgmate-io/* (the ci ticket tracker) to github.com and
+// open-chat/* (the code) to git.msgmate.io (ci#1207).
+func gitAPIBaseForRepo(repo string) string {
+	return githublinks.APIBaseForRepo(repo)
 }
 
 // planImplementationGitHubAPIBase is the tracker API host used to resolve an
@@ -579,8 +599,8 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	}
 	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		// ci#1207: the configured forge, not always api.github.com.
-		base = gitAPIBase()
+		// ci#1207: the forge that owns this repo, not always api.github.com.
+		base = gitAPIBaseForRepo(repo)
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/issues/%d", base, repo, number)
 	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
@@ -588,7 +608,7 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", gitAcceptHeader())
+	req.Header.Set("Accept", gitAcceptHeaderFor(endpoint))
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
 		return "", err

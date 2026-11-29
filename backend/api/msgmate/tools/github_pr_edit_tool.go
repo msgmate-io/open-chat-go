@@ -110,7 +110,7 @@ var GitHubPREditToolDef = ToolDefinition{
 			return "", fmt.Errorf("github_pr_edit needs a GitHub token: set %s in the tool init or export one of %s",
 				githubTokenInitKey, strings.Join(githubTokenEnvNames, ", "))
 		}
-		apiBase := resolvePREditAPIBase(init)
+		apiBase := resolvePREditAPIBase(init, in.Repo)
 		result, err := runGitHubPREdit(newAPIHTTPClient(), apiBase, token, in)
 		if err != nil {
 			return "", err
@@ -327,8 +327,10 @@ func githubPREditDo(client *http.Client, method, endpoint, token string, payload
 		return nil, fmt.Errorf("could not build the %s request: %w", method, err)
 	}
 	// ci#1207: GitHub's vendor media type and API-version header are meaningless
-	// to Forgejo (git.msgmate.io); a Forgejo deployment gets plain JSON.
-	if githublinks.ProviderForgejoFor(githublinks.Provider()) {
+	// to Forgejo (git.msgmate.io); a Forgejo endpoint gets plain JSON. The call
+	// site resolves the base per repository, so the flavour is read off the
+	// endpoint instead of a single global provider switch.
+	if githublinks.ProviderForgejoFor(githublinks.ProviderForEndpoint(endpoint)) {
 		req.Header.Set("Accept", "application/json")
 	} else {
 		req.Header.Set("Accept", "application/vnd.github+json")
@@ -431,11 +433,14 @@ func githubTokenFromInit(init map[string]interface{}) string {
 
 // resolvePREditAPIBase resolves the REST base for the typed PR edit (ci#1207).
 // An explicit init["github_api_base"] wins (tests and callers may pin a stub);
-// otherwise the configured forge decides, so a Forgejo deployment
-// (OPEN_CHAT_GIT_PROVIDER=forgejo + OPEN_CHAT_GIT_WEB_BASE) edits pull requests
-// on git.msgmate.io instead of api.github.com.
-func resolvePREditAPIBase(init map[string]interface{}) string {
+// otherwise the forge that owns the repository decides, so a split deployment
+// edits a pull request on git.msgmate.io (open-chat/*) or github.com
+// (msgmate-io/*) depending on the repo, not on one global switch.
+func resolvePREditAPIBase(init map[string]interface{}, repo string) string {
 	if base := strings.TrimRight(strings.TrimSpace(githubStringFromInit(init, "github_api_base")), "/"); base != "" {
+		return base
+	}
+	if base := strings.TrimRight(strings.TrimSpace(githublinks.APIBaseForRepo(repo)), "/"); base != "" {
 		return base
 	}
 	if base := strings.TrimRight(strings.TrimSpace(githublinks.ForgeAPIBase()), "/"); base != "" {

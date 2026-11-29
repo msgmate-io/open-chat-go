@@ -131,8 +131,8 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		// ci#1207: fall back to the configured forge, not always api.github.com.
-		base = gitAPIBase()
+		// ci#1207: the forge that owns this repo, not always api.github.com.
+		base = gitAPIBaseForRepo(repo)
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
@@ -149,9 +149,9 @@ func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	repo := repoFromPullURL(trimmed)
 	if base == "" || repo == "" {
-		if base == "" {
-			// ci#1207: the configured forge, not always api.github.com.
-			base = gitAPIBase()
+		if base == "" && repo != "" {
+			// ci#1207: the forge that owns this repo, not always api.github.com.
+			base = gitAPIBaseForRepo(repo)
 		}
 		if repo == "" {
 			return ""
@@ -290,7 +290,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", gitAcceptHeader())
+	req.Header.Set("Accept", gitAcceptHeaderFor(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
