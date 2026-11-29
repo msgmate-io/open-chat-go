@@ -76,7 +76,7 @@ func NormalizeProvider(raw string) string {
 
 // ForgeFromEnv resolves the configured forge. An explicit provider wins;
 // without one the presence of a non-GitHub web base (`git.msgmate.io`) still
-// selects forkejo, so a deployment that only pins the base URL keeps working.
+// selects forgejo, so a deployment that only pins the base URL keeps working.
 func ForgeFromEnv() Forge {
 	web := strings.TrimRight(strings.TrimSpace(os.Getenv(EnvForgeBaseURL)), "/")
 	api := strings.TrimRight(strings.TrimSpace(os.Getenv(EnvForgeAPIBase)), "/")
