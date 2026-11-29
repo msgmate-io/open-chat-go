@@ -131,7 +131,8 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		// ci#1207: fall back to the configured forge, not always api.github.com.
+		base = gitAPIBase()
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
@@ -149,7 +150,8 @@ func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	repo := repoFromPullURL(trimmed)
 	if base == "" || repo == "" {
 		if base == "" {
-			base = "https://api.github.com"
+			// ci#1207: the configured forge, not always api.github.com.
+			base = gitAPIBase()
 		}
 		if repo == "" {
 			return ""

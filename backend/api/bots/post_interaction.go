@@ -344,7 +344,8 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		// ci#1207: the configured forge, not always api.github.com.
+		base = gitAPIBase()
 	}
 	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, action.Number)
 }
@@ -578,7 +579,8 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	}
 	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		// ci#1207: the configured forge, not always api.github.com.
+		base = gitAPIBase()
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/issues/%d", base, repo, number)
 	req, err := http.NewRequest(http.MethodGet, endpoint, nil)

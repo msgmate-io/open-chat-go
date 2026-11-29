@@ -31,11 +31,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/githublinks"
 )
 
 const (
-	// defaultGitHubAPIBase is the public GitHub REST API. The stub tests point
-	// the tool elsewhere through init["github_api_base"].
+	// defaultGitHubAPIBase is the public GitHub REST API the tool used to always
+	// talk to. Since ci#1207 the base is resolved by githublinks.ForgeAPIBase(),
+	// which returns exactly this value when no forge is configured.
 	defaultGitHubAPIBase = "https://api.github.com"
 	// githubTrunkBranch is the branch this repo develops on; a retarget away
 	// from it needs allow_base_retarget.
@@ -107,10 +110,7 @@ var GitHubPREditToolDef = ToolDefinition{
 			return "", fmt.Errorf("github_pr_edit needs a GitHub token: set %s in the tool init or export one of %s",
 				githubTokenInitKey, strings.Join(githubTokenEnvNames, ", "))
 		}
-		apiBase := strings.TrimSpace(githubStringFromInit(init, "github_api_base"))
-		if apiBase == "" {
-			apiBase = defaultGitHubAPIBase
-		}
+		apiBase := resolvePREditAPIBase(init)
 		result, err := runGitHubPREdit(newAPIHTTPClient(), apiBase, token, in)
 		if err != nil {
 			return "", err
@@ -326,8 +326,14 @@ func githubPREditDo(client *http.Client, method, endpoint, token string, payload
 	if err != nil {
 		return nil, fmt.Errorf("could not build the %s request: %w", method, err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	// ci#1207: GitHub's vendor media type and API-version header are meaningless
+	// to Forgejo (git.msgmate.io); a Forgejo deployment gets plain JSON.
+	if githublinks.ProviderForgejoFor(githublinks.Provider()) {
+		req.Header.Set("Accept", "application/json")
+	} else {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -421,6 +427,21 @@ func githubTokenFromInit(init map[string]interface{}) string {
 		}
 	}
 	return ""
+}
+
+// resolvePREditAPIBase resolves the REST base for the typed PR edit (ci#1207).
+// An explicit init["github_api_base"] wins (tests and callers may pin a stub);
+// otherwise the configured forge decides, so a Forgejo deployment
+// (OPEN_CHAT_GIT_PROVIDER=forgejo + OPEN_CHAT_GIT_WEB_BASE) edits pull requests
+// on git.msgmate.io instead of api.github.com.
+func resolvePREditAPIBase(init map[string]interface{}) string {
+	if base := strings.TrimRight(strings.TrimSpace(githubStringFromInit(init, "github_api_base")), "/"); base != "" {
+		return base
+	}
+	if base := strings.TrimRight(strings.TrimSpace(githublinks.ForgeAPIBase()), "/"); base != "" {
+		return base
+	}
+	return defaultGitHubAPIBase
 }
 
 // githubStringFromInit reads a string init value, also accepting a numeric one
