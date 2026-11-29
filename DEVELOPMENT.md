@@ -166,6 +166,43 @@ prompts stay byte-identical, and the block never contains a secret value: it is
 unit tested in `backend/devloop/forge_playbook_test.go` (Forgejo repo, GitHub
 repo, plain deployment, missing ticket, credential leak).
 
+### One command answers "can the loop work for this repo and this ticket?" (ci#1207)
+
+The pieces above are each unit tested, but they only ever fail independently in
+practice: a deployment can route a repository to the self-hosted forge and still
+hand the loop a github.com credential, or pin `OPEN_CHAT_GIT_API_BASE` so the
+github.com tracker silently inherits the Forgejo REST base. Either way the agent
+pushes a branch and the ticket write-back dies on a 401/404 that nobody reads.
+
+`backend/devloop.LoopPreflight` evaluates the resolved loop configuration as a
+list of named checks, and `backend/scripts/devloop_preflight` renders it:
+
+```bash
+go run ./backend/scripts/devloop_preflight \
+  --repo=open-chat/open-chat-go \
+  --ticket=msgmate-io/open-chat-go-ci#1207            # or the full issue URL
+
+# exit non-zero when something blocks the loop (usable as a deployment gate)
+go run ./backend/scripts/devloop_preflight ... --check
+
+# additionally issue ONE GET of the ticket endpoint and report only the status
+go run ./backend/scripts/devloop_preflight ... --probe
+```
+
+The report resolves, for the repository and the tracker ticket independently:
+the forge provider, the browsable base, the REST base, the `Authorization`
+scheme (`Bearer` on github.com, `token` on Forgejo), the `Accept` header, the
+tracker line, whether the dispatch prompt carries the continuity instruction and
+whether it carries the forge block. Without `--probe` it performs no network
+call (`--probe` is refused/offline-safe by reporting the transport error), and it
+never renders a credential value - only the *name* of the variable that is set,
+which `backend/devloop/preflight_test.go` asserts by grepping the rendered
+report for the secret.
+
+The CLI accepts `--format=json` for automation. Run it after every deployment
+config change; a green preflight plus a green `--probe` is the precondition for
+dispatching a ticket automatically.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
