@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"backend/forgehost"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -103,9 +105,14 @@ func decodePostActionPullRequestReview(raw map[string]interface{}) (postActionPu
 
 // reviewTargetEndpoint derives the review collection endpoint of a review
 // action. An explicit `pull_url` wins; otherwise repo+number is used. A non-empty
-// apiBase overrides the public GitHub API host (used by tests).
+// apiBase overrides the configured forge API host (used by tests); an empty one
+// resolves to forgehost.APIBase() so the loop follows git.msgmate.io when
+// configured (ci#1207).
 func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	if base == "" {
+		base = forgehost.APIBase()
+	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if repo != "" && !strings.Contains(repo, "/") && strings.TrimSpace(action.Org) != "" {
 		// The dispatch pins a separate `org` field next to a bare repo name;
@@ -130,43 +137,70 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = forgehost.APIBase()
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
 // request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// API URLs of both public GitHub and the configured forge are recognized.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if isForgeAPIReposURL(trimmed) {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	if base == "" {
+		base = forgehost.APIBase()
+	}
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// isForgeAPIReposURL reports whether rawURL already points at a forge REST API
+// repository path (public GitHub root form or the /api/v1 form of a self-hosted
+// Gitea/Forgejo).
+func isForgeAPIReposURL(rawURL string) bool {
+	if rawURL == "" {
+		return false
+	}
+	if strings.Contains(rawURL, "api.github.com/repos/") {
+		return true
+	}
+	apiHost := forgehost.APIHost()
+	return apiHost != "" && strings.Contains(rawURL, apiHost+"/api/v1/repos/")
+}
+
+// repoFromPullURL extracts owner/repo from a forge web pull request URL. Public
+// GitHub is always recognized; the configured forge web host (eg git.msgmate.io)
+// is recognized too (ci#1207).
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
-		return ""
+	markers := []string{"github.com/"}
+	if webHost := forgehost.WebHost(); webHost != "" && !strings.EqualFold(webHost, "github.com") {
+		markers = append(markers, webHost+"/")
 	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
-		return ""
+	for _, marker := range markers {
+		idx := strings.Index(strings.ToLower(rawURL), marker)
+		if idx < 0 {
+			continue
+		}
+		rest := strings.Trim(rawURL[idx+len(marker):], "/")
+		// A self-hosted forge may hand us its API path form; drop the prefix so
+		// the owner stays the first segment.
+		if trimmed := strings.TrimPrefix(rest, "api/v1/repos/"); trimmed != rest {
+			rest = trimmed
+		}
+		parts := strings.Split(rest, "/")
+		if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+			return ""
+		}
+		return parts[0] + "/" + parts[1]
 	}
-	return parts[0] + "/" + parts[1]
+	return ""
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL

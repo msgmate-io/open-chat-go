@@ -69,6 +69,9 @@ var coreEnvDescriptions = map[string]string{
 	"MSGMATE_CLUSTER_HOST":        "Msgmate cluster API base URL.",
 	"OPEN_CHAT_SEAL_KEY":          "Key used to seal/encrypt stored secrets.",
 	"OPEN_CHAT_GITHUB_POST_TOKEN": "GitHub token used by the server for posting comments (CI bots).",
+	"OPEN_CHAT_FORGE_API_BASE":    "REST API base of a self-hosted Gitea/Forgejo (eg https://git.msgmate.io/api/v1); empty means public GitHub.",
+	"OPEN_CHAT_FORGE_WEB_HOST":    "Web host of a self-hosted forge when it cannot be derived from OPEN_CHAT_FORGE_API_BASE (eg git.msgmate.io).",
+	"OPEN_CHAT_FORGE_TOKEN":       "Token for the self-hosted forge (git.msgmate.io); fallback for GITEA_TOKEN/GH_TOKEN.",
 	"OPEN_CHAT_DEPLOYMENT_TYPE":   "Explicit deployment type reported in the UI (managed/container/service/binary).",
 }
 

@@ -31,12 +31,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/forgehost"
 )
 
 const (
-	// defaultGitHubAPIBase is the public GitHub REST API. The stub tests point
-	// the tool elsewhere through init["github_api_base"].
-	defaultGitHubAPIBase = "https://api.github.com"
 	// githubTrunkBranch is the branch this repo develops on; a retarget away
 	// from it needs allow_base_retarget.
 	githubTrunkBranch = "dev"
@@ -47,13 +46,11 @@ const (
 	githubTokenInitKey = "github_token"
 )
 
-// githubTokenEnvNames is the fallback order for a GitHub token: the coder's
-// post-action PAT first, then the sandbox-exported tokens.
-var githubTokenEnvNames = []string{
-	"OPEN_CHAT_GITHUB_POST_TOKEN",
-	"GITHUB_TOKEN",
-	"GH_TOKEN",
-}
+// githubTokenEnvNames is the fallback order for a forge token, shared with the
+// rest of the backend through forgehost (public GitHub PAT names first, then the
+// self-hosted Gitea/Forgejo names the ci.msgmate.io deployment exports for
+// git.msgmate.io, ci#1207).
+var githubTokenEnvNames = forgehost.TokenEnvNames
 
 // GitHubPREditInput is the tool input. Every optional field that is empty is
 // left untouched; at least one change is required.
@@ -109,7 +106,7 @@ var GitHubPREditToolDef = ToolDefinition{
 		}
 		apiBase := strings.TrimSpace(githubStringFromInit(init, "github_api_base"))
 		if apiBase == "" {
-			apiBase = defaultGitHubAPIBase
+			apiBase = forgehost.APIBase()
 		}
 		result, err := runGitHubPREdit(newAPIHTTPClient(), apiBase, token, in)
 		if err != nil {

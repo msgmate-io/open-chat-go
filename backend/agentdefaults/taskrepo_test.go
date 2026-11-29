@@ -303,3 +303,29 @@ func TestReconcileTaskRepoKeepsConfiguredHost(t *testing.T) {
 		})
 	}
 }
+
+// ci#1207: on the ci.msgmate.io deployment a bare `owner/name` task repo must
+// resolve against the configured self-hosted forge, not be hardwired to
+// github.com, while an explicitly hosted pin keeps its host.
+func TestReconcileTaskRepoPrefersConfiguredForge(t *testing.T) {
+	t.Setenv("OPEN_CHAT_FORGE_API_BASE", "https://git.msgmate.io/api/v1")
+	taskTags := []string{"repo:msgmate-io/open-chat-go-ci"}
+
+	cases := []struct {
+		name   string
+		stored string
+		want   string
+	}{
+		{"bare slug", "msgmate-io/msgmate-coder-mcp", "https://git.msgmate.io/msgmate-io/open-chat-go-ci"},
+		{"forge https pin keeps its host", "https://git.msgmate.io/msgmate-io/msgmate-coder-mcp", "https://git.msgmate.io/msgmate-io/open-chat-go-ci"},
+		{"public github pin keeps github", "https://github.com/msgmate-io/msgmate-coder-mcp", "https://github.com/msgmate-io/open-chat-go-ci"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			config := storedPinnedConfig(tc.stored)
+			if got := pinnedRepoOf(t, ReconcileTaskRepo(config, taskTags, nil)); got != tc.want {
+				t.Fatalf("rewritten pin = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

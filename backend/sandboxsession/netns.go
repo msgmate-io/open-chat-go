@@ -40,6 +40,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/forgehost"
 )
 
 // Deployment levers. All of them are optional.
@@ -108,6 +110,13 @@ var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",
+}
+
+// netnsEgressHosts is DefaultNetnsEgressHosts plus the configured self-hosted
+// forge hosts (git.msgmate.io, ci#1207). It equals the default list for a
+// public-GitHub deployment.
+func netnsEgressHosts() []string {
+	return forgehost.AppendHosts(DefaultNetnsEgressHosts)
 }
 
 // Sentinel errors callers can match with errors.Is.
@@ -437,7 +446,7 @@ func NewNetnsPlan(identity WorkspaceIdentity) (NetnsPlan, error) {
 		Sidecar:             DefaultSlirpSidecar(),
 		Command:             []string{DefaultNetnsBinary, "netns", "exec", namespace, "--"},
 		ResolvConfPath:      NetnsResolvConfDir + "/" + namespace + "/resolv.conf",
-		EgressHosts:         append([]string(nil), DefaultNetnsEgressHosts...),
+		EgressHosts:         netnsEgressHosts(),
 	}
 	if err := plan.Validate(); err != nil {
 		return NetnsPlan{}, err

@@ -23,6 +23,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"backend/forgehost"
 )
 
 const (
@@ -143,15 +145,12 @@ var UpdateBranchToolSpec = ToolSpec{
 	},
 }
 
-// TokenFromEnv resolves the GitHub token the same way the rest of the backend
-// does, so the route needs no new secret plumbing.
+// TokenFromEnv resolves the forge token the same way the rest of the backend
+// does, so the route needs no new secret plumbing. The self-hosted forge token
+// names (ci#1207) come last so a deployment against git.msgmate.io works without
+// a GitHub PAT.
 func TokenFromEnv() string {
-	for _, key := range []string{"OPEN_CHAT_GITHUB_POST_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"} {
-		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
-			return value
-		}
-	}
-	return ""
+	return forgehost.TokenFromEnv()
 }
 
 // RepoFromEnv returns the configured default repository (owner/name).
@@ -188,7 +187,10 @@ func (c *Client) baseURL() string {
 			return base
 		}
 	}
-	return DefaultBaseURL
+	// An unset client base follows the configured forge (forgehost: public GitHub
+	// unless OPEN_CHAT_FORGE_API_BASE points at a self-hosted Gitea/Forgejo such
+	// as git.msgmate.io, ci#1207).
+	return forgehost.APIBase()
 }
 
 func (c *Client) token() string {

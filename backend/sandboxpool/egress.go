@@ -44,6 +44,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"backend/forgehost"
 )
 
 // Probe kinds. A dns probe resolves a name, a tcp probe dials host:port.
@@ -99,11 +101,39 @@ const ProbeScriptPath = "development/scripts/sandbox-pool-egress-gate.sh"
 // namespace answers) plus the GitHub and GitHub API endpoints the credential
 // flow of ci#497 and `gh` need (github.com for git, api.github.com for the API,
 // uploads.github.com for release/asset uploads).
+//
+// The public GitHub endpoints stay, because the monorepo keeps mirroring there;
+// a self-hosted forge (git.msgmate.io, ci#1207) is appended by defaultTargets so
+// a sandbox can also clone, push and talk to the Forgejo API.
 var DefaultEgressTargets = []Target{
 	{Name: "cluster-dns", Kind: KindDNS, Host: "kubernetes.default.svc.cluster.local"},
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+}
+
+// defaultTargets returns DefaultEgressTargets extended with the configured
+// self-hosted forge hosts (empty for the public-GitHub default, so a stock
+// deployment probes exactly the four targets above).
+func defaultTargets() []Target {
+	targets := append([]Target(nil), DefaultEgressTargets...)
+	seen := make(map[string]struct{}, len(targets))
+	for _, target := range targets {
+		seen[strings.ToLower(target.Host)] = struct{}{}
+	}
+	for _, host := range forgehost.Hosts() {
+		if _, ok := seen[host]; ok {
+			continue
+		}
+		seen[host] = struct{}{}
+		targets = append(targets, Target{Name: "forge-" + targetNameHost(host), Kind: KindTCP, Host: host, Port: 443})
+	}
+	return targets
+}
+
+// targetNameHost renders a host into a report-safe target name.
+func targetNameHost(host string) string {
+	return strings.NewReplacer(".", "-", "_", "-").Replace(host)
 }
 
 // Sentinel errors callers can match with errors.Is.
@@ -308,7 +338,7 @@ var (
 // NewGate builds a gate for the given targets, configured from the environment.
 func NewGate(targets []Target) *Gate {
 	if len(targets) == 0 {
-		targets = DefaultEgressTargets
+		targets = defaultTargets()
 	}
 	gate := &Gate{
 		targets:      append([]Target(nil), targets...),
@@ -339,7 +369,7 @@ func NewGate(targets []Target) *Gate {
 
 // DefaultGate is the process-wide gate used on the lease path.
 func DefaultGate() *Gate {
-	defaultGateOnce.Do(func() { defaultGate = NewGate(DefaultEgressTargets) })
+	defaultGateOnce.Do(func() { defaultGate = NewGate(nil) })
 	return defaultGate
 }
 

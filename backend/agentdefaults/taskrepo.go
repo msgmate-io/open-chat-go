@@ -3,6 +3,8 @@ package agentdefaults
 import (
 	"fmt"
 	"strings"
+
+	"backend/forgehost"
 )
 
 // Task-repo reconciliation (ci#687, surfaced by the native-coder self-check
@@ -126,24 +128,35 @@ func pinnedWorkspaceRepo(config map[string]interface{}) string {
 // RepoPrefix returns the URL prefix (scheme+host, or the scp-like `git@host:`)
 // a repository reference was written with, so a rewritten pin keeps the host it
 // was configured with instead of being forced onto github.com. A bare
-// `owner/name` slug has no host, and defaults to https://github.com/.
+// `owner/name` slug has no host, and defaults to the configured forge web host
+// (public GitHub unless OPEN_CHAT_FORGE_WEB_HOST/OPEN_CHAT_FORGE_API_BASE point
+// the deployment at a self-hosted forge such as git.msgmate.io, ci#1207).
 func RepoPrefix(reference string) string {
 	trimmed := strings.TrimSpace(reference)
 	if trimmed == "" {
-		return "https://github.com/"
+		return defaultRepoPrefix()
 	}
 	if idx := strings.Index(trimmed, "://"); idx >= 0 {
 		rest := trimmed[idx+3:]
 		slash := strings.Index(rest, "/")
 		if slash < 0 {
-			return "https://github.com/"
+			return defaultRepoPrefix()
 		}
 		return trimmed[:idx+3] + rest[:slash] + "/"
 	}
 	if colon := strings.Index(trimmed, ":"); colon >= 0 && !strings.Contains(trimmed[:colon], "/") {
 		return trimmed[:colon+1]
 	}
-	return "https://github.com/"
+	return defaultRepoPrefix()
+}
+
+// defaultRepoPrefix is the host prefix bare `owner/name` slugs resolve to.
+func defaultRepoPrefix() string {
+	host := forgehost.WebHost()
+	if host == "" {
+		host = forgehost.GitHubHost
+	}
+	return "https://" + host + "/"
 }
 
 // ReconcileTaskRepo rewrites a *stored* workspace pin that contradicts the task

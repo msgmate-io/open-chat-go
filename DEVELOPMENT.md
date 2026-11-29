@@ -48,6 +48,27 @@ The git integration is configured with a `forgejo` bootstrap token
 (`provider: forgejo`, `base_url: https://git.msgmate.io`) so repository
 indexing, issue creation and PR sessions operate against the same backend.
 
+#### One forge host, resolved in one place (ci#1207)
+
+The auto-development loop (coder sandbox egress gate, `gh`/API calls, PR
+retargeting, bare `owner/name` task repos, issue/comment link rendering) used to
+hardcode `github.com` / `api.github.com`. Every one of those call sites now reads
+the same resolver, `backend/forgehost`, so a self-hosted deployment only sets
+env vars:
+
+| env | meaning |
+| --- | --- |
+| `OPEN_CHAT_FORGE_API_BASE` | REST API base, e.g. `https://git.msgmate.io/api/v1` (empty = public GitHub) |
+| `OPEN_CHAT_FORGE_WEB_HOST` | web host when it cannot be derived from the API base |
+| `OPEN_CHAT_FORGE_TOKEN` / `GITEA_TOKEN` | forge token, used after the GitHub PAT names |
+| `OPEN_CHAT_GITHUB_API_BASE` | legacy alias, still honoured (lower precedence) |
+
+With nothing set, every helper returns exactly the public GitHub values it did
+before, so the public deployment is unchanged; with
+`OPEN_CHAT_FORGE_API_BASE=https://git.msgmate.io/api/v1` the sandbox egress plan
+and netns verification additionally probe `git.msgmate.io`, the PR/issue API
+calls target the Forgejo REST API, and bare task repos resolve to the forge.
+
 A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
