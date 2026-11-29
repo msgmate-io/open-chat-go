@@ -136,3 +136,29 @@ func TestCI927ReviewPublishesAsPullRequestReview(t *testing.T) {
 		t.Fatalf("review endpoint = %q, want the /pulls/927/reviews endpoint", got)
 	}
 }
+
+// TestCI1207ReviewEndpointHonoursForge pins ci#1207: reviews of the tracker
+// repository (and of any pull request URL on the self-hosted forge) are
+// submitted to the Forgejo REST API, while GitHub pull requests keep their
+// GitHub endpoint.
+func TestCI1207ReviewEndpointHonoursForge(t *testing.T) {
+	t.Setenv(forgeAPIBaseEnv, "")
+
+	forgeAction := postActionPullRequestReview{Repo: forgeTrackerRepo, Number: 7}
+	if got, want := reviewTargetEndpoint(forgeAction, ""), "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/7/reviews"; got != want {
+		t.Fatalf("forge review endpoint = %q, want %q", got, want)
+	}
+	githubAction := postActionPullRequestReview{Repo: "msgmate-io/open-chat-go", Number: 7}
+	if got, want := reviewTargetEndpoint(githubAction, ""), "https://api.github.com/repos/msgmate-io/open-chat-go/pulls/7/reviews"; got != want {
+		t.Fatalf("github review endpoint = %q, want %q", got, want)
+	}
+
+	// A self-contained forge pull request URL wins over the default base.
+	if got, want := reviewEndpointFromPullURL("https://git.msgmate.io/msgmate-io/open-chat-go-ci/pulls/7", "", 7), "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/7/reviews"; got != want {
+		t.Fatalf("forge pull url endpoint = %q, want %q", got, want)
+	}
+	// An already-API-shaped forge URL is used as-is.
+	if got, want := reviewEndpointFromPullURL("https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/7/", "", 7), "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/7/reviews"; got != want {
+		t.Fatalf("forge api url endpoint = %q, want %q", got, want)
+	}
+}

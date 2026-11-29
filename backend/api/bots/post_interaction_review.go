@@ -130,7 +130,12 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		// The tracker repository (ci#1207) is served by the self-hosted forge.
+		if isForgeTrackerRepo(repo) {
+			base = forgeAPIBase()
+		} else {
+			base = "https://api.github.com"
+		}
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
@@ -139,25 +144,33 @@ func reviewsEndpoint(apiBase, repo string, number int) string {
 // request URL: an API URL is used as-is, a web URL is rebased onto the API host.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if strings.Contains(trimmed, "api.github.com/repos/") || strings.Contains(trimmed, "/api/v1/repos/") {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
+	if base == "" {
+		if isForgeHost(trimmed) {
+			base = forgeAPIBase()
+		} else {
 			base = "https://api.github.com"
 		}
-		if repo == "" {
-			return ""
-		}
+	}
+	if repo == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// repoFromPullURL extracts owner/repo from a GitHub (or self-hosted forge) pull
+// request URL, in both the web and the REST API form.
 func repoFromPullURL(rawURL string) string {
 	marker := "github.com/"
+	if idx := strings.Index(rawURL, "/api/v1/repos/"); idx >= 0 {
+		marker = "/api/v1/repos/"
+	} else if idx := strings.Index(rawURL, "git.msgmate.io/"); idx >= 0 {
+		marker = "git.msgmate.io/"
+	}
 	idx := strings.Index(rawURL, marker)
 	if idx < 0 {
 		return ""
@@ -242,8 +255,8 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Authorization", apiAuthHeader(endpoint, apiTokenFor(endpoint, token)))
+	req.Header.Set("Accept", apiAcceptHeader(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -251,7 +264,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("github api returned status %d submitting pull request review", resp.StatusCode)
+		return fmt.Errorf("api returned status %d submitting pull request review", resp.StatusCode)
 	}
 	return nil
 }

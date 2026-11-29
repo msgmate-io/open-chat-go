@@ -253,10 +253,15 @@ func postGithubInteractionComment(action postActionGithubComment, replyText stri
 
 // postGithubIssueComment POSTs a comment body to the action's target.
 func postGithubIssueComment(token string, action postActionGithubComment, body string) error {
-	endpoint := strings.TrimSpace(commentTargetEndpoint(action, "https://api.github.com"))
+	// No API base override: commentTargetEndpoint keeps GitHub for GitHub
+	// references and switches to the self-hosted forge (ci#1207) for tracker
+	// issues, so a forge issue reference is not mangled into a github.com
+	// comment endpoint.
+	endpoint := strings.TrimSpace(commentTargetEndpoint(action, ""))
 	if endpoint == "" {
-		return fmt.Errorf("no github target endpoint could be derived from the post action")
+		return fmt.Errorf("no api target endpoint could be derived from the post action")
 	}
+	token = apiTokenFor(endpoint, token)
 	payload, err := json.Marshal(map[string]string{"body": body})
 	if err != nil {
 		return err
@@ -265,8 +270,8 @@ func postGithubIssueComment(token string, action postActionGithubComment, body s
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Authorization", apiAuthHeader(endpoint, token))
+	req.Header.Set("Accept", apiAcceptHeader(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -274,7 +279,7 @@ func postGithubIssueComment(token string, action postActionGithubComment, body s
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("github api returned status %d posting issue comment", resp.StatusCode)
+		return fmt.Errorf("api returned status %d posting issue comment", resp.StatusCode)
 	}
 	return nil
 }
@@ -303,8 +308,9 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 	body := composePostCommentBody(comment, replyText, postActionPlanImplementHeader)
 	endpoint := strings.TrimSpace(commentTargetEndpoint(comment, apiBase))
 	if endpoint == "" {
-		return fmt.Errorf("no github target endpoint could be derived from the plan post action")
+		return fmt.Errorf("no api target endpoint could be derived from the plan post action")
 	}
+	token = apiTokenFor(endpoint, token)
 	payload, err := json.Marshal(map[string]string{"body": body})
 	if err != nil {
 		return err
@@ -313,8 +319,8 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Authorization", apiAuthHeader(endpoint, token))
+	req.Header.Set("Accept", apiAcceptHeader(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -322,19 +328,26 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("github api returned status %d posting the plan comment", resp.StatusCode)
+		return fmt.Errorf("api returned status %d posting the plan comment", resp.StatusCode)
 	}
 	return nil
 }
 
-// commentTargetEndpoint derives the comment collection endpoint of a github
-// comment action. An explicit `issue_url` wins; otherwise repo+number is used.
-// A non-empty apiBase overrides the public GitHub API host (used by tests).
+// commentTargetEndpoint derives the comment collection endpoint of a comment
+// action. An explicit `issue_url` wins; otherwise repo+number is used. A
+// non-empty apiBase overrides the public API host (used by tests). When no
+// override is given, references served by the self-hosted forge (ci#1207) are
+// addressed through its REST API, everything else keeps GitHub.
 func commentTargetEndpoint(action postActionGithubComment, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	issue := ""
 	if action.Issue != nil {
 		issue = strings.TrimSpace(*action.Issue)
+	}
+	if base == "" {
+		if endpoint, ok := forgeCommentCollectionEndpoint(issue, action.Repo, action.Number); ok {
+			return endpoint
+		}
 	}
 	if issue != "" {
 		return strings.TrimSuffix(issue, "/") + "/comments"
@@ -404,10 +417,12 @@ func runPlanAutoImplement(db *gorm.DB, queueClient *asynq.Client, queueInspector
 	if strings.TrimSpace(action.Bot) == "" {
 		return fmt.Errorf("plan_auto_implement action has no bot configured")
 	}
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	token := forgeToken(os.Getenv(postGithubTokenEnv))
 	var commentErr error
 	if token == "" {
-		commentErr = fmt.Errorf("%s is not configured; skipping plan comment post action", postGithubTokenEnv)
+		// The comment half is best-effort: without a token the dispatch still
+		// runs, gated because the plan was not posted (ci#1028).
+		commentErr = fmt.Errorf("%s (or %s) is not configured; skipping plan comment post action", postGithubTokenEnv, forgeTokenEnv)
 	} else {
 		commentErr = postPlanAutoImplementCommentTo("", token, action, replyText)
 	}
@@ -537,18 +552,40 @@ func planImplementationGitHubAPIBase() string {
 }
 
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
-// the existing post token.
+// the existing post token. The tracker repository lives on the self-hosted
+// forge (ci#1207), so its title is resolved through the Forgejo API instead of
+// GitHub.
 func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (string, error) {
+	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
+	issueURL := ""
+	if action.Issue != nil {
+		issueURL = strings.TrimSpace(*action.Issue)
+	}
+	// The dispatch may name the tracker issue by URL only, so derive the slug
+	// from it before deciding which API to talk to.
+	if repo == "" && issueURL != "" {
+		repo = strings.Trim(strings.TrimSpace(forgeRepoSegmentFromIssueURL(issueURL)), "/")
+	}
+	if isForgeTrackerRepo(repo) || (issueURL != "" && isForgeHost(issueURL)) {
+		token := forgeToken(os.Getenv(postGithubTokenEnv))
+		if token == "" {
+			return "", fmt.Errorf("%s is not configured", forgeTokenEnv)
+		}
+		if repo == "" {
+			return "", fmt.Errorf("no repository to resolve an issue title from")
+		}
+		return fetchIssueTitleTo(forgeAPIBase(), token, repo, action.Number)
+	}
 	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
 	if token == "" {
 		return "", fmt.Errorf("%s is not configured", postGithubTokenEnv)
 	}
-	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	return fetchIssueTitleTo(planImplementationGitHubAPIBase(), token, repo, action.Number)
 }
 
-// fetchIssueTitleTo GETs an issue's title from the GitHub API. The apiBase
-// parameter lets tests point the lookup at a local server.
+// fetchIssueTitleTo GETs an issue's title from the tracker API. The apiBase
+// parameter lets tests point the lookup at a local server; the auth/accept
+// headers follow the host, so both GitHub and the forge work.
 func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) {
 	repo = strings.Trim(strings.TrimSpace(repo), "/")
 	if repo == "" || number <= 0 {
@@ -563,15 +600,15 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Authorization", apiAuthHeader(endpoint, token))
+	req.Header.Set("Accept", apiAcceptHeader(endpoint))
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("github api returned status %d fetching the issue title", resp.StatusCode)
+		return "", fmt.Errorf("tracker api returned status %d fetching the issue title", resp.StatusCode)
 	}
 	payload := struct {
 		Title string `json:"title"`
@@ -581,7 +618,7 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	}
 	title := strings.TrimSpace(payload.Title)
 	if title == "" {
-		return "", fmt.Errorf("github returned an empty title for %s#%d", repo, number)
+		return "", fmt.Errorf("tracker returned an empty title for %s#%d", repo, number)
 	}
 	return title, nil
 }
