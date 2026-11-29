@@ -93,6 +93,30 @@ calls to whichever forge the override names. Use
 `OPEN_CHAT_GIT_FORGEJO_OWNERS` to add an owner rather than widening the
 override.
 
+#### One open pull request per ticket
+
+The loop is driven per ticket, so a ticket that is worked on repeatedly must
+continue its existing pull request instead of stacking a new one: ci#1207 ended
+up with seven sibling PRs (#228-#234) against `dev`, all closing the same
+ticket, because every dispatch branched from `dev` without looking. The
+`plan_auto_implement` dispatch therefore resolves the ticket it serves
+(`planImplementationTicketRef`: the issue URL on either forge, or
+`repo` + `number`) and appends the ci#1207 ticket-continuity instruction
+(`backend/ticketcontinuity`) to the coding-agent prompt:
+
+- continue the pull request that already serves the ticket - the one whose body
+  carries the anchored tracker line or whose head branch names the ticket
+  number - and push the work there, reusing its branch;
+- open a new branch and pull request only when no open pull request serves the
+  ticket, and never open a second one for the same ticket number;
+- keep the tracker line in the pull request body at column 0, because the
+  ci#813 merge gate is anchored: an indented bullet (`- Closes ...#1207`) or a
+  bold/code-wrapped one does not link the PR and the gate rejects it.
+
+`Serves`/`ExistingPullRequest` are pure (no network) so the decision is unit
+tested for the Forgejo and GitHub forms; a dispatch whose ticket cannot be
+resolved emits no instruction rather than naming the wrong ticket.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
