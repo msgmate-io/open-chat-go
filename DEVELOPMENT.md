@@ -67,6 +67,7 @@ sandbox egress allow-list, workspace netns hosts) uses that resolution:
 | `OPEN_CHAT_GIT_API_BASE` | explicit REST base, e.g. `https://git.msgmate.io/api/v1`; wins when set |
 | `OPEN_CHAT_GITHUB_API_BASE` | legacy GitHub-only REST override, still honoured so existing deployments are unchanged |
 | `OPEN_CHAT_GITHUB_POST_TOKEN` | token used for the tracker REST calls (same variable for either forge) |
+| `OPEN_CHAT_GIT_FORGEJO_OWNERS` | comma-separated owners that live on the Forgejo instance when it only hosts part of the projects (default `open-chat`; `all`/`*`/empty means "Forgejo owns everything") |
 
 A deployment on Forgejo sets `OPEN_CHAT_GIT_PROVIDER=forgejo` and
 `OPEN_CHAT_GIT_WEB_BASE=https://git.msgmate.io`; the REST base then resolves to
@@ -75,6 +76,22 @@ browsable URLs. With none of these set nothing changes: the loop talks to
 `github.com` / `api.github.com` exactly as before. `git.msgmate.io` is part of
 the baseline sandbox egress targets, so a pooled coding sandbox can clone, push
 and drive the forge API without extra configuration.
+
+Because this deployment keeps the code on `git.msgmate.io` (`open-chat/*`) and
+the ticket tracker on the same Forgejo instance under the `msgmate-io` owner
+that also exists on `github.com`, routing is decided in this order
+(`ProviderForRepo`/`APIBaseForRepo`/`WebBaseForRepo` in `backend/githublinks`):
+
+1. a **full URL** is routed by its host - the configured Forgejo web/API host
+   wins, `github.com`/`api.github.com` stay on GitHub, and any other host (test
+   server, proxy) falls through to the owner rule;
+2. a bare `owner/name` reference is routed by the owner list above.
+
+`OPEN_CHAT_GIT_API_BASE`, when set, still wins globally for every reference, so
+do not pin it on a split-forge deployment: it would send the tracker's REST
+calls to whichever forge the override names. Use
+`OPEN_CHAT_GIT_FORGEJO_OWNERS` to add an owner rather than widening the
+override.
 
 ### The promotion hop is agent-closable, and verifying it is the price
 
