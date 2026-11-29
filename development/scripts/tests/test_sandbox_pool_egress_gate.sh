@@ -92,6 +92,28 @@ case "$out" in
     ;;
 esac
 
+# 5. ci#1207: the default probe set must cover the CI forge that hosts the
+#    open-chat-go-ci tracker and its git remotes, otherwise a pooled sandbox can
+#    pass the gate without being able to clone/push git.msgmate.io and the
+#    automatic development loop silently stalls. The Go defaults
+#    (backend/sandboxpool.DefaultEgressTargets) must carry the same host.
+out="$(SANDBOX_POOL_EGRESS_TIMEOUT_MS=800 bash "$SCRIPT" --pool default-pool --print-only 2>/dev/null)"
+case "$out" in
+  *'"target":"tcp:git.msgmate.io:443"'*) ;;
+  *) fail "the default probe set must include tcp:git.msgmate.io:443, got: $out" ;;
+esac
+case "$out" in
+  *'"target":"tcp:github.com:443"'* | *'"target":"tcp:api.github.com:443"'*)
+    ;;
+  *) fail "the default probe set must keep the GitHub endpoints, got: $out" ;;
+esac
+GO_EGRESS="$ROOT/backend/sandboxpool/egress.go"
+if [ -f "$GO_EGRESS" ]; then
+  if ! grep -q 'git\.msgmate\.io' "$GO_EGRESS"; then
+    fail "backend/sandboxpool/egress.go must keep git.msgmate.io in its default targets"
+  fi
+fi
+
 if [ "$failures" -ne 0 ]; then
   printf 'sandbox pool egress gate: %d check(s) failed\n' "$failures" >&2
   exit 1
