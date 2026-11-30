@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"backend/gitforges"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -127,46 +129,45 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 }
 
 // reviewsEndpoint renders the review collection endpoint of one pull request.
+// An empty apiBase resolves through the repository's forge, so reviews of the
+// ci repository land on git.msgmate.io instead of the public GitHub API
+// (ci#1207).
 func reviewsEndpoint(apiBase, repo string, number int) string {
-	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	base := strings.TrimSpace(apiBase)
 	if base == "" {
-		base = "https://api.github.com"
+		base = gitforges.RepoAPIBase(repo)
 	}
-	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
+	return gitforges.RepoPullReviewsEndpoint(gitforges.NormalizeAPIBase(base), repo, number)
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL. The forge the URL belongs to decides the API host, so a
+// git.msgmate.io pull request resolves to `https://git.msgmate.io/api/v1/...`
+// rather than the public GitHub API (ci#1207). A non-empty apiBase overrides
+// the host and only the owner/repo slug is taken from the URL.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
-		return trimmed + "/reviews"
-	}
-	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
 	}
-	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
+	if base := strings.TrimRight(strings.TrimSpace(apiBase), "/"); base != "" {
+		return gitforges.RepoPullReviewsEndpoint(base, repo, number)
+	}
+	ref, ok := gitforges.ParseRef(trimmed)
+	if !ok {
+		return gitforges.RepoPullReviewsEndpoint(gitforges.NormalizeAPIBase(""), repo, number)
+	}
+	return gitforges.RepoPullReviewsEndpoint(gitforges.APIBase(ref.Kind, ref.Host), repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// repoFromPullURL extracts owner/repo from a pull request URL on either forge.
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
+	ref, ok := gitforges.ParseRef(strings.TrimSuffix(strings.TrimSpace(rawURL), "/"))
+	if !ok {
 		return ""
 	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[0] + "/" + parts[1]
+	return ref.Repo
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL
@@ -219,7 +220,7 @@ func submitPullRequestReview(token string, action postActionPullRequestReview, r
 func submitPullRequestReviewTo(apiBase, token string, action postActionPullRequestReview, replyText string) error {
 	endpoint := reviewTargetEndpoint(action, apiBase)
 	if endpoint == "" {
-		return fmt.Errorf("no github pull request could be derived from the post action")
+		return fmt.Errorf("no pull request could be derived from the post action")
 	}
 	body := composePostCommentBody(postActionGithubComment{
 		Header: action.Header,
@@ -242,7 +243,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", forgeAuthorizationHeader(endpoint, token))
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
@@ -251,7 +252,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("github api returned status %d submitting pull request review", resp.StatusCode)
+		return fmt.Errorf("forge api returned status %d submitting pull request review", resp.StatusCode)
 	}
 	return nil
 }
