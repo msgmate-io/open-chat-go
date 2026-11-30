@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -31,6 +32,10 @@ const (
 	UpdateBranchToolName = "github_pr_update_branch"
 	// DefaultBaseURL is the public GitHub REST API base.
 	DefaultBaseURL = "https://api.github.com"
+	// apiBaseEnv overrides the forge REST API base. The same variable drives the
+	// post-interaction executor, so a Forgejo deployment sets it once
+	// (`https://git.msgmate.io/api/v1`) and every loop write follows (ci#1207).
+	apiBaseEnv = "OPEN_CHAT_GITHUB_API_BASE"
 
 	defaultTimeout   = 30 * time.Second
 	maxErrorBodySize = 1 << 16
@@ -188,7 +193,24 @@ func (c *Client) baseURL() string {
 			return base
 		}
 	}
+	// The automatic development loop reports back to the tracker it was
+	// triggered from; on the self-hosted Forgejo instance that is
+	// `https://git.msgmate.io/api/v1` (ci#1207).
+	if base := strings.TrimRight(strings.TrimSpace(os.Getenv(apiBaseEnv)), "/"); base != "" {
+		return base
+	}
 	return DefaultBaseURL
+}
+
+// isGitHubAPI reports whether base addresses the public GitHub REST API, which is
+// the only forge that wants the versioned GitHub media type. Every other base is
+// a Forgejo/Gitea API and takes plain JSON.
+func isGitHubAPI(base string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || parsed == nil {
+		return true
+	}
+	return strings.EqualFold(parsed.Hostname(), "api.github.com")
 }
 
 func (c *Client) token() string {
@@ -227,6 +249,12 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (*htt
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if !isGitHubAPI(c.baseURL()) {
+		// A Forgejo/Gitea API rejects the versioned GitHub media type; it wants
+		// plain JSON and has no api-version header (ci#1207).
+		req.Header.Set("Accept", "application/json")
+		req.Header.Del("X-GitHub-Api-Version")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

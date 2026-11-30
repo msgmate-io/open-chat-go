@@ -436,3 +436,64 @@ func TestAlreadyUpToDateBehindIsNotVerified(t *testing.T) {
 		t.Errorf("verification_error = %q, want it to mention BEHIND", result.VerificationError)
 	}
 }
+
+// TestBaseURLFallsBackToEnv: without an explicit Client.BaseURL the route follows
+// OPEN_CHAT_GITHUB_API_BASE, so a Forgejo deployment reaches its own tracker
+// (ci#1207).
+func TestBaseURLFallsBackToEnv(t *testing.T) {
+	t.Setenv(apiBaseEnv, "https://git.msgmate.io/api/v1/")
+	client := &Client{}
+	if got := client.baseURL(); got != "https://git.msgmate.io/api/v1" {
+		t.Fatalf("baseURL() = %q, want the configured tracker base without a trailing slash", got)
+	}
+
+	t.Setenv(apiBaseEnv, "")
+	if got := client.baseURL(); got != DefaultBaseURL {
+		t.Fatalf("baseURL() = %q, want the GitHub default %q", got, DefaultBaseURL)
+	}
+}
+
+// TestIsGitHubAPI: only the public GitHub host wants the versioned media type.
+func TestIsGitHubAPI(t *testing.T) {
+	cases := map[string]bool{
+		"https://api.github.com":           true,
+		"https://API.GitHub.com":           true,
+		"https://git.msgmate.io/api/v1":    false,
+		"http://127.0.0.1:8080":            false,
+		"https://gitea.example.com/api/v1": false,
+	}
+	for base, want := range cases {
+		if got := isGitHubAPI(base); got != want {
+			t.Errorf("isGitHubAPI(%q) = %v, want %v", base, got, want)
+		}
+	}
+}
+
+// TestDoSendsForgeAcceptHeader: a Forgejo base gets plain JSON and no
+// GitHub api-version header, while the GitHub base keeps the versioned media
+// type (ci#1207).
+func TestDoSendsForgeAcceptHeader(t *testing.T) {
+	var accept, apiVersion string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		accept = r.Header.Get("Accept")
+		apiVersion = r.Header.Get("X-GitHub-Api-Version")
+		writeJSON(t, w, http.StatusOK, pullPayload("head123", "clean"))
+	}))
+	t.Cleanup(server.Close)
+
+	client := &Client{HTTPClient: server.Client(), BaseURL: server.URL, Token: "test-token"}
+	if _, err := client.PullSnapshot(context.Background(), "msgmate-io/open-chat-go-ci", 1207); err != nil {
+		t.Fatalf("PullSnapshot against the forge base returned error: %v", err)
+	}
+	if accept != "application/json" {
+		t.Errorf("Accept = %q for a non-GitHub base, want application/json", accept)
+	}
+	if apiVersion != "" {
+		t.Errorf("X-GitHub-Api-Version = %q for a non-GitHub base, want it dropped", apiVersion)
+	}
+
+	githubClient := &Client{HTTPClient: server.Client(), BaseURL: "https://api.github.com", Token: "test-token"}
+	if !isGitHubAPI(githubClient.baseURL()) {
+		t.Fatal("isGitHubAPI reported false for the public GitHub API base")
+	}
+}

@@ -45,6 +45,10 @@ const (
 	// githubTokenInitKey is the trusted init key carrying a GitHub token for
 	// the turn; the env fallbacks are the same ones the bot post-actions use.
 	githubTokenInitKey = "github_token"
+	// githubAPIBaseEnvName overrides the forge REST API base for the typed
+	// GitHub tools; a Forgejo deployment sets it to `<host>/api/v1` so the loop
+	// writes to the tracker it was triggered from (ci#1207).
+	githubAPIBaseEnvName = "OPEN_CHAT_GITHUB_API_BASE"
 )
 
 // githubTokenEnvNames is the fallback order for a GitHub token: the coder's
@@ -108,6 +112,12 @@ var GitHubPREditToolDef = ToolDefinition{
 				githubTokenInitKey, strings.Join(githubTokenEnvNames, ", "))
 		}
 		apiBase := strings.TrimSpace(githubStringFromInit(init, "github_api_base"))
+		if apiBase == "" {
+			// Fall back to the deployment's tracker API base so the loop's PR
+			// edits follow the forge it was triggered from (a Forgejo
+			// deployment sets OPEN_CHAT_GITHUB_API_BASE, ci#1207).
+			apiBase = strings.TrimSpace(os.Getenv(githubAPIBaseEnvName))
+		}
 		if apiBase == "" {
 			apiBase = defaultGitHubAPIBase
 		}
@@ -328,6 +338,13 @@ func githubPREditDo(client *http.Client, method, endpoint, token string, payload
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if !isGitHubAPIEndpoint(endpoint) {
+		// A Forgejo/Gitea API takes plain JSON and has no api-version header;
+		// sending the versioned GitHub media type there fails the request
+		// (ci#1207).
+		req.Header.Set("Accept", "application/json")
+		req.Header.Del("X-GitHub-Api-Version")
+	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -421,6 +438,17 @@ func githubTokenFromInit(init map[string]interface{}) string {
 		}
 	}
 	return ""
+}
+
+// isGitHubAPIEndpoint reports whether endpoint addresses the public GitHub REST
+// API, the only forge that wants the versioned GitHub media type. Everything
+// else (the self-hosted Forgejo tracker) takes plain JSON (ci#1207).
+func isGitHubAPIEndpoint(endpoint string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || parsed == nil {
+		return true
+	}
+	return strings.EqualFold(parsed.Hostname(), "api.github.com")
 }
 
 // githubStringFromInit reads a string init value, also accepting a numeric one
