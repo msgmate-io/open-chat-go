@@ -60,8 +60,10 @@ func TestForgePlaybookDocumentsRealForgejoPRFlags(t *testing.T) {
 
 	// The three flags the prompt relies on for a correct pull request: the head
 	// branch, the ticket whose `Closes` line the merge gate needs, and the
-	// discovery mode that stops a re-dispatch from opening a sibling.
-	for _, required := range []string{"--head", "--ticket", "--find"} {
+	// discovery mode that stops a re-dispatch from opening a sibling. Plus the
+	// ticket write-back (ci#1207): a turn's status must land on the tracker, or
+	// the ticket stays untouched while the loop is in fact working.
+	for _, required := range []string{"--head", "--ticket", "--find", "--comment-file", "--comment-if-changed"} {
 		if !seen[required] {
 			t.Errorf("playbook no longer documents %s:\n%s", required, playbook)
 		}
@@ -86,4 +88,26 @@ func TestForgePlaybookDocumentsRealForgejoPRFlags(t *testing.T) {
 	if !strings.Contains(playbook, "not a reason to stop and wait") {
 		t.Errorf("playbook no longer says the manual-merge block is not terminal:\n%s", playbook)
 	}
+	// ci#1207: opening the pull request is only half of a turn. The tracker
+	// ticket lives in a different repository than the code, so without a
+	// write-back the loop looks healthy while the ticket never moves and the
+	// next reader cannot tell a finished turn from a stalled one.
+	for _, required := range []string{"--comment-file", "--comment-if-changed", "Write the status back"} {
+		if !strings.Contains(playbook, required) {
+			t.Errorf("playbook no longer documents the ticket write-back (%s):\n%s", required, playbook)
+		}
+	}
+	if strings.TrimSpace(ticketLineIn(playbook)) == "" {
+		t.Errorf("playbook no longer names the tracker ticket the status belongs to:\n%s", playbook)
+	}
+}
+
+// ticketLineIn returns the `- Tracker ticket: ...` line the playbook rendered.
+func ticketLineIn(playbook string) string {
+	for _, raw := range strings.Split(playbook, "\n") {
+		if strings.HasPrefix(raw, "- Tracker ticket: ") {
+			return strings.TrimPrefix(raw, "- Tracker ticket: ")
+		}
+	}
+	return ""
 }

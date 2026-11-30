@@ -132,6 +132,12 @@ func ExistingPullRequest(prs []PullRequest, ref Ref) (PullRequest, bool) {
 	return best, found
 }
 
+// StatusWriteBackFlag is the flag that makes the ticket write-back idempotent.
+// It is exported so the preflight can verify that the dispatch prompt still
+// tells the agent how to close the turn on the tracker ticket instead of only
+// in its own chat (ci#1207).
+const StatusWriteBackFlag = "--comment-if-changed"
+
 // Instruction renders the dispatch instruction that keeps the loop on one branch
 // per ticket. It is appended to the implementation prompt so the agent resolves
 // the ticket to its existing pull request before creating a new one.
@@ -154,6 +160,13 @@ func Instruction(ref Ref) string {
 		// would otherwise produce an unlinked pull request.
 		fmt.Fprintf(&b, "- Keep the standalone tracker line in the pull request body, at column 0\n  and on its own line, exactly as:\n%s\n", body)
 	}
+	// Opening the pull request is not the end of the turn: this ticket lives on
+	// the tracker repository, so a status that only exists in the agent's chat
+	// leaves the ticket looking untouched - which is indistinguishable from a
+	// stalled loop for whoever reads the tracker next.
+	b.WriteString("- When the turn ends, write the status back onto the tracker ticket with\n")
+	fmt.Fprintf(&b, "  `forgejo_pr.py ... --comment-file <status.md> %s` (see\n", StatusWriteBackFlag)
+	b.WriteString("  DEVELOPMENT.md): one status per state, never one per retry.\n")
 	return b.String()
 }
 

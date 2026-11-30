@@ -268,6 +268,39 @@ the ticket instead of branching blindly. `development/scripts/tests/test_forgejo
 pins all of it hermetically (stubbed HTTP transport, no token, no network) and
 runs in `.forgejo/workflows/dev-loop-pr-hygiene.yaml`.
 
+### The turn ends on the ticket, not in the chat (ci#1207)
+
+Opening the pull request was still only half a turn. On this forge the tracker
+ticket lives in *another* repository than the code
+(`git.msgmate.io/msgmate-io/open-chat-go-ci` versus `open-chat/open-chat-go`),
+and the agent's own summary ends up in the chat, where the next reader of the
+ticket cannot see it - the ticket then looks untouched while the loop is in fact
+working, which is indistinguishable from a stalled loop. So the pull request call
+carries the write-back:
+
+```bash
+python3 development/scripts/forgejo_pr.py \
+  --repo msgmate-io/open-chat-go \
+  --head chore/consolidate-ci1207-forge-dev-loop \
+  --title "ci#1207: ..." \
+  --ticket msgmate-io/open-chat-go-ci#1207 \
+  --comment-file status.md --comment-if-changed      # `--comment-file -` reads stdin
+```
+
+`--comment-file` posts that status on the tracker ticket (resolved and
+canonicalised on its own slug, so a comment lands on `open-chat-go-ci#1207` and
+not on the code repository), and `--comment-if-changed` makes the write-back
+idempotent: a re-dispatched ticket that reaches the same state adds nothing, so
+the ticket shows one readable status per state instead of one per retry.
+`--dry-run` still calls nothing. An empty status is reported (exit `4`), never
+posted, and asking for a write-back without `--ticket` is refused rather than
+silently dropped. Also remember **`--head` is the full branch name**: it must be
+the exact branch that was pushed (git only treats a full ref name as a free
+branch name when `--` separates it, so a bare `ci/1207` is pushed as a rev
+spec), and for a non-default base (`--base dev`) the branch must already be
+pushed to `origin` or the forge answers `422` - the script prints that hint
+instead of a bare status code.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so

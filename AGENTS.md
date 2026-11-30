@@ -280,6 +280,26 @@ where the sibling PRs came from. If the output carries `reason=` (for example
 `reason=forgejo-pr-list-failed`), the guard could not see the fleet: do not read
 that as a green light for a second PR, fix the read or hand off.
 
+## A turn is not done until the ticket says so (ci#1207)
+
+The tracker ticket lives on git.msgmate.io/msgmate-io/open-chat-go-ci, the code on
+another repository. A turn that opens the pull request and stops writes only into
+the chat, so the ticket looks untouched - the loop can fail every single time and
+the tracker still shows nothing wrong. Close the turn by writing the status back
+onto the ticket it landed on:
+
+```bash
+python3 development/scripts/forgejo_pr.py \
+  --repo msgmate-io/open-chat-go --head <exact-branch> --title "ci#<n>: ..." \
+  --ticket msgmate-io/open-chat-go-ci#<n> \
+  --comment-file status.md --comment-if-changed      # `--comment-file -` reads stdin
+```
+
+`--comment-if-changed` keeps the write-back idempotent, so a re-dispatched ticket
+that reaches the same state adds nothing instead of one identical comment per
+retry. An empty status is reported (exit `4`), never posted; `--dry-run` still
+calls nothing, and nothing in it prints a token.
+
 ## Merging the `dev` -> `main` promotion PR is allowed, verifying it is required
 
 The `[Dev promotion]` pull request is special: merging it is the deployment hop

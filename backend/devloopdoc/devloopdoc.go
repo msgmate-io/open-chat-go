@@ -62,6 +62,15 @@ func Markers() []Marker {
 			Needle:      ClosingKeyword + " " + TrackerRepo + "#",
 			Files:       []string{"DEVELOPMENT.md", "AGENTS.md"},
 		},
+		{
+			// ci#1207: a turn that ends with a pull request but never writes
+			// back leaves the tracker ticket looking untouched, which is
+			// indistinguishable from a stalled loop. The documented procedure
+			// must keep naming the write-back flag.
+			Description: "the turn writes its status back onto the tracker ticket",
+			Needle:      "--comment-if-changed",
+			Files:       []string{"DEVELOPMENT.md"},
+		},
 	}
 }
 

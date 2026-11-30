@@ -88,9 +88,10 @@ func TestMissingReportsEveryUnsatisfiedMarker(t *testing.T) {
 	}
 
 	misses := Missing(root)
-	// DEVELOPMENT.md misses both markers, AGENTS.md misses the closing line.
-	if len(misses) != 3 {
-		t.Fatalf("expected 3 misses, got %d: %v", len(misses), misses)
+	// DEVELOPMENT.md misses the tracker host, the closing line and the ticket
+	// write-back; AGENTS.md misses the closing line.
+	if len(misses) != 4 {
+		t.Fatalf("expected 4 misses, got %d: %v", len(misses), misses)
 	}
 	joined := strings.Join(misses, "\n")
 	if !strings.Contains(joined, "git.msgmate.io") {
@@ -98,6 +99,9 @@ func TestMissingReportsEveryUnsatisfiedMarker(t *testing.T) {
 	}
 	if !strings.Contains(joined, "Closes msgmate-io/open-chat-go-ci#") {
 		t.Fatalf("expected a miss naming the closing line, got: %s", joined)
+	}
+	if !strings.Contains(joined, "--comment-if-changed") {
+		t.Fatalf("expected a miss naming the ticket write-back, got: %s", joined)
 	}
 }
 
@@ -178,7 +182,7 @@ func TestMarkersCoverTheTrackerHostAndClosingLine(t *testing.T) {
 	if len(markers) == 0 {
 		t.Fatal("expected at least one marker")
 	}
-	var coversHost, coversClosing bool
+	var coversHost, coversClosing, coversWriteBack bool
 	for _, marker := range markers {
 		if marker.Needle == TrackerHost {
 			coversHost = true
@@ -186,11 +190,16 @@ func TestMarkersCoverTheTrackerHostAndClosingLine(t *testing.T) {
 		if strings.HasPrefix(marker.Needle, ClosingKeyword+" "+TrackerRepo+"#") {
 			coversClosing = true
 		}
+		// ci#1207: a pull request nobody wrote back on is the loop's silent
+		// stall, so the write-back procedure must stay documented too.
+		if marker.Needle == "--comment-if-changed" {
+			coversWriteBack = true
+		}
 		if len(marker.Files) == 0 {
 			t.Fatalf("marker %q names no files", marker.Description)
 		}
 	}
-	if !coversHost || !coversClosing {
-		t.Fatalf("markers must cover the tracker host and the anchored closing line: %+v", markers)
+	if !coversHost || !coversClosing || !coversWriteBack {
+		t.Fatalf("markers must cover the tracker host, the anchored closing line and the ticket write-back: %+v", markers)
 	}
 }

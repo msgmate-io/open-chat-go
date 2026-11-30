@@ -22,6 +22,7 @@ import importlib.util
 import io
 import os
 import sys
+import tempfile
 import unittest
 import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
@@ -283,6 +284,154 @@ class ForgejoPRTest(unittest.TestCase):
         os.environ["OPEN_CHAT_GIT_FORGEJO_TOKEN"] = SECRET
         with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
             forgejo_pr.main(["--repo", "open-chat/open-chat-go"])
+
+    # --- 7. tracker-ticket write-back -------------------------------------
+    def _status_file(self, text: str) -> str:
+        handle = tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8")
+        handle.write(text)
+        handle.close()
+        self.addCleanup(os.unlink, handle.name)
+        return handle.name
+
+    def test_status_is_written_back_to_the_tracker_ticket(self) -> None:
+        """The ticket lives on another repository than the code: write there."""
+        os.environ["OPEN_CHAT_GIT_WEB_BASE"] = "https://git.msgmate.io"
+        os.environ["OPEN_CHAT_GIT_FORGEJO_TOKEN"] = SECRET
+        status = "ci#1207: appended the ticket write-back to the loop."
+        calls = []
+
+        def fake_request(base, path, method, secret, payload=None):
+            calls.append((path, method, payload))
+            if path.endswith("/comments?limit=50"):
+                return [{"body": "an earlier, unrelated status"}]
+            if method == "GET":
+                return {"full_name": path.split("/repos/")[1]}
+            if path.endswith("/comments"):
+                return {"html_url": "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207#c1"}
+            return {"number": 234, "html_url": "https://git.msgmate.io/pulls/234"}
+
+        out = io.StringIO()
+        with mock.patch.object(forgejo_pr, "request", fake_request), redirect_stdout(out):
+            rc = forgejo_pr.main(["--repo", "open-chat/open-chat-go", "--head", "ci/1207-x",
+                                  "--title", "ci#1207", "--ticket",
+                                  "msgmate-io/open-chat-go-ci#1207",
+                                  "--comment-file", self._status_file(status)])
+
+        self.assertEqual(rc, 0)
+        posted = [c for c in calls if c[1] == "POST" and c[0].endswith("/comments")]
+        self.assertEqual(len(posted), 1)
+        self.assertEqual(posted[0][0],
+                         "/repos/msgmate-io/open-chat-go-ci/issues/1207/comments")
+        self.assertEqual(posted[0][2], {"body": status})
+        self.assertNotIn(SECRET, out.getvalue())
+
+    def test_identical_status_is_not_repeated(self) -> None:
+        os.environ["OPEN_CHAT_GIT_WEB_BASE"] = "https://git.msgmate.io"
+        os.environ["OPEN_CHAT_GIT_FORGEJO_TOKEN"] = SECRET
+        status = "ci#1207: waiting on PR CI."
+        calls = []
+
+        def fake_request(base, path, method, secret, payload=None):
+            calls.append((path, method))
+            if method == "GET" and "/issues/1207/comments" in path:
+                return [{"body": status + "\n"}]  # a here-doc leaves a newline
+            if method == "GET":
+                return {"full_name": path.split("/repos/")[1]}
+            return {"number": 234, "html_url": "u"}
+
+        out = io.StringIO()
+        with mock.patch.object(forgejo_pr, "request", fake_request), redirect_stdout(out):
+            rc = forgejo_pr.main(["--repo", "open-chat/open-chat-go", "--head", "ci/1207-x",
+                                  "--title", "ci#1207", "--ticket",
+                                  "msgmate-io/open-chat-go-ci#1207", "--comment-if-changed",
+                                  "--comment-file", self._status_file(status)])
+
+        self.assertEqual(rc, 0)
+        self.assertFalse([c for c in calls if c[1] == "POST" and c[0].endswith("/comments")])
+        self.assertIn("already carries this status", out.getvalue())
+        self.assertNotIn(SECRET, out.getvalue())
+
+    def test_changed_status_is_posted_even_when_older_ones_differ(self) -> None:
+        self.assertTrue(forgejo_pr.comment_already_posted([{"body": "old"}], "old"))
+        self.assertFalse(forgejo_pr.comment_already_posted([{"body": "old"}], "new"))
+        self.assertTrue(forgejo_pr.comment_already_posted([], "  "))
+
+    def test_empty_status_is_reported_not_posted(self) -> None:
+        os.environ["OPEN_CHAT_GIT_WEB_BASE"] = "https://git.msgmate.io"
+        os.environ["OPEN_CHAT_GIT_FORGEJO_TOKEN"] = SECRET
+
+        def fake_request(base, path, method, secret, payload=None):
+            if method == "GET":
+                return {"full_name": path.split("/repos/")[1]}
+            return {"number": 234, "html_url": "u"}
+
+        err = io.StringIO()
+        with mock.patch.object(forgejo_pr, "request", fake_request), \
+                redirect_stdout(io.StringIO()), redirect_stderr(err):
+            rc = forgejo_pr.main(["--repo", "open-chat/open-chat-go", "--head", "ci/1207-x",
+                                  "--title", "ci#1207", "--ticket",
+                                  "msgmate-io/open-chat-go-ci#1207",
+                                  "--comment-file", self._status_file("   \n")])
+
+        self.assertEqual(rc, 4)
+        self.assertIn("nothing to post", err.getvalue())
+
+    def test_status_without_ticket_is_refused(self) -> None:
+        os.environ["OPEN_CHAT_GIT_WEB_BASE"] = "https://git.msgmate.io"
+        os.environ["OPEN_CHAT_GIT_FORGEJO_TOKEN"] = SECRET
+
+        def fake_request(base, path, method, secret, payload=None):
+            if method == "GET":
+                return {"full_name": path.split("/repos/")[1]}
+            return {"number": 234, "html_url": "u"}
+
+        with mock.patch.object(forgejo_pr, "request", fake_request), \
+                redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+            forgejo_pr.main(["--repo", "open-chat/open-chat-go", "--head", "ci/1207-x",
+                             "--title", "ci#1207",
+                             "--comment-file", self._status_file("status")])
+
+    def test_status_dry_run_calls_nothing(self) -> None:
+        os.environ["OPEN_CHAT_GIT_WEB_BASE"] = "https://git.msgmate.io"
+        calls = []
+
+        def fake_request(base, path, method, secret, payload=None):
+            calls.append(path)
+            return {}
+
+        out = io.StringIO()
+        with mock.patch.object(forgejo_pr, "request", fake_request), redirect_stdout(out):
+            rc = forgejo_pr.main(["--repo", "open-chat/open-chat-go", "--head", "ci/1207-x",
+                                  "--title", "ci#1207", "--ticket",
+                                  "msgmate-io/open-chat-go-ci#1207", "--dry-run",
+                                  "--comment-file", self._status_file("status")])
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [])
+
+    def test_unpushed_head_is_explained_not_just_a_status_code(self) -> None:
+        """A 422 means "head not on origin": say so, or the loop stalls blind."""
+        os.environ["OPEN_CHAT_GIT_WEB_BASE"] = "https://git.msgmate.io"
+        os.environ["OPEN_CHAT_GIT_FORGEJO_TOKEN"] = SECRET
+
+        def fake_request(base, path, method, secret, payload=None):
+            if method == "POST" and path.endswith("/pulls"):
+                raise urllib.error.HTTPError(base + path, 422, "Unprocessable Entity", {}, None)
+            if method == "GET" and path.endswith("pulls?state=open&limit=50"):
+                return []
+            return {"full_name": path.split("/repos/")[1]}
+
+        err = io.StringIO()
+        with mock.patch.object(forgejo_pr, "request", fake_request), \
+                redirect_stdout(io.StringIO()), redirect_stderr(err), self.assertRaises(
+                    urllib.error.HTTPError):
+            forgejo_pr.main(["--repo", "open-chat/open-chat-go", "--head", "ci/1207-x",
+                             "--title", "ci#1207"])
+
+        message = err.getvalue()
+        self.assertIn("422", message)
+        self.assertIn("Push the branch to origin", message)
+        self.assertNotIn(SECRET, message)
 
 
 if __name__ == "__main__":

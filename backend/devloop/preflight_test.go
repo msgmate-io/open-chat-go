@@ -186,6 +186,41 @@ func TestLoopPreflightWithoutTicket(t *testing.T) {
 	}
 }
 
+// ci#1207: the loop's status has to land on the tracker ticket. The ticket
+// lives on another repository than the code, so a prompt that only says "open
+// the pull request" leaves the ticket looking untouched - the loop can fail
+// every single time and the tracker still shows nothing wrong.
+func TestLoopPreflightReportsTicketWriteBack(t *testing.T) {
+	isolateForgeEnv(t)
+	t.Setenv(githublinks.EnvGitProvider, "forgejo")
+	t.Setenv(githublinks.EnvGitWebBase, "https://git.msgmate.io")
+	t.Setenv(githublinks.EnvGitForgejoToken, "forgejo-credential-value")
+
+	report := LoopPreflight("msgmate-io/open-chat-go", "msgmate-io/open-chat-go-ci#1207")
+
+	if !report.TicketWriteBack {
+		t.Fatalf("preflight must report the ticket write-back as documented: %+v", report)
+	}
+	if defects := report.Defects(); len(defects) != 0 {
+		t.Fatalf("a ready loop must have no defects, got %+v", defects)
+	}
+	found := false
+	for _, check := range report.Checks {
+		if check.Name == "ticket status write-back" {
+			found = true
+			if !check.OK {
+				t.Fatalf("write-back check failed: %+v", check)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("preflight must check the ticket write-back: %+v", report.Checks)
+	}
+	if strings.Contains(report.Markdown(), "forgejo-credential-value") {
+		t.Fatal("the preflight report must never render a credential value")
+	}
+}
+
 // The compact reference and both URL forms must resolve to the same ticket, or a
 // dispatch and the merge gate disagree about which pull request serves it.
 func TestLoopPreflightTicketReferenceForms(t *testing.T) {

@@ -59,6 +59,9 @@ type PreflightReport struct {
 	TrackerLine           string
 	ContinuityInstruction bool
 	ForgePlaybook         bool
+	// TicketWriteBack reports whether the dispatch still tells the agent how to
+	// close the turn on the tracker ticket instead of only in its own chat.
+	TicketWriteBack bool
 
 	Checks []PreflightCheck
 }
@@ -148,9 +151,18 @@ func LoopPreflight(repo, ticket string) PreflightReport {
 	ref, hasRef := parseTicketRef(report.Ticket)
 	if ref.Valid() {
 		report.TrackerLine = ticketcontinuity.TrackerLine(ref)
-		report.ContinuityInstruction = ticketcontinuity.Instruction(ref) != ""
+		instruction := ticketcontinuity.Instruction(ref)
+		report.ContinuityInstruction = instruction != ""
+		// The turn must also end on the tracker ticket, not in the agent's own
+		// chat: without the write-back the ticket looks untouched even when the
+		// loop is working, which reads exactly like a stalled loop (ci#1207).
+		report.TicketWriteBack = strings.Contains(instruction, ticketcontinuity.StatusWriteBackFlag)
 	}
 	report.ForgePlaybook = ForgePlaybook(slug, report.TrackerLine) != ""
+	if report.ForgePlaybook {
+		report.TicketWriteBack = report.TicketWriteBack ||
+			strings.Contains(ForgePlaybook(slug, report.TrackerLine), ticketcontinuity.StatusWriteBackFlag)
+	}
 
 	if strings.TrimSpace(report.Ticket) == "" {
 		report.Checks = append(report.Checks, PreflightCheck{
@@ -195,6 +207,17 @@ func LoopPreflight(repo, ticket string) PreflightReport {
 		OK:     report.ForgePlaybook || !onForgejo,
 		Detail: fmt.Sprintf("forgejo repo=%t block=%t", onForgejo, report.ForgePlaybook),
 		Fix:    "a git.msgmate.io repository must carry the forge routing block, otherwise the agent retries gh",
+	})
+
+	report.Checks = append(report.Checks, PreflightCheck{
+		Name: "ticket status write-back",
+		// ci#1207: the tracker ticket lives on another repository than the
+		// code, so a turn that stops at the pull request leaves the ticket
+		// untouched - the loop can fail every time and the tracker still shows
+		// nothing wrong. Passes when the ticket is unknown (nothing to write to).
+		OK:     report.TicketWriteBack || !ticketOK,
+		Detail: fmt.Sprintf("prompt documents `%s`: %t", ticketcontinuity.StatusWriteBackFlag, report.TicketWriteBack),
+		Fix:    "the dispatch must write the turn's status back onto the tracker ticket (" + ticketcontinuity.StatusWriteBackFlag + "), or the loop's progress is invisible on the issue",
 	})
 
 	return report

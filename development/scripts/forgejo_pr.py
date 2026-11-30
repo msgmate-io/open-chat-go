@@ -24,6 +24,12 @@ Accept header or the `dev` base. This script is the forge-agnostic equivalent of
     every dispatch,
   * it makes sure the body carries the standalone `Closes <owner>/<repo>#<n>`
     line the ci#813 merge gate needs,
+  * `--comment-file <path>` / `--comment -` posts the status back onto the
+    tracker ticket a turn landed on, and `--comment-if-changed` makes that
+    write-back idempotent: a re-dispatch that reaches the same state adds
+    nothing, so the ticket shows one readable status per state instead of one
+    per retry (the other half of "the loop looks healthy but the ticket never
+    moves" - the pull request existed, nobody read it),
   * it always targets `dev` unless told otherwise, never `main`.
 
 Secrets: the token is only ever placed in the Authorization header. It is never
@@ -193,6 +199,36 @@ def with_tracker(body: str, ticket: str) -> str:
     return (body.rstrip() + "\n\n" + line + "\n") if body.strip() else line + "\n"
 
 
+def issue_comments(base: str, repo: str, number: int, secret: str):
+    """Return the comments of one tracker ticket (empty on an unreadable list)."""
+    path = "/repos/%s/issues/%s/comments?limit=50" % (repo, number)
+    data = request(base, path, "GET", secret)
+    return data if isinstance(data, list) else []
+
+
+def comment_already_posted(existing, body: str) -> bool:
+    """Report whether the ticket already carries this status verbatim.
+
+    The write-back is the half of the loop that humans read, so it must be
+    idempotent: a re-dispatched ticket that reaches the same state should not
+    accumulate one identical comment per retry, or the actual status drowns in
+    repetition. Comparison is on the trimmed body, so a trailing newline from a
+    here-doc does not defeat it.
+    """
+    wanted = (body or "").strip()
+    if not wanted:
+        return True
+    for comment in existing or []:
+        if (comment.get("body") or "").strip() == wanted:
+            return True
+    return False
+
+
+def post_ticket_comment(base: str, repo: str, number: int, body: str, secret: str):
+    path = "/repos/%s/issues/%s/comments" % (repo, number)
+    return request(base, path, "POST", secret, {"body": body})
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="open/update the Forgejo pull request for a ticket")
     parser.add_argument("--repo", required=True, help="owner/name on the self-hosted forge")
@@ -204,6 +240,10 @@ def main(argv=None) -> int:
     parser.add_argument("--find", default="",
                         help="owner/repo#123: print the open pull request that already serves it")
     parser.add_argument("--api-base", default="", help="override the REST base")
+    parser.add_argument("--comment-file", default="",
+                        help="markdown status to post on the tracker ticket ('-' reads stdin)")
+    parser.add_argument("--comment-if-changed", action="store_true",
+                        help="skip the ticket comment when the ticket already carries it verbatim")
     parser.add_argument("--dry-run", action="store_true", help="print the plan, call nothing")
     args = parser.parse_args(argv)
 
@@ -262,9 +302,61 @@ def main(argv=None) -> int:
         updated = request(base, "/repos/%s/pulls/%s" % (repo, number), "PATCH", secret,
                           {"title": args.title, "body": body})
         print("updated pull request #%s: %s" % (number, updated.get("html_url", "")))
+    else:
+        try:
+            created = request(base, "/repos/%s/pulls" % repo, "POST", secret, payload)
+        except urllib.error.HTTPError as err:
+            if err.code == 422:
+                # The single most common 422 on this forge is invisible in the
+                # bare status code: the head branch is not on `origin` yet (or
+                # `--head` is not the *exact* ref name that was pushed, e.g.
+                # `ci/1207` instead of `ci/1207-fix`). Say it, or the agent
+                # reports a generic failure and the loop stalls one hop early.
+                print("error: the forge refused head=%r for base=%r (HTTP 422). Push the "
+                      "branch to origin first and pass --head as the exact branch name "
+                      "it was pushed under." % (args.head, args.base), file=sys.stderr)
+            raise
+        print("opened pull request #%s: %s" % (created.get("number"), created.get("html_url", "")))
+
+    if args.comment_file:
+        if not args.ticket:
+            raise SystemExit("--comment-file needs --ticket <owner/repo#n> to know which tracker ticket to write back to")
+        return write_back_status(base, args.ticket, args.comment_file,
+                                 args.comment_if_changed, secret)
+    return 0
+
+
+def write_back_status(base: str, ticket: str, comment_file: str, only_if_changed: bool,
+                      secret: str) -> int:
+    """Post the turn's status on the tracker ticket (ci#1207).
+
+    The tracker ticket usually lives in a *different* repository than the code
+    (git.msgmate.io/msgmate-io/open-chat-go-ci versus the code repo), so the
+    ticket is resolved on its own slug and canonicalised before writing. A
+    failure here is *reported* (exit 4) instead of swallowed: the pull request
+    exists by now, but a ticket nobody updates is the exact shape of a loop that
+    looks healthy while the work never becomes visible.
+    """
+    if comment_file == "-":
+        text = sys.stdin.read()
+    else:
+        with open(comment_file, encoding="utf-8") as handle:
+            text = handle.read()
+    text = text.strip()
+    if not text:
+        print("status: empty ticket comment, nothing to post", file=sys.stderr)
+        return 4
+
+    owner, name, number = ticket_parts(ticket)
+    tracker = canonical_repo(base, "%s/%s" % (owner, name), secret)
+    comments = issue_comments(base, tracker, number, secret)
+    if only_if_changed and comment_already_posted(comments, text):
+        print("status: %s/%s#%s already carries this status, not repeating it"
+              % (owner, name, number))
         return 0
-    created = request(base, "/repos/%s/pulls" % repo, "POST", secret, payload)
-    print("opened pull request #%s: %s" % (created.get("number"), created.get("html_url", "")))
+    posted = post_ticket_comment(base, tracker, number, text, secret)
+    print("status: commented on %s/%s#%s: %s"
+          % (owner, name, number, posted.get("html_url", "")))
     return 0
 
 

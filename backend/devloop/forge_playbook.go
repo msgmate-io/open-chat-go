@@ -92,6 +92,12 @@ func ForgePlaybook(repo, ticketLine string) string {
 	b.WriteString("  the ordinary code-change label and never push to `dev` or `main` directly.\n")
 	b.WriteString("- The pull request body needs the standalone line that closes the tracker ticket\n")
 	b.WriteString("  (`Closes <owner>/<name>#<n>`), otherwise the merge gate rejects it.\n")
+	b.WriteString("- Write the status back onto the ticket itself, once the pull request exists and\n")
+	b.WriteString("  again whenever the state changes (pushed, waiting on CI, blocked). On this forge\n")
+	b.WriteString("  the ticket usually lives in a *different* repository than the code, so append\n")
+	b.WriteString("  `--comment-file <status.md>` (pass `-` as the file name to read stdin) and\n")
+	b.WriteString("  `--comment-if-changed` to the `forgejo_pr.py` call above: the same status is never\n")
+	b.WriteString("  repeated, and a ticket nobody updated is indistinguishable from a stalled loop.\n")
 	if line := strings.TrimSpace(ticketLine); line != "" {
 		fmt.Fprintf(&b, "- Tracker ticket: %s\n", line)
 	}

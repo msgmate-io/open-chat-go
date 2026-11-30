@@ -84,6 +84,10 @@ func TestInstruction(t *testing.T) {
 		"msgmate-io/open-chat-go-ci#1207",
 		"Continue the pull request that already serves the ticket",
 		"Never open a second pull request for the same ticket number",
+		// ci#1207: a turn that stops at the pull request leaves the tracker
+		// ticket untouched, which reads as a stalled loop.
+		"--comment-if-changed",
+		"write the status back onto the tracker ticket",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("instruction misses %q:\n%s", want, got)
