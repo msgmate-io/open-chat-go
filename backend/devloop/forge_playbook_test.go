@@ -34,14 +34,13 @@ func TestForgePlaybookForgejoRepo(t *testing.T) {
 }
 
 func TestForgePlaybookGitHubRepoStaysEmpty(t *testing.T) {
-	// The split deployment keeps its tracker on github.com and its code on
-	// git.msgmate.io, so a github.com reference must keep the previously rendered
-	// prompt byte-identical: no forge block at all.
+	// An owner outside the split is a github.com repository, so it must keep the
+	// previously rendered prompt byte-identical: no forge block at all.
 	t.Setenv("OPEN_CHAT_GIT_PROVIDER", "forgejo")
 	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", "https://git.msgmate.io")
 	t.Setenv("OPEN_CHAT_GIT_API_BASE", "")
 
-	if got := ForgePlaybook("msgmate-io/open-chat-go-ci", "msgmate-io/open-chat-go-ci#1207"); got != "" {
+	if got := ForgePlaybook("someotherorg/other-repo", "someotherorg/other-repo#1207"); got != "" {
 		t.Fatalf("ForgePlaybook() = %q for a github.com repo, want an empty block", got)
 	}
 	if got := ForgePlaybook("https://github.com/msgmate-io/open-chat-go", ""); got != "" {

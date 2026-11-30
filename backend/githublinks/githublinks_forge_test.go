@@ -185,27 +185,34 @@ func TestSplitForgeOwnerRouting(t *testing.T) {
 		// Unset/empty so the deployment default applies.
 		t.Setenv(EnvGitForgejoOwners, "")
 		owners := ForgejoOwners()
-		if len(owners) != 1 || owners[0] != "open-chat" {
-			t.Fatalf("ForgejoOwners() = %v, want [open-chat]", owners)
+		if len(owners) != 2 || owners[0] != "open-chat" || owners[1] != "msgmate-io" {
+			t.Fatalf("ForgejoOwners() = %v, want [open-chat msgmate-io]", owners)
 		}
 		if got := APIBaseForRepo("open-chat/open-chat-go"); got != "https://git.msgmate.io/api/v1" {
 			t.Fatalf("APIBaseForRepo(open-chat/open-chat-go) = %q", got)
 		}
-		if got := APIBaseForRepo("msgmate-io/open-chat-go-ci"); got != "https://api.github.com" {
+		// ci#1207: the tracker moved to the same Forgejo instance, so its bare
+		// owner reference must route there too - routing it to api.github.com is
+		// what made every ticket read/write 404.
+		if got := APIBaseForRepo("msgmate-io/open-chat-go-ci"); got != "https://git.msgmate.io/api/v1" {
 			t.Fatalf("APIBaseForRepo(msgmate-io/open-chat-go-ci) = %q", got)
 		}
 		// A full URL is accepted as well, and the owner still decides.
 		if got := WebBaseForRepo("https://git.msgmate.io/open-chat/open-chat-go"); got != "https://git.msgmate.io" {
 			t.Fatalf("WebBaseForRepo(forgejo url) = %q", got)
 		}
-		if got := WebBaseForRepo("msgmate-io/open-chat-go-ci"); got != "https://github.com" {
+		// An owner outside the split is still a github.com repository.
+		if got := WebBaseForRepo("someotherorg/other-repo"); got != "https://github.com" {
 			t.Fatalf("WebBaseForRepo(github repo) = %q", got)
 		}
 		if got := ProviderForRepo("open-chat/open-chat-go"); got != ProviderForgejo {
 			t.Fatalf("ProviderForRepo(open-chat) = %q", got)
 		}
-		if got := ProviderForRepo("msgmate-io/open-chat-go-ci"); got != ProviderGitHub {
+		if got := ProviderForRepo("msgmate-io/open-chat-go-ci"); got != ProviderForgejo {
 			t.Fatalf("ProviderForRepo(msgmate-io) = %q", got)
+		}
+		if got := ProviderForRepo("someotherorg/other-repo"); got != ProviderGitHub {
+			t.Fatalf("ProviderForRepo(other owner) = %q", got)
 		}
 	})
 
@@ -252,14 +259,16 @@ func TestSplitForgeOwnerRouting(t *testing.T) {
 		t.Setenv(EnvGitProvider, ProviderForgejo)
 		t.Setenv(EnvGitWebBase, "https://git.msgmate.io")
 		t.Setenv(EnvGitAPIBase, "https://git.msgmate.io/api/v1")
-		if got := APIBaseForRepo("msgmate-io/open-chat-go-ci"); got != "https://api.github.com" {
+		// An owner outside the split stays a github.com repository even with the
+		// Forgejo REST base pinned globally.
+		if got := APIBaseForRepo("someotherorg/other-repo"); got != "https://api.github.com" {
 			t.Fatalf("APIBaseForRepo() = %q, want api.github.com", got)
 		}
 	})
 
-	// The tracker itself may move to the Forgejo instance while keeping the
-	// msgmate-io owner, so a full ticket URL has to win over the owner split
-	// (ci#1207).
+	// The tracker moved to the Forgejo instance while keeping the msgmate-io
+	// owner, so both a full ticket URL and the bare owner reference have to
+	// resolve there (ci#1207).
 	t.Run("full forgejo url beats the owner split", func(t *testing.T) {
 		t.Setenv(EnvGitProvider, ProviderForgejo)
 		t.Setenv(EnvGitWebBase, "https://git.msgmate.io")
@@ -276,9 +285,10 @@ func TestSplitForgeOwnerRouting(t *testing.T) {
 		if got := ProviderForRepo(tracker); got != ProviderForgejo {
 			t.Fatalf("ProviderForRepo() = %q", got)
 		}
-		// The bare owner reference keeps the split default: github.com.
-		if got := ProviderForRepo("msgmate-io/open-chat-go-ci"); got != ProviderGitHub {
-			t.Fatalf("ProviderForRepo(bare) = %q, want github", got)
+		// The bare owner reference resolves to the same forge as the URL, so a
+		// dispatch and its ticket agree on where the tracker lives.
+		if got := ProviderForRepo("msgmate-io/open-chat-go-ci"); got != ProviderForgejo {
+			t.Fatalf("ProviderForRepo(bare) = %q, want forgejo", got)
 		}
 		// An explicit github.com URL is never routed to the Forgejo instance.
 		if got := ProviderForRepo("https://github.com/msgmate-io/open-chat-go-ci"); got != ProviderGitHub {

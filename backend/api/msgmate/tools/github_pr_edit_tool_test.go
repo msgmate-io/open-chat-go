@@ -21,6 +21,15 @@ type stubGitHubPR struct {
 	// ignoreWrites makes the stub pretend the write succeeded while never
 	// applying it - the "verified:false" read-back path.
 	ignoreWrites bool
+	// auths records the Authorization header of every request, so a forge test
+	// can assert the credential scheme (ci#1207).
+	auths []string
+}
+
+// acceptedAuthorization reports whether the header carries the stub's token in
+// either scheme: GitHub sends `Bearer`, Gitea/Forgejo sends `token`.
+func acceptedAuthorization(header string) bool {
+	return header == "Bearer test-token" || header == "token test-token"
 }
 
 func newStubGitHubPR() *stubGitHubPR {
@@ -40,7 +49,8 @@ func (s *stubGitHubPR) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
+		s.auths = append(s.auths, r.Header.Get("Authorization"))
+		if !acceptedAuthorization(r.Header.Get("Authorization")) {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"message":"bad credentials"}`))
 			return

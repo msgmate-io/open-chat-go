@@ -97,6 +97,13 @@ func TestGitHubPREditFollowsForgejoForge(t *testing.T) {
 			t.Fatalf("a Forgejo deployment must get plain JSON, got Accept %q", accept)
 		}
 	}
+	// Forgejo authenticates with `token`, not GitHub's `Bearer`; a Bearer header
+	// makes every write-back 401 while the loop believes it succeeded.
+	for _, auth := range stub.inner.auths {
+		if auth != "token test-token" {
+			t.Fatalf("a Forgejo deployment must get `token` auth, got %q", auth)
+		}
+	}
 }
 
 // TestGitHubPREditDefaultsToGitHub keeps the compatibility guarantee: with no
@@ -120,10 +127,12 @@ func TestGitHubPREditHonoursExplicitAPIBase(t *testing.T) {
 	}
 }
 
-// TestGitHubPREditRoutesPerOwner is the split-forge guarantee of ci#1207: with
-// the Forgejo provider configured, an open-chat/* repository is edited on
-// git.msgmate.io while the msgmate-io/open-chat-go-ci ticket tracker keeps
-// going to github.com - one deployment, two forges, no global switch.
+// TestGitHubPREditRoutesPerOwner is the split-forge guarantee of ci#1207: the
+// deployment serves several owners, and the REST base follows the owner. With
+// the tracker now on the same Forgejo instance, both open-chat/* and the
+// msgmate-io/open-chat-go-ci tracker resolve to the Forgejo base, while an owner
+// outside the split keeps github.com - one deployment, two forges, no global
+// switch.
 func TestGitHubPREditRoutesPerOwner(t *testing.T) {
 	clearForgeEnv(t)
 	t.Setenv("OPEN_CHAT_GIT_PROVIDER", "forgejo")
@@ -132,7 +141,14 @@ func TestGitHubPREditRoutesPerOwner(t *testing.T) {
 	if got := resolvePREditAPIBase(nil, "open-chat/open-chat-go"); got != "https://git.msgmate.io/api/v1" {
 		t.Fatalf("open-chat repo must resolve to the Forgejo REST base, got %q", got)
 	}
-	if got := resolvePREditAPIBase(nil, "msgmate-io/open-chat-go-ci"); got != defaultGitHubAPIBase {
-		t.Fatalf("the ci ticket tracker must stay on GitHub, got %q", got)
+	if got := resolvePREditAPIBase(nil, "msgmate-io/open-chat-go-ci"); got != "https://git.msgmate.io/api/v1" {
+		t.Fatalf("the ci ticket tracker must resolve to the Forgejo REST base, got %q", got)
+	}
+	if got := resolvePREditAPIBase(nil, "someotherorg/other-repo"); got != defaultGitHubAPIBase {
+		t.Fatalf("an owner outside the split must stay on GitHub, got %q", got)
+	}
+	// An explicit github.com URL keeps GitHub even inside the split.
+	if got := resolvePREditAPIBase(nil, "https://github.com/msgmate-io/open-chat-go-ci"); got != defaultGitHubAPIBase {
+		t.Fatalf("an explicit github.com URL must stay on GitHub, got %q", got)
 	}
 }

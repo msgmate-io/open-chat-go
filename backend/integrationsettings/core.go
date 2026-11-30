@@ -73,7 +73,7 @@ var coreEnvDescriptions = map[string]string{
 	"OPEN_CHAT_GIT_PROVIDER":       "Git forge flavour the automatic development loop talks to: github (default) or forgejo.",
 	"OPEN_CHAT_GIT_WEB_BASE":       "Human-browsable base of the git forge, e.g. https://git.msgmate.io (ci#1207).",
 	"OPEN_CHAT_GIT_API_BASE":       "REST base of the git forge; derived from OPEN_CHAT_GIT_WEB_BASE when unset, e.g. https://git.msgmate.io/api/v1.",
-	"OPEN_CHAT_GIT_FORGEJO_OWNERS": "Comma-separated repository owners served by the Forgejo instance (default open-chat); empty or all means the Forgejo instance is the only forge (ci#1207).",
+	"OPEN_CHAT_GIT_FORGEJO_OWNERS": "Comma-separated repository owners served by the Forgejo instance (default open-chat,msgmate-io: code and ticket tracker both live there); empty or all means the Forgejo instance is the only forge (ci#1207).",
 	"OPEN_CHAT_DEPLOYMENT_TYPE":    "Explicit deployment type reported in the UI (managed/container/service/binary).",
 }
 

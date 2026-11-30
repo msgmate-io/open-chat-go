@@ -162,8 +162,12 @@ const (
 	// forge would send one half of the loop to the wrong host. Unset means "the
 	// Forgejo host owns every repo", which keeps single-forge deployments simple.
 	EnvGitForgejoOwners = "OPEN_CHAT_GIT_FORGEJO_OWNERS"
-	// defaultForgejoOwners is the split-forge default of this deployment.
-	defaultForgejoOwners = "open-chat"
+	// defaultForgejoOwners is the split-forge default of this deployment. The
+	// ticket tracker (msgmate-io/open-chat-go-ci) moved to the same Forgejo
+	// instance as the code (open-chat/*), so both owners have to be in the list:
+	// with only `open-chat`, a bare `msgmate-io/...` tracker reference resolved
+	// back to api.github.com and every ticket read/write 404'd (ci#1207).
+	defaultForgejoOwners = "open-chat,msgmate-io"
 )
 
 // ForgejoOwners reports the owners (organizations/users) whose repositories are

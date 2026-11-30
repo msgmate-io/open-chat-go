@@ -137,9 +137,9 @@ func TestLoopPreflightForgeRoutingWithoutWebBase(t *testing.T) {
 	}
 }
 
-// ... and the inverse, which the owner split already gets right: a github.com
-// tracker must not inherit the Forgejo REST base even when one is pinned, because
-// OPEN_CHAT_GIT_API_BASE wins globally in the resolver.
+// ... and the inverse: an owner that is not part of the split keeps the
+// github.com REST base even when the Forgejo base is pinned globally, because
+// OPEN_CHAT_GIT_API_BASE wins globally in the resolver for Forgejo repos only.
 func TestLoopPreflightPinnedForgeBasedKeepsGitHubTracker(t *testing.T) {
 	isolateForgeEnv(t)
 	t.Setenv(githublinks.EnvGitProvider, "forgejo")
@@ -147,8 +147,10 @@ func TestLoopPreflightPinnedForgeBasedKeepsGitHubTracker(t *testing.T) {
 	t.Setenv(githublinks.EnvGitAPIBase, "https://git.msgmate.io/api/v1")
 	t.Setenv(githublinks.EnvGitForgejoToken, "forgejo-credential-value")
 	t.Setenv(githublinks.EnvGitHubPostToken, "github-credential-value")
+	// Explicitly keep one github.com owner, so the split has a GitHub side.
+	t.Setenv(githublinks.EnvGitForgejoOwners, "open-chat,msgmate-io")
 
-	report := LoopPreflight("msgmate-io/open-chat-go-ci", "msgmate-io/open-chat-go-ci#1207")
+	report := LoopPreflight("someotherorg/other-repo", "someotherorg/other-repo#1207")
 
 	if report.Provider != githublinks.ProviderGitHub {
 		t.Fatalf("provider = %q, want the github.com tracker to route to github", report.Provider)
