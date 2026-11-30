@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -103,7 +106,8 @@ func decodePostActionPullRequestReview(raw map[string]interface{}) (postActionPu
 
 // reviewTargetEndpoint derives the review collection endpoint of a review
 // action. An explicit `pull_url` wins; otherwise repo+number is used. A non-empty
-// apiBase overrides the public GitHub API host (used by tests).
+// apiBase overrides the forge API base (used by tests; a Forgejo deployment sets
+// OPEN_CHAT_GITHUB_API_BASE to `<host>/api/v1`, ci#1207).
 func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
@@ -130,41 +134,53 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = trackerAPIBase()
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL: an API URL (GitHub `/repos/...` or Forgejo `/api/v1/repos/...`) is
+// used as-is, a web URL is rebased onto the forge REST API. This keeps the review
+// post action working on the self-hosted tracker (ci#1207).
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if githublinks.IsAPIURL(trimmed) {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	if base == "" {
+		// Rebase onto the API host of the same forge the URL points at, so a
+		// Forgejo pull URL is not rewritten onto api.github.com.
+		if api := githublinks.APIURL(trimmed); api != trimmed {
+			if idx := strings.LastIndex(api, "/pulls/"); idx > 0 {
+				return api + "/reviews"
+			}
+		}
+		base = trackerAPIBase()
+	}
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// repoFromPullURL extracts owner/repo from a web pull request URL of either forge
+// (GitHub `github.com/o/r/pull/N`, Forgejo `host/o/r/pulls/N`). The repository is
+// always the first two path segments of the URL.
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed == nil || parsed.Hostname() == "" {
 		return ""
 	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
+	parts := strings.Split(strings.Trim(parsed.EscapedPath(), "/"), "/")
 	if len(parts) < 2 {
 		return ""
+	}
+	if parts[0] == "api" && len(parts) >= 5 && parts[1] == "v1" && parts[2] == "repos" {
+		// Forgejo REST form: /api/v1/repos/{owner}/{repo}/...
+		return parts[3] + "/" + parts[4]
 	}
 	return parts[0] + "/" + parts[1]
 }
@@ -243,7 +259,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", forgeAcceptHeader(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {

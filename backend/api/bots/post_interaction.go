@@ -251,9 +251,11 @@ func postGithubInteractionComment(action postActionGithubComment, replyText stri
 	return postGithubIssueComment(token, action, body)
 }
 
-// postGithubIssueComment POSTs a comment body to the action's target.
+// postGithubIssueComment POSTs a comment body to the action's target. The forge
+// API base comes from trackerAPIBase() so the same code posts to GitHub or to the
+// self-hosted Forgejo tracker (ci#1207).
 func postGithubIssueComment(token string, action postActionGithubComment, body string) error {
-	endpoint := strings.TrimSpace(commentTargetEndpoint(action, "https://api.github.com"))
+	endpoint := strings.TrimSpace(commentTargetEndpoint(action, ""))
 	if endpoint == "" {
 		return fmt.Errorf("no github target endpoint could be derived from the post action")
 	}
@@ -266,7 +268,7 @@ func postGithubIssueComment(token string, action postActionGithubComment, body s
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", forgeAcceptHeader(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -314,7 +316,7 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", forgeAcceptHeader(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -329,7 +331,8 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 
 // commentTargetEndpoint derives the comment collection endpoint of a github
 // comment action. An explicit `issue_url` wins; otherwise repo+number is used.
-// A non-empty apiBase overrides the public GitHub API host (used by tests).
+// A non-empty apiBase overrides the forge API base (tests point it at a local
+// server; a Forgejo deployment sets it to `<host>/api/v1`, ci#1207).
 func commentTargetEndpoint(action postActionGithubComment, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	issue := ""
@@ -337,14 +340,17 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 		issue = strings.TrimSpace(*action.Issue)
 	}
 	if issue != "" {
-		return strings.TrimSuffix(issue, "/") + "/comments"
+		// A human-readable tracker URL is rebased onto the forge REST API first,
+		// so both `https://host/o/r/issues/N` and the `/api/v1/...` form resolve
+		// to the same comment collection endpoint.
+		return strings.TrimSuffix(githublinks.APIURL(issue), "/") + "/comments"
 	}
 	if strings.TrimSpace(action.Repo) == "" || action.Number == 0 {
 		return ""
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = trackerAPIBase()
 	}
 	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, action.Number)
 }
@@ -526,14 +532,35 @@ func titleCarriesWipMarker(title, marker string) bool {
 	return strings.Contains(strings.ToLower(title), strings.ToLower(marker))
 }
 
-// planImplementationGitHubAPIBase is the GitHub API host used to resolve an
-// issue title; OPEN_CHAT_GITHUB_API_BASE overrides it (tests point it at a local
-// server).
-func planImplementationGitHubAPIBase() string {
+// trackerAPIBase is the REST API base of the forge the loop reports back to.
+// OPEN_CHAT_GITHUB_API_BASE overrides it (tests point it at a local server, the
+// deployment points it at the self-hosted Forgejo instance, ci#1207); the public
+// GitHub API host is the fallback.
+func trackerAPIBase() string {
 	if base := strings.TrimRight(strings.TrimSpace(os.Getenv(planImplementationGitHubAPIBaseEnv)), "/"); base != "" {
 		return base
 	}
 	return "https://api.github.com"
+}
+
+// forgejoAPIPathMarker identifies a Forgejo/Gitea REST endpoint (the self-hosted
+// tracker at git.msgmate.io, ci#1207).
+const forgejoAPIPathMarker = "/api/v1/repos/"
+
+// forgeAcceptHeader returns the Accept header the addressed forge expects: the
+// Forgejo REST API answers plain JSON, GitHub asks for its versioned media type.
+func forgeAcceptHeader(endpoint string) string {
+	if strings.Contains(endpoint, forgejoAPIPathMarker) {
+		return "application/json"
+	}
+	return "application/vnd.github+json"
+}
+
+// planImplementationGitHubAPIBase is the GitHub API host used to resolve an
+// issue title; OPEN_CHAT_GITHUB_API_BASE overrides it (tests point it at a local
+// server).
+func planImplementationGitHubAPIBase() string {
+	return trackerAPIBase()
 }
 
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
@@ -564,7 +591,7 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", forgeAcceptHeader(endpoint))
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
 		return "", err
