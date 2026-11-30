@@ -57,6 +57,27 @@ func ForgePlaybook(repo, ticketLine string) string {
 	b.WriteString("  `dev`, reuses the open one for that head branch instead of opening a sibling,\n")
 	b.WriteString("  and adds the standalone `Closes` line. It reads the REST base and the token\n")
 	b.WriteString("  from the environment, so never pass the token on the command line.\n")
+	b.WriteString("- Check for a serving pull request before you branch, so a re-dispatch continues the\n")
+	b.WriteString("  branch that already carries the work instead of opening a sibling. `gh pr list`\n")
+	b.WriteString("  cannot answer that here. Run the ticket preflight from the repository root:\n")
+	if line := strings.TrimSpace(ticketLine); line != "" {
+		fmt.Fprintf(&b, "  `development/scripts/devloop_pr_preflight.sh --ticket %s`\n", line)
+	} else {
+		b.WriteString("  `development/scripts/devloop_pr_preflight.sh --ticket <owner>/<repo>#<n>`\n")
+	}
+	b.WriteString("  It prints `ACTION=push-existing PR=<n> BRANCH=<head>` (check that branch out and\n")
+	b.WriteString("  push there), `ACTION=create-new` (open one) or `ACTION=review-manual` (several\n")
+	b.WriteString("  PRs carry work the canonical one lacks: comment that on the ticket, do not add\n")
+	b.WriteString("  another one). For a quick lookup of just the head branch, `forgejo_pr.py`:\n")
+	if line := strings.TrimSpace(ticketLine); line != "" {
+		fmt.Fprintf(&b, "  `python3 development/scripts/forgejo_pr.py --repo <owner>/<name> --find %s`\n", line)
+		b.WriteString("  prints the lowest matching open pull request and its branch, or exits 3 when none\n")
+		b.WriteString("  serves the ticket.\n")
+	} else {
+		b.WriteString("  `python3 development/scripts/forgejo_pr.py --repo <owner>/<name> --find <owner>/<repo>#<n>`\n")
+		b.WriteString("  prints the lowest matching open pull request and its branch, or exits 3 when none\n")
+		b.WriteString("  serves the ticket.\n")
+	}
 	if apiBase != "" {
 		fmt.Fprintf(&b, "- Forgejo REST base: %s (Gitea/Forgejo API v1, plain `application/json`).\n", apiBase)
 		b.WriteString("  A pull request is `POST <base>/repos/<owner>/<name>/pulls` with `head`, `base`,\n")

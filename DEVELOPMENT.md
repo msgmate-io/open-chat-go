@@ -227,6 +227,10 @@ python3 development/scripts/forgejo_pr.py \
   --head chore/consolidate-ci1207-forge-dev-loop \
   --title "ci#1207: ..." \
   --ticket msgmate-io/open-chat-go-ci#1207 --dry-run   # drop --dry-run to open it
+
+# which branch/pull request already serves the ticket? (exit 3 when none does)
+python3 development/scripts/forgejo_pr.py \
+  --repo msgmate-io/open-chat-go --find msgmate-io/open-chat-go-ci#1207
 ```
 
 It derives the REST base from `OPEN_CHAT_GIT_API_BASE` (falling back to the web
@@ -234,7 +238,16 @@ base, normalised to `/api/v1`), reads the credential only from the Forgejo/Gitea
 variables and uses their `token` scheme, refuses any base other than `dev`, and
 is idempotent per head branch: when an open PR already exists for that head it
 updates it instead of opening a sibling, which is what the ci#1207 relay needed
-(sixteen sibling PRs against `dev`). The standalone
+(sixteen sibling PRs against `dev`). `--find` covers the other half of the
+"check before you branch" rule: `gh pr list` cannot answer it on Forgejo, so the
+script applies the continuity rule itself (anchored `Closes owner/repo#n` line,
+or a head branch naming the ticket number) and prints the *lowest* matching open
+pull request, so a re-dispatch continues the serving branch instead of starting
+a parallel attempt. The dispatch prompt rendered by
+`backend/devloop.ForgePlaybook` names exactly these two commands, and
+`backend/devloop/forge_playbook_script_test.go` fails when a flag documented in
+the prompt is not accepted by the script (that drift is what stalls an agent on
+its pull request while the loop still looks healthy). The standalone
 `Closes msgmate-io/open-chat-go-ci#<n>` line is injected when the body lacks it,
 because the merge gate matches that line anchored on its own line. The token
 never appears in the output: failures print the variable *name* and the status

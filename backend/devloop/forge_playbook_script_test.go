@@ -60,10 +60,24 @@ func TestForgePlaybookDocumentsRealForgejoPRFlags(t *testing.T) {
 
 	// The three flags the prompt relies on for a correct pull request: the head
 	// branch, the ticket whose `Closes` line the merge gate needs, and the
-	// explicit trunk (the script refuses `main`).
-	for _, required := range []string{"--head", "--ticket"} {
+	// discovery mode that stops a re-dispatch from opening a sibling.
+	for _, required := range []string{"--head", "--ticket", "--find"} {
 		if !seen[required] {
 			t.Errorf("playbook no longer documents %s:\n%s", required, playbook)
+		}
+	}
+	if !strings.Contains(playbook, "--find msgmate-io/open-chat-go-ci#1207") {
+		t.Errorf("playbook does not name the tracker ticket in the --find hint:\n%s", playbook)
+	}
+	// The authoritative "is there already a pull request for this ticket?"
+	// answer is the ticket preflight; --find is only the light lookup. Losing
+	// this bullet is how a re-dispatch ends up branching from scratch again.
+	if !strings.Contains(playbook, "development/scripts/devloop_pr_preflight.sh --ticket msgmate-io/open-chat-go-ci#1207") {
+		t.Errorf("playbook no longer names the ticket preflight as the discovery step:\n%s", playbook)
+	}
+	for _, action := range []string{"ACTION=push-existing", "ACTION=create-new", "ACTION=review-manual"} {
+		if !strings.Contains(playbook, action) {
+			t.Errorf("playbook no longer explains %s:\n%s", action, playbook)
 		}
 	}
 }

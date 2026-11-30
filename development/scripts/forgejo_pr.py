@@ -16,6 +16,12 @@ Accept header or the `dev` base. This script is the forge-agnostic equivalent of
   * it keeps one open pull request per ticket: an existing open pull request for
     the head branch gets its title/body updated instead of a sibling being
     opened,
+  * `--find <ticket>` answers the other half of the continuity contract: which
+    open pull request *already serves* the ticket (anchored tracker line in the
+    body, or a head branch naming the ticket number). `gh pr list` cannot be used
+    for that here, so without this mode an agent rewrote the prompt rule "check
+    before you branch" as "branch anyway" and the loop produced a sibling PR on
+    every dispatch,
   * it makes sure the body carries the standalone `Closes <owner>/<repo>#<n>`
     line the ci#813 merge gate needs,
   * it always targets `dev` unless told otherwise, never `main`.
@@ -78,6 +84,74 @@ def tracker_line(ticket: str) -> str:
     return "Closes %s/%s#%s" % (owner, name, number)
 
 
+def ticket_parts(ticket: str):
+    """Split `owner/repo#123` into (owner, repo, number). Fails closed."""
+    slug, _, number = ticket.strip().partition("#")
+    owner, _, name = slug.strip("/").partition("/")
+    if not (owner and name and number.isdigit()):
+        raise SystemExit("--find/--ticket must look like owner/repo#123")
+    return owner, name, int(number)
+
+
+# A ticket number that appears as its own segment of a head branch (ci/1207-x,
+# 1207-fix, ticket/1207). A longer number that merely contains it must not match
+# (ci#1207 must not match 12078) - same rule as backend/ticketcontinuity.
+BRANCH_TICKET = re.compile(r"(?:^|[^0-9])([0-9]{3,6})(?:[^0-9]|$)")
+
+
+def branch_numbers(branch: str):
+    return {int(m) for m in BRANCH_TICKET.findall(branch or "")}
+
+
+def serves(pr, ticket: str) -> bool:
+    """Report whether an open pull request already serves the ticket.
+
+    The rule mirrors backend/ticketcontinuity: either the body carries the
+    anchored `Closes owner/repo#n` line (the ci#813 merge gate reads exactly that
+    form), or the head branch names the ticket number.
+    """
+    owner, repo, number = ticket_parts(ticket)
+    body = pr.get("body") or ""
+    for match in TRACKER_LINE.finditer(body):
+        if (
+            match.group(1).lower() == owner.lower()
+            and match.group(2).lower() == repo.lower()
+            and int(match.group(3)) == number
+        ):
+            return True
+    return number in branch_numbers(((pr.get("head") or {}).get("ref") or ""))
+
+
+def list_open_pull_requests(base: str, repo: str, secret: str):
+    pulls = request(base, "/repos/%s/pulls?state=open&limit=50" % repo, "GET", secret)
+    return pulls if isinstance(pulls, list) else []
+
+
+def open_pull_request(base: str, repo: str, head: str, secret: str):
+    for pr in list_open_pull_requests(base, repo, secret):
+        ref = (pr.get("head") or {}).get("ref", "")
+        if ref == head:
+            return pr
+    return None
+
+
+def serving_pull_request(base: str, repo: str, ticket: str, secret: str):
+    """Return the open pull request the loop should continue for the ticket.
+
+    The lowest number wins, i.e. the branch that was opened first: continuing it
+    keeps the review, the CI history and the ticket link instead of starting yet
+    another parallel attempt (which is how ci#1207 ended up with a crowd of
+    sibling PRs).
+    """
+    best = None
+    for pr in list_open_pull_requests(base, repo, secret):
+        if not serves(pr, ticket):
+            continue
+        if best is None or int(pr.get("number") or 0) < int(best.get("number") or 0):
+            best = pr
+    return best
+
+
 def with_tracker(body: str, ticket: str) -> str:
     if not ticket or TRACKER_LINE.search(body):
         return body
@@ -85,23 +159,16 @@ def with_tracker(body: str, ticket: str) -> str:
     return (body.rstrip() + "\n\n" + line + "\n") if body.strip() else line + "\n"
 
 
-def open_pull_request(base: str, repo: str, head: str, secret: str):
-    pulls = request(base, "/repos/%s/pulls?state=open&limit=50" % repo, "GET", secret)
-    for pr in pulls if isinstance(pulls, list) else []:
-        ref = (pr.get("head") or {}).get("ref", "")
-        if ref == head:
-            return pr
-    return None
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="open/update the Forgejo pull request for a ticket")
     parser.add_argument("--repo", required=True, help="owner/name on the self-hosted forge")
-    parser.add_argument("--head", required=True, help="branch that carries the change")
+    parser.add_argument("--head", default="", help="branch that carries the change (required unless --find)")
     parser.add_argument("--base", default=DEFAULT_BASE, help="trunk to target (default: dev)")
-    parser.add_argument("--title", required=True)
+    parser.add_argument("--title", default="", help="pull request title (required unless --find)")
     parser.add_argument("--body-file", default="", help="markdown body; '-' reads stdin")
     parser.add_argument("--ticket", default="", help="owner/repo#123 to close; adds the tracker line")
+    parser.add_argument("--find", default="",
+                        help="owner/repo#123: print the open pull request that already serves it")
     parser.add_argument("--api-base", default="", help="override the REST base")
     parser.add_argument("--dry-run", action="store_true", help="print the plan, call nothing")
     args = parser.parse_args(argv)
@@ -123,6 +190,27 @@ def main(argv=None) -> int:
     secret, env_name = token()
     if not secret and not args.dry_run:
         raise SystemExit("no forge credential: set one of " + ", ".join(TOKEN_ENVS))
+
+    if args.find:
+        # Discovery half of the continuity contract: the agent asks which branch
+        # already serves the ticket instead of opening a sibling pull request.
+        owner, name, number = ticket_parts(args.find)
+        if args.dry_run:
+            print("dry-run: GET %s/repos/%s/pulls?state=open&limit=50 (serving pull request for %s/%s#%s)"
+                  % (base, args.repo, owner, name, number))
+            print("dry-run: credential=%s" % (env_name or "<unset>"))
+            return 0
+        existing = serving_pull_request(base, args.repo, args.find, secret)
+        if not existing:
+            print("no open pull request serves %s" % args.find)
+            return 3
+        head = (existing.get("head") or {}).get("ref", "")
+        print("serving pull request #%s (head=%s): %s"
+              % (existing.get("number"), head, existing.get("html_url", "")))
+        return 0
+
+    if not args.head or not args.title:
+        raise SystemExit("--head and --title are required unless --find is given")
 
     payload = {"head": args.head, "base": args.base, "title": args.title, "body": body}
     if args.dry_run:
