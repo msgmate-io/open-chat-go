@@ -99,8 +99,15 @@ const ProbeScriptPath = "development/scripts/sandbox-pool-egress-gate.sh"
 // namespace answers) plus the GitHub and GitHub API endpoints the credential
 // flow of ci#497 and `gh` need (github.com for git, api.github.com for the API,
 // uploads.github.com for release/asset uploads).
+//
+// ci#1207: the development loop itself runs on the Forgejo instance at
+// git.msgmate.io - agents clone, push and drive issues/PRs over that one host
+// (git over HTTPS and the `/api/v1` REST API share the origin), so it is a
+// first-class target: a pool that cannot reach it can run no development turn
+// at all, while the GitHub endpoints stay listed for the release/mirror hops.
 var DefaultEgressTargets = []Target{
 	{Name: "cluster-dns", Kind: KindDNS, Host: "kubernetes.default.svc.cluster.local"},
+	{Name: "forgejo", Kind: KindTCP, Host: "git.msgmate.io", Port: 443},
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},

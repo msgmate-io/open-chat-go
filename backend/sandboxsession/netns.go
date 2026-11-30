@@ -104,7 +104,12 @@ const (
 // DefaultNetnsEgressHosts are the endpoints the credential flow of ci#497 and
 // `gh` need, probed from *inside* the namespace by the verification script so a
 // namespace that lost its egress is never mistaken for a working boundary.
+//
+// ci#1207: the development loop drives the Forgejo instance at git.msgmate.io
+// (clone/push over HTTPS plus the `/api/v1` REST API), so that host is listed
+// alongside the GitHub endpoints the release and mirror hops still use.
 var DefaultNetnsEgressHosts = []string{
+	"git.msgmate.io",
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",

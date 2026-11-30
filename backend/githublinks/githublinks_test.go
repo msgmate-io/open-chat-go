@@ -59,6 +59,41 @@ func TestHumanURL(t *testing.T) {
 			want: "https://api.github.com/repos/",
 		},
 		{
+			name: "forgejo issue api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo pull api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go/pulls/1234",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go/pulls/1234",
+		},
+		{
+			name: "forgejo comment api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/comments/77",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/comments/77",
+		},
+		{
+			name: "forgejo host match is case insensitive",
+			in:   "https://GIT.Msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/9",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/9",
+		},
+		{
+			name: "forgejo web url is left untouched",
+			in:   "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo api host without repos path is left untouched",
+			in:   "https://git.msgmate.io/api/v1/version",
+			want: "https://git.msgmate.io/api/v1/version",
+		},
+		{
+			name: "forgejo repos path without repository is left untouched",
+			in:   "https://git.msgmate.io/api/v1/repos/",
+			want: "https://git.msgmate.io/api/v1/repos/",
+		},
+		{
 			name: "empty stays empty",
 			in:   "   ",
 			want: "",

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -103,7 +105,8 @@ func decodePostActionPullRequestReview(raw map[string]interface{}) (postActionPu
 
 // reviewTargetEndpoint derives the review collection endpoint of a review
 // action. An explicit `pull_url` wins; otherwise repo+number is used. A non-empty
-// apiBase overrides the public GitHub API host (used by tests).
+// apiBase overrides the forge API host (used by tests and by deployments that
+// point the loop at git.msgmate.io).
 func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
@@ -118,10 +121,18 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 			// A bare pull URL carries the repository itself (web or API form).
 			return reviewEndpointFromPullURL(*action.Pull, base, number)
 		}
+		if base == "" && action.Pull != nil {
+			// ci#1207: a review action may pair a Forgejo pull URL with the
+			// repo slug; the URL decides which forge's API serves it.
+			base = githublinks.APIBaseFor(*action.Pull)
+		}
 		return reviewsEndpoint(base, repo, number)
 	}
 	if repo == "" || action.Number <= 0 {
 		return ""
+	}
+	if base == "" && action.Pull != nil {
+		base = githublinks.APIBaseFor(*action.Pull)
 	}
 	return reviewsEndpoint(base, repo, action.Number)
 }
@@ -130,43 +141,45 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = githublinks.DefaultAPIBase()
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL: an API URL is used as-is, a web URL is rebased onto the API host
+// of the forge that serves it (GitHub or the deployment's Forgejo).
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if githublinks.IsAPIURL(trimmed) {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	if base == "" {
+		base = githublinks.APIBaseFor(trimmed)
+	}
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// repoFromPullURL extracts owner/repo from a pull request web URL of a
+// supported forge (github.com or git.msgmate.io).
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
-		return ""
+	for _, marker := range []string{"github.com/", githublinks.ForgejoHost + "/"} {
+		idx := strings.Index(rawURL, marker)
+		if idx < 0 {
+			continue
+		}
+		parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
+		if len(parts) < 2 {
+			return ""
+		}
+		return parts[0] + "/" + parts[1]
 	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[0] + "/" + parts[1]
+	return ""
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL
@@ -242,8 +255,8 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Authorization", githublinks.AuthorizationValue(endpoint, token))
+	req.Header.Set("Accept", githublinks.AcceptHeader(endpoint))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
