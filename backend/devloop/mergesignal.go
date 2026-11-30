@@ -14,6 +14,7 @@
 package devloop
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -113,6 +114,53 @@ func (s MergeSignal) ReadRollup(total, failing int) RollupReading {
 		return RollupFailed
 	default:
 		return RollupGreen
+	}
+}
+
+// MergeVerdict is the fail-closed merge decision for one pull request
+// (ci#1212, clause 2). `Allowed` is true only when the gate host reported checks
+// and all of them passed.
+type MergeVerdict struct {
+	Allowed bool
+	Reading RollupReading
+	Reason  string
+}
+
+// Verdict decides whether a pull request against `baseBranch` may be merged.
+// An empty rollup is never a pass: on the gate host it is unevaluable, and on a
+// mirror it is not applicable, and both are reported as blocking.
+func (s MergeSignal) Verdict(baseBranch string, total, failing int) MergeVerdict {
+	reading := s.ReadRollup(total, failing)
+	base := strings.TrimSpace(baseBranch)
+	if base != "dev" {
+		return MergeVerdict{
+			Reading: reading,
+			Reason:  "this gate only decides pull requests against `dev`; base `" + base + "` is decided elsewhere",
+		}
+	}
+	switch reading {
+	case RollupGreen:
+		return MergeVerdict{
+			Allowed: true,
+			Reading: reading,
+			Reason:  fmt.Sprintf("all %d checks on %s passed", total, s.Host),
+		}
+	case RollupFailed:
+		return MergeVerdict{
+			Reading: reading,
+			Reason:  fmt.Sprintf("%d of %d checks on %s did not pass", failing, total, s.Host),
+		}
+	case RollupMirrorNotApplicable:
+		return MergeVerdict{
+			Reading: reading,
+			Reason: "no checks ran: " + s.Host + " is the gate host and github.com only carries a mirror, " +
+				"so the empty GitHub rollup is not applicable and is not a pass",
+		}
+	default:
+		return MergeVerdict{
+			Reading: reading,
+			Reason:  "no checks ran on " + s.Host + ": an empty check rollup is never a pass",
+		}
 	}
 }
 

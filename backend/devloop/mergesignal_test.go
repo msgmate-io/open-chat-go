@@ -115,3 +115,49 @@ func TestMergeSignalUnknownRepository(t *testing.T) {
 		t.Fatalf("empty rollup read as %q", got)
 	}
 }
+
+// ci#1212 clause 2: the gate must fail closed. An empty rollup is a blocking
+// verdict with an explicit "no checks ran" reason - never a pass.
+func TestMergeVerdictFailsClosedOnEmptyRollup(t *testing.T) {
+	isolateForgeEnv(t)
+	t.Setenv(githublinks.EnvGitProvider, "forgejo")
+	t.Setenv(githublinks.EnvGitWebBase, "https://git.msgmate.io")
+
+	forge := MergeSignalForRepo("open-chat/open-chat-go")
+	verdict := forge.Verdict("dev", 0, 0)
+	if verdict.Allowed {
+		t.Fatalf("an empty rollup must not allow a merge: %+v", verdict)
+	}
+	if verdict.Reading != RollupMirrorNotApplicable {
+		t.Fatalf("reading = %q", verdict.Reading)
+	}
+	if !strings.Contains(verdict.Reason, "not a pass") {
+		t.Fatalf("reason must say the empty rollup is not a pass: %q", verdict.Reason)
+	}
+
+	t.Setenv(githublinks.EnvGitProvider, "")
+	t.Setenv(githublinks.EnvGitWebBase, "")
+	github := MergeSignalForRepo("msgmate-io/open-chat-go-ci")
+	verdict = github.Verdict("dev", 0, 0)
+	if verdict.Allowed {
+		t.Fatalf("an unevaluable rollup must not allow a merge: %+v", verdict)
+	}
+	if verdict.Reading != RollupUnevaluable || !strings.Contains(verdict.Reason, "no checks ran") {
+		t.Fatalf("verdict = %+v", verdict)
+	}
+}
+
+func TestMergeVerdictGreenAndFailed(t *testing.T) {
+	isolateForgeEnv(t)
+
+	signal := MergeSignalForRepo("msgmate-io/open-chat-go-ci")
+	if verdict := signal.Verdict("dev", 3, 0); !verdict.Allowed {
+		t.Fatalf("three passing checks must allow the merge: %+v", verdict)
+	}
+	if verdict := signal.Verdict("dev", 3, 1); verdict.Allowed {
+		t.Fatalf("a failing check must block the merge: %+v", verdict)
+	}
+	if verdict := signal.Verdict("main", 3, 0); verdict.Allowed {
+		t.Fatalf("the gate only decides `dev`: %+v", verdict)
+	}
+}
