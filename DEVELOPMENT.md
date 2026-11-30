@@ -251,9 +251,16 @@ its pull request while the loop still looks healthy). The standalone
 `Closes msgmate-io/open-chat-go-ci#<n>` line is injected when the body lacks it,
 because the merge gate matches that line anchored on its own line. The token
 never appears in the output: failures print the variable *name* and the status
-code only. `development/scripts/tests/test_forgejo_pr.py` pins all of it
-hermetically (stubbed HTTP transport, no token, no network) and runs in
-`.forgejo/workflows/dev-loop-pr-hygiene.yaml`.
+code only. Two forge-specific traps are handled explicitly, because both fail
+*silently*: the repository was renamed (`msgmate-io/open-chat-go` ->
+`open-chat/open-chat-go`), and a Forgejo `301` on a `POST` degrades to a `GET`
+in urllib, so writing to the old slug reports success without creating anything -
+the script therefore resolves the canonical slug via `GET /repos/<slug>` first
+and writes to the name the forge returns. Discovery also works *anonymously*, so
+a sandbox that was not given the token can still ask which branch already serves
+the ticket instead of branching blindly. `development/scripts/tests/test_forgejo_pr.py`
+pins all of it hermetically (stubbed HTTP transport, no token, no network) and
+runs in `.forgejo/workflows/dev-loop-pr-hygiene.yaml`.
 
 ### The promotion hop is agent-closable, and verifying it is the price
 

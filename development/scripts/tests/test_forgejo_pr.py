@@ -23,6 +23,7 @@ import io
 import os
 import sys
 import unittest
+import urllib.error
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -101,6 +102,8 @@ class ForgejoPRTest(unittest.TestCase):
 
         def fake_request(base, path, method, secret, payload=None):
             calls.append((base, path, method, secret, payload))
+            if path == "/repos/open-chat/open-chat-go":
+                return {"full_name": "open-chat/open-chat-go"}
             if method == "GET":
                 return [{"number": 12, "html_url": "u", "head": {"ref": "ci/1207-x"}}]
             return {"number": 12, "html_url": "https://git.msgmate.io/pulls/12"}
@@ -112,10 +115,11 @@ class ForgejoPRTest(unittest.TestCase):
                                   "msgmate-io/open-chat-go-ci#1207"])
 
         self.assertEqual(rc, 0)
-        self.assertEqual([c[2] for c in calls], ["GET", "PATCH"])
+        self.assertEqual([c[2] for c in calls], ["GET", "GET", "PATCH"])
         self.assertEqual(calls[0][0], "https://git.msgmate.io/api/v1")
-        self.assertEqual(calls[1][1], "/repos/open-chat/open-chat-go/pulls/12")
-        self.assertIn("Closes msgmate-io/open-chat-go-ci#1207", calls[1][4]["body"])
+        self.assertEqual(calls[1][1], "/repos/open-chat/open-chat-go/pulls?state=open&limit=50")
+        self.assertEqual(calls[2][1], "/repos/open-chat/open-chat-go/pulls/12")
+        self.assertIn("Closes msgmate-io/open-chat-go-ci#1207", calls[2][4]["body"])
         self.assertNotIn(SECRET, out.getvalue())
 
     def test_new_pull_request_targets_dev(self) -> None:
@@ -125,6 +129,8 @@ class ForgejoPRTest(unittest.TestCase):
 
         def fake_request(base, path, method, secret, payload=None):
             calls.append((path, method, payload))
+            if path == "/repos/open-chat/open-chat-go":
+                return {"full_name": "open-chat/open-chat-go"}
             if method == "GET":
                 return []
             return {"number": 13, "html_url": "https://git.msgmate.io/pulls/13"}
@@ -135,9 +141,50 @@ class ForgejoPRTest(unittest.TestCase):
                                   "ci/1207-y", "--title", "ci#1207"])
 
         self.assertEqual(rc, 0)
-        self.assertEqual([c[1] for c in calls], ["GET", "POST"])
-        self.assertEqual(calls[1][2]["base"], "dev")
+        self.assertEqual([c[1] for c in calls], ["GET", "GET", "POST"])
+        self.assertEqual(calls[2][2]["base"], "dev")
         self.assertNotIn(SECRET, out.getvalue())
+
+    def test_renamed_slug_is_resolved_before_writing(self) -> None:
+        """A stale slug must not turn the create POST into a redirected GET.
+
+        git.msgmate.io 301s `/repos/msgmate-io/open-chat-go` to
+        `/repos/open-chat/open-chat-go`. urllib follows that redirect and
+        degrades the POST to a GET, so the script "succeeds" without opening
+        anything. The canonical slug has to be resolved first.
+        """
+        os.environ["OPEN_CHAT_GIT_WEB_BASE"] = "https://git.msgmate.io"
+        os.environ["OPEN_CHAT_GIT_FORGEJO_TOKEN"] = SECRET
+        calls = []
+
+        def fake_request(base, path, method, secret, payload=None):
+            calls.append((path, method))
+            if path == "/repos/msgmate-io/open-chat-go":
+                return {"full_name": "open-chat/open-chat-go"}
+            if method == "GET":
+                return []
+            return {"number": 7, "html_url": "u"}
+
+        with mock.patch.object(forgejo_pr, "request", fake_request), redirect_stdout(io.StringIO()):
+            rc = forgejo_pr.main(["--repo", "msgmate-io/open-chat-go", "--head",
+                                  "ci/1207-z", "--title", "ci#1207"])
+
+        self.assertEqual(rc, 0)
+        self.assertIn(("/repos/open-chat/open-chat-go/pulls", "POST"), calls)
+        self.assertNotIn(("/repos/msgmate-io/open-chat-go/pulls", "POST"), calls)
+
+    def test_unresolvable_slug_falls_back_to_the_given_one(self) -> None:
+        os.environ["OPEN_CHAT_GIT_WEB_BASE"] = "https://git.msgmate.io"
+        os.environ["OPEN_CHAT_GIT_FORGEJO_TOKEN"] = SECRET
+
+        def fake_request(base, path, method, secret, payload=None):
+            if path.startswith("/repos/acme/thing"):
+                raise urllib.error.HTTPError(path, 404, "not found", {}, None)
+            return []
+
+        with mock.patch.object(forgejo_pr, "request", fake_request), redirect_stdout(io.StringIO()):
+            self.assertEqual(forgejo_pr.canonical_repo(
+                "https://git.msgmate.io/api/v1", "acme/thing", SECRET), "acme/thing")
 
     # --- 7. serving pull request discovery (--find) -----------------------
     def test_serves_matches_tracker_line_and_branch(self) -> None:
@@ -170,6 +217,8 @@ class ForgejoPRTest(unittest.TestCase):
 
         def fake_request(base, path, method, secret, payload=None):
             self.assertEqual(method, "GET")
+            if path == "/repos/open-chat/open-chat-go":
+                return {"full_name": "open-chat/open-chat-go"}
             self.assertEqual(path, "/repos/open-chat/open-chat-go/pulls?state=open&limit=50")
             return pulls
 
@@ -189,6 +238,8 @@ class ForgejoPRTest(unittest.TestCase):
         os.environ["OPEN_CHAT_GIT_FORGEJO_TOKEN"] = SECRET
 
         def fake_request(base, path, method, secret, payload=None):
+            if path == "/repos/open-chat/open-chat-go":
+                return {"full_name": "open-chat/open-chat-go"}
             return [{"number": 9, "body": "", "head": {"ref": "feat/other"}}]
 
         out = io.StringIO()

@@ -67,8 +67,9 @@ def token() -> tuple[str, str]:
 def request(base: str, path: str, method: str, secret: str, payload=None):
     data = None if payload is None else json.dumps(payload).encode()
     req = urllib.request.Request(base + path, data=data, method=method)
-    # Gitea/Forgejo want the historical `token` prefix; `Bearer` is rejected.
-    req.add_header("Authorization", "token " + secret)
+    if secret:
+        # Gitea/Forgejo want the historical `token` prefix; `Bearer` is rejected.
+        req.add_header("Authorization", "token " + secret)
     req.add_header("Accept", "application/json")
     req.add_header("Content-Type", "application/json")
     with urllib.request.urlopen(req, timeout=30) as resp:
@@ -120,6 +121,26 @@ def serves(pr, ticket: str) -> bool:
         ):
             return True
     return number in branch_numbers(((pr.get("head") or {}).get("ref") or ""))
+
+
+def canonical_repo(base: str, repo: str, secret: str) -> str:
+    """Resolve the repository slug the forge actually serves.
+
+    git.msgmate.io answers `/repos/msgmate-io/open-chat-go` with a 301 to
+    `/repos/open-chat/open-chat-go` (the rename). urllib follows that for a GET,
+    but a redirected POST degrades to a GET, so a write against the old slug
+    silently "succeeds" without creating the pull request - exactly the kind of
+    silent stall the loop must not have. Resolve once, then write to the slug the
+    forge named.
+    """
+    try:
+        info = request(base, "/repos/%s" % repo, "GET", secret)
+    except urllib.error.HTTPError:
+        return repo
+    if not isinstance(info, dict):
+        return repo
+    full_name = (info.get("full_name") or "").strip()
+    return full_name or repo
 
 
 def list_open_pull_requests(base: str, repo: str, secret: str):
@@ -188,7 +209,7 @@ def main(argv=None) -> int:
     if not base:
         raise SystemExit("no REST base: set OPEN_CHAT_GIT_WEB_BASE (or pass --api-base)")
     secret, env_name = token()
-    if not secret and not args.dry_run:
+    if not secret and not args.dry_run and not args.find:
         raise SystemExit("no forge credential: set one of " + ", ".join(TOKEN_ENVS))
 
     if args.find:
@@ -200,7 +221,8 @@ def main(argv=None) -> int:
                   % (base, args.repo, owner, name, number))
             print("dry-run: credential=%s" % (env_name or "<unset>"))
             return 0
-        existing = serving_pull_request(base, args.repo, args.find, secret)
+        repo = canonical_repo(base, args.repo, secret)
+        existing = serving_pull_request(base, repo, args.find, secret)
         if not existing:
             print("no open pull request serves %s" % args.find)
             return 3
@@ -219,15 +241,16 @@ def main(argv=None) -> int:
         print("dry-run: body ends with tracker line=%r" % (body.strip().splitlines()[-1] if body.strip() else ""))
         return 0
 
-    existing = open_pull_request(base, args.repo, args.head, secret)
+    repo = canonical_repo(base, args.repo, secret)
+    existing = open_pull_request(base, repo, args.head, secret)
     if existing:
         number = existing.get("number")
         # `base` is immutable on an existing pull request; only the text is refreshed.
-        updated = request(base, "/repos/%s/pulls/%s" % (args.repo, number), "PATCH", secret,
+        updated = request(base, "/repos/%s/pulls/%s" % (repo, number), "PATCH", secret,
                           {"title": args.title, "body": body})
         print("updated pull request #%s: %s" % (number, updated.get("html_url", "")))
         return 0
-    created = request(base, "/repos/%s/pulls" % args.repo, "POST", secret, payload)
+    created = request(base, "/repos/%s/pulls" % repo, "POST", secret, payload)
     print("opened pull request #%s: %s" % (created.get("number"), created.get("html_url", "")))
     return 0
 
