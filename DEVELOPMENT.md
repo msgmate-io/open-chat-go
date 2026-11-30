@@ -413,9 +413,18 @@ open pull request**, not open another one:
 development/scripts/devloop_pr_preflight.sh --ticket msgmate-io/open-chat-go-ci#1207
 # ACTION=push-existing  PR=245 BRANCH=chore/...   -> continue on that branch
 # ACTION=create-new                               -> no PR claims the ticket yet
-# ACTION=review-manual  PR=245 KEEP=#247 ...      -> a PR carries files the
-#                                                    canonical PR cannot absorb
+# ACTION=review-manual  PR=245 MERGE_INTO=... KEEP=#247 ...
+#                                                 -> supplementary: those PRs
+#                                                    carry files the canonical
+#                                                    PR cannot absorb, so merge
+#                                                    or rebase them into the
+#                                                    canonical branch and push
 ```
+
+The **last** `ACTION=` line is the decision. `review-manual` is not a terminal
+state: it is printed *before* the `push-existing` decision and names the branch
+to merge into. Waiting for a human on it is how an unattended turn stalled in
+ci#1207 - the fleet had 19 PRs with unique coverage, so no turn ever pushed.
 
 The classifier behind it, `development/scripts/ticket_pr_dedupe.py`, treats two
 PRs as duplicates only when they close the same ticket **and** the smaller file

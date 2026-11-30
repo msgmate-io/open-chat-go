@@ -253,8 +253,9 @@ that already has one - push to the open branch instead:
 development/scripts/devloop_pr_preflight.sh --ticket msgmate-io/open-chat-go-ci#1207
 # ACTION=push-existing  PR=245  BRANCH=chore/...
 # ACTION=create-new
-# ACTION=review-manual  PR=...  KEEP=#247 ...   -> several PRs carry files the
-#                                                  canonical one cannot absorb
+# ACTION=review-manual  PR=...  MERGE_INTO=...  KEEP=#247 ...  -> supplementary:
+#   merge/rebase those PRs into the canonical branch and push; the last ACTION=
+#   line is still push-existing, so keep working instead of waiting for a human
 ```
 
 The decision comes from `development/scripts/ticket_pr_dedupe.py`: same `Closes`

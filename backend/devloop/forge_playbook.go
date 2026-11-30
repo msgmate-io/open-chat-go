@@ -66,9 +66,11 @@ func ForgePlaybook(repo, ticketLine string) string {
 		b.WriteString("  `development/scripts/devloop_pr_preflight.sh --ticket <owner>/<repo>#<n>`\n")
 	}
 	b.WriteString("  It prints `ACTION=push-existing PR=<n> BRANCH=<head>` (check that branch out and\n")
-	b.WriteString("  push there), `ACTION=create-new` (open one) or `ACTION=review-manual` (several\n")
-	b.WriteString("  PRs carry work the canonical one lacks: comment that on the ticket, do not add\n")
-	b.WriteString("  another one). For a quick lookup of just the head branch, `forgejo_pr.py`:\n")
+	b.WriteString("  push there) or `ACTION=create-new` (open one); the last `ACTION=` line is the\n")
+	b.WriteString("  decision. A preceding `ACTION=review-manual ... MERGE_INTO=<head> KEEP=#<n> ...`\n")
+	b.WriteString("  block means those PRs carry files the canonical branch lacks: merge or rebase\n")
+	b.WriteString("  them into that branch and push. It is not a reason to stop and wait.\n")
+	b.WriteString("  For a quick lookup of just the head branch, `forgejo_pr.py`:\n")
 	if line := strings.TrimSpace(ticketLine); line != "" {
 		fmt.Fprintf(&b, "  `python3 development/scripts/forgejo_pr.py --repo <owner>/<name> --find %s`\n", line)
 		b.WriteString("  prints the lowest matching open pull request and its branch, or exits 3 when none\n")

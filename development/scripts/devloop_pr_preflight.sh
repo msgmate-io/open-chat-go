@@ -16,9 +16,13 @@
 #
 #   ACTION=push-existing   PR=<n> BRANCH=<head>   -> check out/push that branch
 #   ACTION=create-new                             -> open a PR against `dev`
-#   ACTION=review-manual   PR=<n> ...             -> several PRs carry files the
-#                                                    canonical one lacks; a human
-#                                                    must merge or rebase them
+#
+# The *last* `ACTION=` line is the decision. When the fleet also contains PRs
+# carrying files the canonical PR cannot absorb, a supplementary
+# `ACTION=review-manual` block (with `MERGE_INTO=`/`KEEP=`) is printed *before*
+# it: those branches must be merged or rebased into the canonical branch by
+# whoever pushes next. It is deliberately not a terminal state - making it one
+# is how the ci#1207 turn stalled with 19 such PRs in the fleet.
 #
 # Forge routing (ci#1207): the guard must read the PR fleet of the forge that
 # actually serves the repository. It used to shell out to `gh` only, and `gh`
@@ -189,6 +193,29 @@ if not canon:
     print(f"forge={forge}")
     sys.exit(0)
 
+print(f"forge={forge}")
+if canon.get("is_draft"):
+    print("DRAFT=true")
+
+unique = report.get("excluded_with_unique_coverage") or []
+if unique:
+    # Supplementary, printed *before* the decision: the last `ACTION=` line is
+    # the one an agent acts on. A `review-manual` action made agents stop and
+    # wait for a human on a PR fleet that had 19 PRs with unique coverage, so
+    # no turn ever pushed anything. `KEEP=#<n>` now means "merge or rebase this
+    # into the canonical branch", not "halt".
+    print("ACTION=review-manual")
+    print(f"PR={canon['number']}")
+    print(f"BRANCH={canon['head']}")
+    print(f"MERGE_INTO={canon['head']}")
+    for entry in unique:
+        print(
+            "KEEP=#%s (%s) also touches: %s"
+            % (entry["number"], entry["head"], ", ".join(entry["extra_files"]))
+        )
+
+# The decision line comes last so a naive `tail -1`/last-match consumer does
+# the right thing even when the fleet needs a manual merge.
 print(f"ACTION=push-existing")
 print(f"PR={canon['number']}")
 print(f"BRANCH={canon['head']}")
@@ -196,15 +223,4 @@ print(f"FILES={canon['files']}")
 print(f"forge={forge}")
 if canon.get("is_draft"):
     print("DRAFT=true")
-
-unique = report.get("excluded_with_unique_coverage") or []
-if unique:
-    print(f"ACTION=review-manual")
-    print(f"PR={canon['number']}")
-    print(f"BRANCH={canon['head']}")
-    for entry in unique:
-        print(
-            "KEEP=#%s (%s) also touches: %s"
-            % (entry["number"], entry["head"], ", ".join(entry["extra_files"]))
-        )
 PY

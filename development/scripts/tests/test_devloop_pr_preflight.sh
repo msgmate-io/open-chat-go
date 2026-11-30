@@ -89,8 +89,14 @@ out="$(bash "$PREFLIGHT" --ticket msgmate-io/open-chat-go-ci#1207)"
 printf '%s\n' "$out"
 grep -qx 'PR=245' <<<"$out" || fail "expected the widest-coverage PR (#245) to be canonical"
 grep -qx 'BRANCH=chore/ci1207-canonical' <<<"$out" || fail "expected the canonical branch name"
-grep -qx 'ACTION=review-manual' <<<"$out" || fail "unique coverage must force a manual review action"
+grep -qx 'ACTION=review-manual' <<<"$out" || fail "unique coverage must be reported as a manual-merge block"
 grep -q 'KEEP=#247' <<<"$out" || fail "PR #247 carries a file the canonical PR lacks - it must be kept"
+grep -qx 'MERGE_INTO=chore/ci1207-canonical' <<<"$out" \
+  || fail "the manual-merge block must name the branch to merge into"
+# The decision is the *last* ACTION= line: a fleet with unique coverage must not
+# park the loop in a terminal review state (that is how the ci#1207 turn stalled).
+grep '^ACTION=' <<<"$out" | tail -1 | grep -qx 'ACTION=push-existing' \
+  || fail "the last ACTION= line must stay push-existing, got: $(grep '^ACTION=' <<<"$out" | tail -1)"
 grep -q 'private-sandbox-tests.yaml' <<<"$out" || fail "the unique file must be named"
 if grep -q 'KEEP=#246' <<<"$out"; then
   fail "PR #246 is a pure subset - it is a duplicate, not a KEEP"

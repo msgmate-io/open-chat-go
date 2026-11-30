@@ -75,9 +75,15 @@ func TestForgePlaybookDocumentsRealForgejoPRFlags(t *testing.T) {
 	if !strings.Contains(playbook, "development/scripts/devloop_pr_preflight.sh --ticket msgmate-io/open-chat-go-ci#1207") {
 		t.Errorf("playbook no longer names the ticket preflight as the discovery step:\n%s", playbook)
 	}
-	for _, action := range []string{"ACTION=push-existing", "ACTION=create-new", "ACTION=review-manual"} {
+	for _, action := range []string{"ACTION=push-existing", "ACTION=create-new", "ACTION=review-manual", "MERGE_INTO="} {
 		if !strings.Contains(playbook, action) {
 			t.Errorf("playbook no longer explains %s:\n%s", action, playbook)
 		}
+	}
+	// ci#1207: the review-manual block is supplementary. The playbook must say
+	// so, or an agent treats it as a terminal state and waits for a human while
+	// its branch keeps its old content.
+	if !strings.Contains(playbook, "not a reason to stop and wait") {
+		t.Errorf("playbook no longer says the manual-merge block is not terminal:\n%s", playbook)
 	}
 }
