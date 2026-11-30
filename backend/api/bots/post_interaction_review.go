@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -104,8 +106,12 @@ func decodePostActionPullRequestReview(raw map[string]interface{}) (postActionPu
 // reviewTargetEndpoint derives the review collection endpoint of a review
 // action. An explicit `pull_url` wins; otherwise repo+number is used. A non-empty
 // apiBase overrides the public GitHub API host (used by tests).
+//
+// The tracker is resolved from the pull request URL itself (ci#1207), so a
+// review dispatched from the Forgejo tracker git.msgmate.io is posted to
+// git.msgmate.io/api/v1 instead of api.github.com.
 func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) string {
-	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	base := reviewAPIBase(apiBase, action)
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if repo != "" && !strings.Contains(repo, "/") && strings.TrimSpace(action.Org) != "" {
 		// The dispatch pins a separate `org` field next to a bare repo name;
@@ -126,6 +132,21 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 	return reviewsEndpoint(base, repo, action.Number)
 }
 
+// reviewAPIBase returns the explicit API base when one is given and otherwise
+// the REST API base of the tracker the action's pull request URL belongs to.
+// An unrecognized URL yields "" so the caller falls back to the public host.
+func reviewAPIBase(apiBase string, action postActionPullRequestReview) string {
+	if base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/"); base != "" {
+		return base
+	}
+	if action.Pull != nil {
+		if base, ok := githublinks.APIBaseForURL(*action.Pull); ok {
+			return base
+		}
+	}
+	return ""
+}
+
 // reviewsEndpoint renders the review collection endpoint of one pull request.
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
@@ -136,37 +157,39 @@ func reviewsEndpoint(apiBase, repo string, number int) string {
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL: a tracker API URL is used as-is, a web URL is rebased onto the
+// REST API host of its tracker (GitHub or the Forgejo instance, ci#1207).
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	// An explicit apiBase (tests point it at a local server) keeps precedence
+	// over the tracker derived from the URL.
+	if base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/"); base != "" {
+		if repo := repoFromPullURL(trimmed); repo != "" {
+			return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
+		}
+		return ""
+	}
+	if apiURL := githublinks.APIURL(trimmed); apiURL != trimmed {
+		return apiURL + "/reviews"
+	}
+	if strings.Contains(trimmed, "api.github.com/repos/") ||
+		strings.Contains(trimmed, githublinks.ForgejoHost+"/api/v1/repos/") {
 		return trimmed + "/reviews"
 	}
-	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	base := "https://api.github.com"
+	if trackerBase, ok := githublinks.APIBaseForURL(trimmed); ok {
+		base = trackerBase
+	}
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// repoFromPullURL extracts owner/repo from a GitHub or Forgejo pull request URL.
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
-		return ""
-	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[0] + "/" + parts[1]
+	return githublinks.RepoFromURL(rawURL)
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL

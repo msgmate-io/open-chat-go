@@ -330,6 +330,11 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 // commentTargetEndpoint derives the comment collection endpoint of a github
 // comment action. An explicit `issue_url` wins; otherwise repo+number is used.
 // A non-empty apiBase overrides the public GitHub API host (used by tests).
+//
+// The tracker is resolved from the URL itself (ci#1207): a web URL of the
+// Forgejo instance git.msgmate.io is rebased onto its REST API and a bare
+// repo+number is posted to the tracker apiBase selects, so the development loop
+// keeps working on the tracker the dispatch came from.
 func commentTargetEndpoint(action postActionGithubComment, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	issue := ""
@@ -337,6 +342,9 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 		issue = strings.TrimSpace(*action.Issue)
 	}
 	if issue != "" {
+		if apiURL := githublinks.APIURL(issue); apiURL != "" {
+			return strings.TrimSuffix(apiURL, "/") + "/comments"
+		}
 		return strings.TrimSuffix(issue, "/") + "/comments"
 	}
 	if strings.TrimSpace(action.Repo) == "" || action.Number == 0 {
@@ -409,7 +417,7 @@ func runPlanAutoImplement(db *gorm.DB, queueClient *asynq.Client, queueInspector
 	if token == "" {
 		commentErr = fmt.Errorf("%s is not configured; skipping plan comment post action", postGithubTokenEnv)
 	} else {
-		commentErr = postPlanAutoImplementCommentTo("", token, action, replyText)
+		commentErr = postPlanAutoImplementCommentTo(planImplementationAPIBase(action), token, action, replyText)
 	}
 	dispatchErr := dispatchPlanImplementation(db, queueClient, queueInspector, chat, action, replyText, commentErr == nil)
 	if dispatchErr != nil {
@@ -536,6 +544,19 @@ func planImplementationGitHubAPIBase() string {
 	return "https://api.github.com"
 }
 
+// planImplementationAPIBase resolves the REST API base of the tracker a plan
+// action belongs to (ci#1207). An explicit issue URL wins, so a plan dispatched
+// from the Forgejo tracker git.msgmate.io is read back from Forgejo instead of
+// api.github.com; without a recognizable URL the configured base is used.
+func planImplementationAPIBase(action postActionPlanAutoImplement) string {
+	if action.Issue != nil {
+		if base, ok := githublinks.APIBaseForURL(*action.Issue); ok {
+			return base
+		}
+	}
+	return planImplementationGitHubAPIBase()
+}
+
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
 // the existing post token.
 func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (string, error) {
@@ -544,7 +565,7 @@ func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (stri
 		return "", fmt.Errorf("%s is not configured", postGithubTokenEnv)
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
-	return fetchIssueTitleTo(planImplementationGitHubAPIBase(), token, repo, action.Number)
+	return fetchIssueTitleTo(planImplementationAPIBase(action), token, repo, action.Number)
 }
 
 // fetchIssueTitleTo GETs an issue's title from the GitHub API. The apiBase
