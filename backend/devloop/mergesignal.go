@@ -124,10 +124,10 @@ func (s MergeSignal) Instruction(repo string) string {
 	}
 	slug := normalizeRepoSlug(repo)
 	if !s.Mirror {
-		return "Merge gate: " + s.Host + " is the CI host of record for " + slug +
+		return s.Host + " is the CI host of record for " + slug +
 			"; an empty check rollup on a pull request against `dev` means no check ran and must not be read as green (ci#1212)."
 	}
-	return "Merge gate: this repository lives on " + s.Host + " and github.com carries a force-pushed mirror of its branches, " +
+	return "this repository lives on " + s.Host + " and github.com carries a force-pushed mirror of its branches, " +
 		"so an empty GitHub check rollup is not applicable - the green state has to be read from the forge pull request (ci#1212)."
 }
 
