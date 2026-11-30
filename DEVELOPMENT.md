@@ -52,6 +52,24 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+### The loop reports back to the forge it was triggered from
+
+Everything the automatic development loop writes (issue comments, PR reviews,
+the issue-title lookup, the branch-update route, `github_pr_edit`) takes its REST
+API base from one variable, `OPEN_CHAT_GITHUB_API_BASE`:
+
+- unset (or empty) -> `https://api.github.com`, the previous behaviour;
+- a Forgejo deployment sets `https://git.msgmate.io/api/v1`.
+
+The variable feeds `trackerAPIBase()` in `backend/api/bots`, `baseURL()` in
+`backend/githubpr` and the API-base fallback of `github_pr_edit`, so pointing it
+at the tracker is the only wiring a Forgejo deployment needs. Stored
+`issue_url` / `pull_url` values are rebased onto the API of their own forge
+(`githublinks.APIURL`) instead of being passed through verbatim, and only
+`api.github.com` receives the versioned `application/vnd.github+json` media type
+plus `X-GitHub-Api-Version`; every other base gets plain `application/json`
+(ci#1207).
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
