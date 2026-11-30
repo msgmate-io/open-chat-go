@@ -87,6 +87,9 @@ require_grep 'GitHosts\(\)' "backend/sandboxsession/netns.go" "sandbox netns all
 echo '== task-repo pins follow the configured host =='
 require_grep 'githublinks\.WebBase\(\)' "backend/agentdefaults/taskrepo.go" "bare-spec pin default uses the configured git host"
 
+echo '== UX testing agent reports into the configured host =='
+require_grep 'githublinks\.WebBase\(\)' "backend/uxtesting/uxtesting.go" "UX testing thread URL uses the configured git host"
+
 echo '== deployment forwards the host levers =='
 require_grep "$API_BASE_ENV" "docker-compose.ci.yaml" "ci deployment forwards $API_BASE_ENV"
 require_grep "$WEB_BASE_ENV" "docker-compose.ci.yaml" "ci deployment forwards $WEB_BASE_ENV"
@@ -102,8 +105,8 @@ if [ "${SKIP_GO_TESTS:-0}" != "1" ]; then
     fail 'go toolchain not found (set SKIP_GO_TESTS=1 to run wiring checks only)'
   else
     if (cd "$BACKEND_DIR" && go test -count=1 \
-        ./githublinks/ ./githubpr/ ./agentdefaults/ ./sandboxpool/ ./sandboxsession/); then
-      ok 'githublinks/githubpr/agentdefaults/sandboxpool/sandboxsession tests pass'
+        ./githublinks/ ./githubpr/ ./agentdefaults/ ./sandboxpool/ ./sandboxsession/ ./uxtesting/); then
+      ok 'githublinks/githubpr/agentdefaults/sandboxpool/sandboxsession/uxtesting tests pass'
     else
       fail 'targeted unit tests failed'
     fi

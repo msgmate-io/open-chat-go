@@ -94,6 +94,11 @@ func TestTargetValidateAndRender(t *testing.T) {
 		t.Fatalf("issue ThreadURL() = %q, want %q", got, want)
 	}
 
+	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", "https://git.msgmate.io/")
+	if got, want := target.ThreadURL(), "https://git.msgmate.io/msgmate-io/open-chat-go/pull/1051"; got != want {
+		t.Fatalf("self-hosted ThreadURL() = %q, want %q", got, want)
+	}
+
 	for name, mutate := range map[string]func(t *Target){
 		"repo":   func(t *Target) { t.Repo = "" },
 		"owner":  func(t *Target) { t.Repo = "open-chat-go" },

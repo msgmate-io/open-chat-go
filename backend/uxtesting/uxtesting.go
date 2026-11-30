@@ -33,6 +33,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"git.msgmate.io/msgmate-io/open-chat-go/backend/githublinks"
 )
 
 // AgentName is the runtime name of the default UX testing agent bot.
@@ -111,12 +113,15 @@ func (t Target) String() string {
 }
 
 // ThreadURL is the canonical public URL of the thread the agent reports into.
+// The git host is resolved through githublinks so the agent posts the same URL
+// the server does on a self-hosted Forgejo instance (ci#1207); it defaults to
+// the public GitHub host.
 func (t Target) ThreadURL() string {
 	segment := "issues"
 	if t.Kind == TargetPullRequest {
 		segment = "pull"
 	}
-	return fmt.Sprintf("https://github.com/%s/%s/%d", t.Repo, segment, t.Number)
+	return fmt.Sprintf("%s/%s/%s/%d", githublinks.WebBase(), t.Repo, segment, t.Number)
 }
 
 // SandboxSpec describes the isolated development sandbox the agent runs in.
