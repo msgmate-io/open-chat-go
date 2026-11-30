@@ -33,6 +33,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"backend/githublinks"
 )
 
 // AgentName is the runtime name of the default UX testing agent bot.
@@ -111,12 +113,17 @@ func (t Target) String() string {
 }
 
 // ThreadURL is the canonical public URL of the thread the agent reports into.
+//
+// ci#1207: the URL must be built on the forge that actually hosts the thread. The
+// tracker moved to https://git.msgmate.io, whose repository and pull-request URLs
+// keep the `pull` segment, so only the host differs - but a report posted with a
+// github.com link is a dead link the loop never notices.
 func (t Target) ThreadURL() string {
 	segment := "issues"
 	if t.Kind == TargetPullRequest {
 		segment = "pull"
 	}
-	return fmt.Sprintf("https://github.com/%s/%s/%d", t.Repo, segment, t.Number)
+	return fmt.Sprintf("%s/%s/%s/%d", githublinks.WebBaseForRepo(t.Repo), t.Repo, segment, t.Number)
 }
 
 // SandboxSpec describes the isolated development sandbox the agent runs in.

@@ -3,6 +3,8 @@ package agentdefaults
 import (
 	"fmt"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // Task-repo reconciliation (ci#687, surfaced by the native-coder self-check
@@ -146,6 +148,30 @@ func RepoPrefix(reference string) string {
 	return "https://github.com/"
 }
 
+// taskRepoClonePrefix completes a host-less repository reference with the forge
+// that actually serves it (ci#1207).
+//
+// Role bots and dispatch tags name their task repository as a bare
+// `owner/name` slug, and RepoPrefix falls back to https://github.com/ for such a
+// reference. On the split-forge deployment the task repository and the tracker
+// live on the Forgejo host (https://git.msgmate.io), so the fallback provisioned
+// the agent's workspace from github.com - an empty or wrong checkout that the
+// automatic development loop then recorded as a started run. A reference that
+// names its host explicitly is never rewritten.
+func taskRepoClonePrefix(prefix string, taskRepo string) string {
+	if strings.TrimSpace(prefix) != defaultClonePrefix {
+		return prefix
+	}
+	if cloneBase := githublinks.CloneBaseForRepo(taskRepo); cloneBase != "" {
+		return cloneBase
+	}
+	return prefix
+}
+
+// defaultClonePrefix is the host RepoPrefix falls back to for a reference that
+// carries no host at all.
+const defaultClonePrefix = "https://github.com/"
+
 // ReconcileTaskRepo rewrites a *stored* workspace pin that contradicts the task
 // repository named by the dispatch tags (ci#687). The caller-pinned payload
 // (the request's tool_init) is passed separately so an explicit selection is
@@ -215,6 +241,11 @@ func ReconcileTaskRepo(config map[string]interface{}, tags []string, explicitToo
 	if !repoKnown {
 		prefix = RepoPrefix(taskRepo)
 	}
+	// ci#1207: a host-less reference (`owner/name`, the shape dispatch tags and
+	// role-bot pins use) must be completed with the forge that actually serves
+	// the task repo instead of always github.com, otherwise the loop on the
+	// split-forge deployment clones the wrong host.
+	prefix = taskRepoClonePrefix(prefix, taskRepo)
 	reconciledSelector[WorkspaceRepoConfigKey] = prefix + taskRepo
 	// The stale identity is what keeps the agent attached to the wrong
 	// checkout; the task repo pin above wins only if it is dropped.

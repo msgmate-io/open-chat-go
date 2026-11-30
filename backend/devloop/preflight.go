@@ -47,6 +47,11 @@ type PreflightReport struct {
 	Provider string
 	WebBase  string
 	APIBase  string
+	// CloneBase is the https base the workspace of the dispatch is cloned from
+	// (ci#1207). It is resolved from the same forge routing as the REST base, so a
+	// host-less `owner/name` task repository of a Forgejo-owned owner is cloned
+	// from the self-hosted forge instead of github.com.
+	CloneBase string
 
 	// CredentialEnv lists the environment variable *names* that are candidates
 	// for this forge, most specific first. CredentialEnvSet names the variable
@@ -94,6 +99,7 @@ func LoopPreflight(repo, ticket string) PreflightReport {
 	report.AuthScheme = githublinks.AuthSchemeForRepo(slug)
 	report.AcceptHeader = githublinks.AcceptHeaderForRepo(slug)
 	report.CredentialEnv = githublinks.TokenEnvForRepo(slug)
+	report.CloneBase = strings.TrimRight(strings.TrimSpace(githublinks.CloneBaseForRepo(slug)), "/")
 
 	onForgejo := githublinks.RepoOnForgejo(slug)
 
@@ -121,6 +127,13 @@ func LoopPreflight(repo, ticket string) PreflightReport {
 		OK:     restBaseMatchesForge(report.APIBase, onForgejo),
 		Detail: fmt.Sprintf("%s -> %s", report.Provider, report.APIBase),
 		Fix:    restBaseFix(onForgejo),
+	})
+
+	report.Checks = append(report.Checks, PreflightCheck{
+		Name:   "workspace clone route",
+		OK:     cloneBaseMatchesForge(report.CloneBase, onForgejo),
+		Detail: fmt.Sprintf("%s/%s", report.CloneBase, slug),
+		Fix:    cloneBaseFix(onForgejo),
 	})
 
 	report.Checks = append(report.Checks, PreflightCheck{
@@ -209,6 +222,7 @@ func (r PreflightReport) Markdown() string {
 		fmt.Fprintf(&b, "- tracker ticket: `%s`\n", r.Ticket)
 	}
 	fmt.Fprintf(&b, "- provider: `%s` (web `%s`, rest `%s`)\n", r.Provider, r.WebBase, r.APIBase)
+	fmt.Fprintf(&b, "- workspace clone base: `%s`\n", r.CloneBase)
 	fmt.Fprintf(&b, "- credential: %s\n", credentialDetail(r.CredentialEnvSet, r.CredentialEnv))
 	fmt.Fprintf(&b, "- request headers: `Authorization: %s <token>`, `Accept: %s`\n", r.AuthScheme, r.AcceptHeader)
 	if r.TrackerLine != "" {
@@ -293,6 +307,30 @@ func restBaseFix(onForgejo bool) string {
 		return "set OPEN_CHAT_GIT_WEB_BASE to the self-hosted forge URL (its /api/v1 REST base is derived from it)"
 	}
 	return "do not pin OPEN_CHAT_GIT_API_BASE to the self-hosted forge on a split-forge deployment; route with OPEN_CHAT_GIT_FORGEJO_OWNERS instead"
+}
+
+// cloneBaseMatchesForge checks that the base the dispatch clones its workspace
+// from belongs to the forge that owns the repository (ci#1207). A Forgejo-owned
+// repository cloned from github.com is the failure mode that made a "started"
+// run produce nothing: the checkout is empty or belongs to the wrong repository.
+func cloneBaseMatchesForge(cloneBase string, onForgejo bool) bool {
+	base := strings.ToLower(strings.TrimSpace(cloneBase))
+	if base == "" {
+		return false
+	}
+	if onForgejo {
+		return !strings.Contains(base, "github.com")
+	}
+	return strings.Contains(base, "github.com")
+}
+
+// cloneBaseFix names the setting that brings the workspace clone route back onto
+// the right forge.
+func cloneBaseFix(onForgejo bool) string {
+	if onForgejo {
+		return "set OPEN_CHAT_GIT_WEB_BASE to the self-hosted forge URL so bare owner/name task repos are cloned from it, not from github.com"
+	}
+	return "a github.com repository must be cloned from github.com; drop OPEN_CHAT_GIT_WEB_BASE or the owner from OPEN_CHAT_GIT_FORGEJO_OWNERS"
 }
 
 func expectedAuthScheme(onForgejo bool) string {

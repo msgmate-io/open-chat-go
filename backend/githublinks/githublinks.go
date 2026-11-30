@@ -253,6 +253,28 @@ func hostOnForgejo(host string) bool {
 	return false
 }
 
+// CloneBaseForRepo resolves the https clone base (`https://host/`) the automatic
+// development loop must clone a repository reference from.
+//
+// Dispatch tags and workspace pins routinely carry a bare `owner/name` slug, and
+// the workspace seeding path used to complete such a slug with github.com. On the
+// split-forge deployment (ci#1207) the tracker/task repos live on
+// https://git.msgmate.io, so completing the slug with github.com provisioned the
+// agent with a checkout of the wrong host - or of nothing at all, because the
+// private repository is not visible there. The base therefore follows the same
+// per-repo routing as the REST client: Forgejo-owned repositories get the
+// configured Forgejo web base, everything else stays on github.com.
+func CloneBaseForRepo(repo string) string {
+	if !RepoOnForgejo(repo) {
+		return "https://" + gitHubWebHost + "/"
+	}
+	parsed, err := url.Parse(strings.TrimSpace(ForgeWebBase()))
+	if err != nil || parsed == nil || parsed.Host == "" {
+		return "https://" + gitHubWebHost + "/"
+	}
+	return "https://" + parsed.Host + "/"
+}
+
 // RepoOnForgejo reports whether repositories of that owner live on the Forgejo
 // host. It is false for every owner when Forgejo is not the configured provider.
 func RepoOnForgejo(repo string) bool {
