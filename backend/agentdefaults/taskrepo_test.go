@@ -282,6 +282,10 @@ func TestReconcileTaskRepoDropsStaleWorkspaceIdentity(t *testing.T) {
 // ci#622: the rewrite keeps the host the stored pin was written with, so a
 // non-github or ssh-scp workspace selection is not silently moved.
 func TestReconcileTaskRepoKeepsConfiguredHost(t *testing.T) {
+	// The "bare slug" case below asserts the *default* host, so pin the levers
+	// empty and keep the expectation independent of the CI environment (ci#1207).
+	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", "")
+	t.Setenv("OPEN_CHAT_GIT_API_BASE", "")
 	taskTags := []string{"repo:msgmate-io/open-chat-go"}
 
 	cases := []struct {
@@ -301,5 +305,29 @@ func TestReconcileTaskRepoKeepsConfiguredHost(t *testing.T) {
 				t.Fatalf("rewritten pin = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// ci#1207: a bare `owner/name` dispatch tag is pinned on the *configured* git
+// host, not on github.com. Otherwise the automatic development loop would point
+// the sandbox at a github.com checkout for a repository that only exists on the
+// self-hosted tracker (git.msgmate.io/msgmate-io/open-chat-go-ci).
+func TestReconcileTaskRepoDefaultsToConfiguredGitHost(t *testing.T) {
+	t.Setenv("OPEN_CHAT_GIT_API_BASE", "https://git.msgmate.io/api/v1")
+	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", "")
+
+	taskTags := []string{"repo:msgmate-io/open-chat-go-ci"}
+	config := storedPinnedConfig("msgmate-io/msgmate-coder-mcp")
+	want := "https://git.msgmate.io/msgmate-io/open-chat-go-ci"
+	if got := pinnedRepoOf(t, ReconcileTaskRepo(config, taskTags, nil)); got != want {
+		t.Fatalf("rewritten pin = %q, want %q", got, want)
+	}
+
+	// An explicit host in the stored pin still wins over the deployment default,
+	// so a deliberate cross-host selection is never rewritten.
+	explicit := storedPinnedConfig("https://github.com/msgmate-io/msgmate-coder-mcp")
+	want = "https://github.com/msgmate-io/open-chat-go-ci"
+	if got := pinnedRepoOf(t, ReconcileTaskRepo(explicit, taskTags, nil)); got != want {
+		t.Fatalf("explicit host pin = %q, want %q", got, want)
 	}
 }
