@@ -125,6 +125,54 @@ func TestMissingIsEmptyForTheRepositoryDocs(t *testing.T) {
 	}
 }
 
+func TestMissingDeploymentEnvReportsDroppedForgeVariable(t *testing.T) {
+	root := t.TempDir()
+	complete := ""
+	for _, name := range DeploymentEnv {
+		complete += "      " + name + ": ${" + name + ":-}\n"
+	}
+	if err := os.WriteFile(filepath.Join(root, "docker-compose.ci.yaml"), []byte(complete), 0o644); err != nil {
+		t.Fatalf("seed docker-compose.ci.yaml: %v", err)
+	}
+	// The local stack lost the token line: only that variable must be reported.
+	dropped := strings.Replace(complete, "      OPEN_CHAT_GIT_FORGEJO_TOKEN: ${OPEN_CHAT_GIT_FORGEJO_TOKEN:-}\n", "", 1)
+	if err := os.WriteFile(filepath.Join(root, "docker-compose.yaml"), []byte(dropped), 0o644); err != nil {
+		t.Fatalf("seed docker-compose.yaml: %v", err)
+	}
+
+	misses := MissingDeploymentEnv(root)
+	if len(misses) != 1 {
+		t.Fatalf("expected exactly one miss, got %d: %v", len(misses), misses)
+	}
+	if !strings.Contains(misses[0], "docker-compose.yaml") || !strings.Contains(misses[0], "OPEN_CHAT_GIT_FORGEJO_TOKEN") {
+		t.Fatalf("expected the miss to name the file and the variable, got: %s", misses[0])
+	}
+}
+
+func TestMissingDeploymentEnvReportsUnreadableComposeFile(t *testing.T) {
+	misses := MissingDeploymentEnv(t.TempDir())
+	if len(misses) == 0 {
+		t.Fatal("expected misses for a directory without compose files")
+	}
+	for _, miss := range misses {
+		if !strings.Contains(miss, "unreadable") {
+			t.Fatalf("expected an unreadable-file miss, got: %s", miss)
+		}
+	}
+}
+
+func TestMissingDeploymentEnvIsEmptyForTheRepositoryComposeFiles(t *testing.T) {
+	// The shipped compose files must keep forwarding the forge routing; without
+	// them the ci.msgmate.io deployment reads github.com instead of the tracker.
+	root := filepath.Join("..", "..")
+	if _, err := os.Stat(filepath.Join(root, "docker-compose.ci.yaml")); err != nil {
+		t.Skipf("repository root not available: %v", err)
+	}
+	if misses := MissingDeploymentEnv(root); len(misses) > 0 {
+		t.Fatalf("the deployment forge wiring regressed:\n%s", strings.Join(misses, "\n"))
+	}
+}
+
 func TestMarkersCoverTheTrackerHostAndClosingLine(t *testing.T) {
 	markers := Markers()
 	if len(markers) == 0 {
