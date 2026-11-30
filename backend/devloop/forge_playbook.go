@@ -51,6 +51,12 @@ func ForgePlaybook(repo, ticketLine string) string {
 	b.WriteString("  resolves the forge per repository, and a plain `curl` against the Forgejo REST\n")
 	b.WriteString("  API below opens and updates the pull request. Keep using plain `git` for the\n")
 	b.WriteString("  commits and the push.\n")
+	b.WriteString("- Fastest path, from the repository root after the push:\n")
+	b.WriteString("  `python3 development/scripts/forgejo_pr.py --repo <owner>/<name> --head <branch>\n")
+	b.WriteString("  --title \"<title>\" --ticket <owner>/<name>#<n>` opens the pull request against\n")
+	b.WriteString("  `dev`, reuses the open one for that head branch instead of opening a sibling,\n")
+	b.WriteString("  and adds the standalone `Closes` line. It reads the REST base and the token\n")
+	b.WriteString("  from the environment, so never pass the token on the command line.\n")
 	if apiBase != "" {
 		fmt.Fprintf(&b, "- Forgejo REST base: %s (Gitea/Forgejo API v1, plain `application/json`).\n", apiBase)
 		b.WriteString("  A pull request is `POST <base>/repos/<owner>/<name>/pulls` with `head`, `base`,\n")

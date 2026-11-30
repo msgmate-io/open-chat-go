@@ -126,8 +126,9 @@ def main(argv=None) -> int:
 
     payload = {"head": args.head, "base": args.base, "title": args.title, "body": body}
     if args.dry_run:
-        print("dry-run: %s %s/repos/%s/pulls" % ("PATCH (existing)" if False else "POST", base, args.repo))
+        print("dry-run: POST %s/repos/%s/pulls (or PATCH when an open PR already exists for the head)" % (base, args.repo))
         print("dry-run: head=%s base=%s credential=%s" % (args.head, args.base, env_name or "<unset>"))
+        print("dry-run: body ends with tracker line=%r" % (body.strip().splitlines()[-1] if body.strip() else ""))
         return 0
 
     existing = open_pull_request(base, args.repo, args.head, secret)

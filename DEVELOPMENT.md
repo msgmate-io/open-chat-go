@@ -212,6 +212,36 @@ of parsing the URL by hand: it maps both forge spellings to the same
 `CLOSES`/`CODE_REPO`/`BASE=dev`/`LABEL=test` contract, needs no network or
 credentials and fails closed on an unresolvable reference (ci#1207).
 
+### The loop opens its pull request on the configured forge (ci#1207)
+
+The one hop the loop still had no supported path for was the pull request
+itself: `gh pr create` only speaks `api.github.com`, so on a repository that
+lives on `git.msgmate.io` the agent pushed the branch and stalled before the PR
+existed - which is exactly the "branch pushed, ticket never linked" shape the
+preflight above reports as a loop blocker. `development/scripts/forgejo_pr.py`
+is the forge-agnostic replacement:
+
+```bash
+python3 development/scripts/forgejo_pr.py \
+  --repo msgmate-io/open-chat-go \
+  --head chore/consolidate-ci1207-forge-dev-loop \
+  --title "ci#1207: ..." \
+  --ticket msgmate-io/open-chat-go-ci#1207 --dry-run   # drop --dry-run to open it
+```
+
+It derives the REST base from `OPEN_CHAT_GIT_API_BASE` (falling back to the web
+base, normalised to `/api/v1`), reads the credential only from the Forgejo/Gitea
+variables and uses their `token` scheme, refuses any base other than `dev`, and
+is idempotent per head branch: when an open PR already exists for that head it
+updates it instead of opening a sibling, which is what the ci#1207 relay needed
+(sixteen sibling PRs against `dev`). The standalone
+`Closes msgmate-io/open-chat-go-ci#<n>` line is injected when the body lacks it,
+because the merge gate matches that line anchored on its own line. The token
+never appears in the output: failures print the variable *name* and the status
+code only. `development/scripts/tests/test_forgejo_pr.py` pins all of it
+hermetically (stubbed HTTP transport, no token, no network) and runs in
+`.forgejo/workflows/dev-loop-pr-hygiene.yaml`.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so

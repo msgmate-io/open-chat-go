@@ -23,8 +23,10 @@ on:
     paths:
       - development/scripts/devloop_pr_preflight.sh
       - development/scripts/ticket_pr_dedupe.py
+      - development/scripts/forgejo_pr.py
       - development/scripts/tests/test_devloop_pr_preflight.sh
       - development/scripts/tests/test_ticket_pr_dedupe.py
+      - development/scripts/tests/test_forgejo_pr.py
       - .forgejo/workflows/dev-loop-pr-hygiene.yaml
   workflow_dispatch:
 
@@ -55,12 +57,19 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m py_compile development/scripts/ticket_pr_dedupe.py \
-            development/scripts/tests/test_ticket_pr_dedupe.py
+            development/scripts/forgejo_pr.py \
+            development/scripts/tests/test_ticket_pr_dedupe.py \
+            development/scripts/tests/test_forgejo_pr.py
 
       - name: classifier tests (no network, no gh)
         run: |
           set -euo pipefail
           python3 development/scripts/tests/test_ticket_pr_dedupe.py
+
+      - name: forge PR helper tests (no network, no token)
+        run: |
+          set -euo pipefail
+          python3 development/scripts/tests/test_forgejo_pr.py
 
       - name: preflight self-test (stubbed gh)
         run: |
