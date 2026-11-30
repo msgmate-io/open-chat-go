@@ -87,11 +87,20 @@ func HumanURL(raw string) string {
 	if !ok {
 		return trimmed
 	}
+	// A self-hosted instance can serve the web UI on the same non-default port
+	// as its API, so keep the port when the page stays on the API host.
+	if port := parsed.Port(); port != "" && strings.EqualFold(webHost, parsed.Hostname()) {
+		webHost += ":" + port
+	}
 	query := ""
 	if parsed.RawQuery != "" {
 		query = "?" + parsed.RawQuery
 	}
-	return "https://" + webHost + "/" + rest + query
+	scheme := parsed.Scheme
+	if scheme == "" {
+		scheme = "https"
+	}
+	return scheme + "://" + webHost + "/" + rest + query
 }
 
 // splitAPIURL splits an API path into the web host the equivalent page lives on
@@ -119,7 +128,11 @@ func splitAPIURL(path, host string) (string, string, bool) {
 				prefix = gitHubReposPath
 			}
 			if rest, ok := reposTailForPrefix(path, prefix); ok {
-				return strings.TrimPrefix(WebBase(), "https://"), rest, true
+				webHost := hostFromBase(WebBase())
+				if webHost == "" {
+					webHost = host
+				}
+				return webHost, rest, true
 			}
 		}
 	}

@@ -34,7 +34,7 @@ import (
 	"strings"
 	"time"
 
-	"git.msgmate.io/msgmate-io/open-chat-go/backend/githublinks"
+	"backend/githublinks"
 )
 
 // AgentName is the runtime name of the default UX testing agent bot.

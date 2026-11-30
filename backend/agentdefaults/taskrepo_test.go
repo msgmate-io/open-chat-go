@@ -282,6 +282,10 @@ func TestReconcileTaskRepoDropsStaleWorkspaceIdentity(t *testing.T) {
 // ci#622: the rewrite keeps the host the stored pin was written with, so a
 // non-github or ssh-scp workspace selection is not silently moved.
 func TestReconcileTaskRepoKeepsConfiguredHost(t *testing.T) {
+	// The "bare slug" case below asserts the *default* host, so pin the levers
+	// empty and keep the expectation independent of the CI environment (ci#1207).
+	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", "")
+	t.Setenv("OPEN_CHAT_GIT_API_BASE", "")
 	taskTags := []string{"repo:msgmate-io/open-chat-go"}
 
 	cases := []struct {

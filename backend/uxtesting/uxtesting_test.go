@@ -77,6 +77,10 @@ func TestProfileUsingExistingServerSkipsStartCommand(t *testing.T) {
 }
 
 func TestTargetValidateAndRender(t *testing.T) {
+	// Pin the default host explicitly so an ambient OPEN_CHAT_GIT_* setting in the
+	// CI environment cannot flip the expectations below (ci#1207).
+	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", "")
+	t.Setenv("OPEN_CHAT_GIT_API_BASE", "")
 	target := testTarget()
 	if err := target.Validate(); err != nil {
 		t.Fatalf("valid target rejected: %v", err)

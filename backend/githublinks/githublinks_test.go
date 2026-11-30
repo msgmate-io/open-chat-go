@@ -85,6 +85,13 @@ func TestHumanURL(t *testing.T) {
 			in:   "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
 			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
 		},
+		{
+			// A plain-http self-hosted instance must not be upgraded to https,
+			// otherwise the relayed link points at a port that is not served.
+			name: "forgejo api url keeps a plain http scheme",
+			in:   "http://forgejo.internal:3000/api/v1/repos/acme/widgets/issues/7",
+			want: "http://forgejo.internal:3000/acme/widgets/issues/7",
+		},
 	}
 
 	for _, tc := range cases {
