@@ -63,6 +63,44 @@ func TestHumanURL(t *testing.T) {
 			in:   "   ",
 			want: "",
 		},
+		// ci#1207: the automatic development loop drives the self-hosted
+		// Forgejo tracker at git.msgmate.io/open-chat/open-chat-go-ci, so its
+		// REST URLs must resolve to clickable human URLs as well.
+		{
+			name: "forgejo issue api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/open-chat/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/open-chat/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo pull api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/open-chat/open-chat-go/pulls/359",
+			want: "https://git.msgmate.io/open-chat/open-chat-go/pulls/359",
+		},
+		{
+			name: "forgejo comment api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/open-chat/open-chat-go-ci/issues/comments/4812",
+			want: "https://git.msgmate.io/open-chat/open-chat-go-ci/issues/comments/4812",
+		},
+		{
+			name: "forgejo host with port keeps the port",
+			in:   "https://forgejo.internal:3000/api/v1/repos/acme/widgets/issues/7",
+			want: "https://forgejo.internal:3000/acme/widgets/issues/7",
+		},
+		{
+			name: "forgejo human url is left untouched",
+			in:   "https://git.msgmate.io/open-chat/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/open-chat/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo api url without repository is left untouched",
+			in:   "https://git.msgmate.io/api/v1/repos/",
+			want: "https://git.msgmate.io/api/v1/repos/",
+		},
+		{
+			name: "forgejo non-repos api path is left untouched",
+			in:   "https://git.msgmate.io/api/v1/version",
+			want: "https://git.msgmate.io/api/v1/version",
+		},
 	}
 
 	for _, tc := range cases {
