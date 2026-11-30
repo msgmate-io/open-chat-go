@@ -85,6 +85,15 @@ Sanity check after setting the variables:
 docker compose run --rm backend ash -c 'OPEN_CHAT_GIT_API_BASE=https://git.msgmate.io/api/v1 go test ./githublinks/...'
 ```
 
+`development/scripts/check_forgejo_dev_loop.sh` is the offline gate for the
+whole loop: it asserts that every writer path (bot comments/reviews, the PR
+branch updater, the `github_pr_edit` tool, the sandbox egress/netns allow list)
+still derives its git host from `backend/githublinks` and that the variables
+above are documented, then runs the resolver packages' unit tests. Run it after
+touching any of those paths; `development/scripts/tests/test_check_forgejo_dev_loop.sh`
+pins the gate's own pass/fail contract on fixtures. Both stay offline and never
+need credentials.
+
 Tickets in `open-chat-go-ci` still need the `Closes msgmate-io/open-chat-go-ci#<n>`
 line in every PR body; the merge-gate rule is about the ticket text, not about
 which host resolves it.
