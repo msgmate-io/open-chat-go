@@ -3350,6 +3350,14 @@ jobs:
           set -euo pipefail
           bash development/scripts/tests/test_sandbox_pool_egress_gate.sh
 
+      # ci#1207: the loop works its tickets on the self-hosted Forgejo
+      # (git.msgmate.io). An unreachable forge does not fail loudly, it just
+      # stalls progress, so pin the readiness probe contract hermetically.
+      - name: Forgejo loop readiness unit tests
+        run: |
+          set -euo pipefail
+          bash development/scripts/tests/test_forgejo_loop_readiness.sh
+
       # ci#745: every PR-CI progress-comment step must address an explicit,
       # non-empty repository/PR target and must skip (instead of 404-looping)
       # when that target is empty. Pins the workflow wiring; the helper's
