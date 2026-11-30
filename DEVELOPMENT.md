@@ -418,6 +418,13 @@ sibling PRs of ci#1207. A forge that is unreachable (or a missing reader) now
 still yields `ACTION=create-new` with a `reason=` line, so the loop keeps moving
 but the broken guard is visible in the log instead of looking like a green light.
 
+A private repository (the ci tracker itself is one) is not readable anonymously:
+the reader then exits non-zero with `HTTP 404 ... (repository not readable)` and
+the guard reports `reason=forgejo-pr-list-failed`, so the deployment must export
+`OPEN_CHAT_GIT_FORGEJO_TOKEN` (a read-scoped token for the bot user) for the
+dedupe guard to see that fleet. The token is only ever sent in the request
+header and never printed; the tests assert both.
+
 Those two loop facts are prose-only, so nothing fails to compile when they rot:
 a docs edit that stops naming the Forgejo host, or that moves the tracker line
 into a sentence, silently breaks the loop instead of a test. `backend/devloopdoc`
