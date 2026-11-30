@@ -108,6 +108,9 @@ var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",
+	// ci#1207: git.msgmate.io hosts the CI repository and its issue tracker
+	// (Forgejo); the development loop clones it and talks to its API.
+	"git.msgmate.io",
 }
 
 // Sentinel errors callers can match with errors.Is.

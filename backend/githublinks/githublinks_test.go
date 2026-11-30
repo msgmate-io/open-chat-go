@@ -73,3 +73,39 @@ func TestHumanURL(t *testing.T) {
 		})
 	}
 }
+
+// ci#1207: the CI repository and its issue tracker live on the Forgejo instance
+// at git.msgmate.io, whose REST API mirrors GitHub's below /api/v1. A relayed
+// ticket link must therefore be rewritten to the browsable web URL too, or the
+// automatic development loop posts unclickable issue links into chat.
+func TestHumanURLForgejo(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{
+			name: "forgejo issue api url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo pull api url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go/pulls/833",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go/pulls/833",
+		},
+		{
+			name: "forgejo human url unchanged",
+			in:   "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo api root without repo unchanged",
+			in:   "https://git.msgmate.io/api/v1/version",
+			want: "https://git.msgmate.io/api/v1/version",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := HumanURL(tc.in); got != tc.want {
+				t.Fatalf("HumanURL(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}

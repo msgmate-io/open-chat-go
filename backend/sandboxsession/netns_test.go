@@ -135,6 +135,23 @@ func TestNetnsSidecarKeepsEgressAndBlocksSiblings(t *testing.T) {
 	}
 }
 
+// ci#1207: the automatic development loop clones msgmate-io/open-chat-go-ci and
+// reads/writes its tickets on the Forgejo instance at git.msgmate.io. A
+// per-workspace namespace that cannot reach that host cannot run a development
+// agent, so the default egress probe list has to carry it next to the GitHub
+// endpoints.
+func TestNetnsDefaultEgressHostsIncludeForgejo(t *testing.T) {
+	found := false
+	for _, host := range DefaultNetnsEgressHosts {
+		if host == "git.msgmate.io" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("default netns egress hosts must include the Forgejo CI host git.msgmate.io, got %v", DefaultNetnsEgressHosts)
+	}
+}
+
 func TestWrapShellForNetnsJoinsNamespaceAndKeepsIdentity(t *testing.T) {
 	plan, err := NewNetnsPlan(testNetnsIdentity("ws-1"))
 	if err != nil {
