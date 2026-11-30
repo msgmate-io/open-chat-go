@@ -73,6 +73,36 @@ func TestToolInitPinsFromTriggerFallsBackToPostActionIssueURL(t *testing.T) {
 	}
 }
 
+// TestToolInitPinsFromTriggerFallsBackToForgejoIssueURL covers the ci#1207
+// tracker: the self-hosted Forgejo instance exposes its issues under
+// `https://git.msgmate.io/api/v1/repos/{owner}/{repo}/issues/{n}`, and a
+// dispatcher relaying that REST URL must still pin the real repo/number instead
+// of reading `api`/`v1` as the repo slug.
+func TestToolInitPinsFromTriggerFallsBackToForgejoIssueURL(t *testing.T) {
+	config := map[string]interface{}{
+		"post_actions": []interface{}{
+			map[string]interface{}{
+				"type":  "github_issue_comment",
+				"issue": "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
+			},
+		},
+	}
+	pins := ToolInitPinsFromTrigger(nil, config)
+	pin, ok := pins[ToolNameGithubIssueComment]
+	if !ok {
+		t.Fatalf("expected a pin from the Forgejo post-action issue URL, got %#v", pins)
+	}
+	if got := pin[database.ToolInitPinnedFieldRepo]; got != "msgmate-io/open-chat-go-ci" {
+		t.Errorf("repo pin = %#v, want msgmate-io/open-chat-go-ci", got)
+	}
+	if got := pin[database.ToolInitPinnedFieldIssueNumber]; got != "1207" {
+		t.Errorf("issue_number pin = %#v, want 1207", got)
+	}
+	if got := pins[ToolNameDispatchAgent][database.ToolInitPinnedFieldIssueNumber]; got != "1207" {
+		t.Errorf("dispatch pin issue_number = %#v, want 1207", got)
+	}
+}
+
 func TestToolInitPinsFromTriggerFailsClosedWithoutTrigger(t *testing.T) {
 	if pins := ToolInitPinsFromTrigger(nil, nil); len(pins) != 0 {
 		t.Fatalf("an untriggered interaction must get no pin, got %#v", pins)

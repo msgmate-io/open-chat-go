@@ -102,8 +102,11 @@ const (
 )
 
 // DefaultNetnsEgressHosts are the endpoints the credential flow of ci#497 and
-// `gh` need, probed from *inside* the namespace by the verification script so a
-// namespace that lost its egress is never mistaken for a working boundary.
+// `gh`/`git` need, probed from *inside* the namespace by the verification script
+// so a namespace that lost its egress is never mistaken for a working boundary.
+// git.msgmate.io (ci#1207) is the self-hosted Forgejo instance hosting the
+// open-chat-go-ci tracker; one host serves both its git remote and its /api/v1
+// REST API, so a single probe covers the whole development loop.
 var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",

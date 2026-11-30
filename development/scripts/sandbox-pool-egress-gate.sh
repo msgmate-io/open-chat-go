@@ -7,8 +7,10 @@
 # pool pod (the only place whose DNS and egress behaviour matters) and probes:
 #
 #   * cluster DNS resolution (CoreDNS of the namespace);
-#   * TCP egress to the GitHub endpoints the credential flow of ci#497 and `gh`
-#     need (github.com, api.github.com, uploads.github.com).
+#   * TCP egress to the forge endpoints the credential flow of ci#497 and
+#     `gh`/`git` need: github.com, api.github.com, uploads.github.com and - since
+#     ci#1207 - the self-hosted Forgejo tracker git.msgmate.io that hosts the
+#     open-chat-go-ci issues the automatic development loop works through.
 #
 # It prints a JSON report to stdout (always, also on failure) that the pool
 # start path / operator can feed back into the backend gate via the ingestion
@@ -41,12 +43,9 @@ PRINT_ONLY="0"
 TIMEOUT_MS="${SANDBOX_POOL_EGRESS_TIMEOUT_MS:-5000}"
 
 # The endpoints a pooled sandbox must reach to behave exactly like a dedicated
-# pod: cluster DNS plus the GitHub endpoints of the credential flow (ci#497) and
-# `gh`, plus the Forgejo forge that owns the ci tickets and repositories
-# (ci#1207, git.msgmate.io) so an agent can clone/push and drive the ticket API.
-# The self-hosted instance hosts the migrated repositories, the ci tracker and
-# the coding-sandbox clones, so one entry serves both the routing and the
-# Forgejo git-credentials halves of ci#1207.
+# pod: cluster DNS plus the forge endpoints of the credential flow (ci#497),
+# `gh`/`git` and the ci#1207 Forgejo tracker (one host serves both the git remote
+# and the /api/v1 REST API, so a single probe covers it).
 DEFAULT_TARGETS="dns:kubernetes.default.svc.cluster.local,tcp:github.com:443,tcp:api.github.com:443,tcp:uploads.github.com:443,tcp:git.msgmate.io:443"
 TARGETS="${SANDBOX_POOL_EGRESS_TARGETS:-$DEFAULT_TARGETS}"
 
