@@ -52,6 +52,15 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+Development tickets are tracked on Forgejo
+(`git.msgmate.io/msgmate-io/open-chat-go-ci`), which is a *different* repository
+from the code (`msgmate-io/open-chat-go`, integration trunk `dev`). Anything that
+turns a ticket reference into a work plan - an interactive agent or the automatic
+loop - should let `development/scripts/devloop_ticket_ref.py` resolve it instead
+of parsing the URL by hand: it maps both forge spellings to the same
+`CLOSES`/`CODE_REPO`/`BASE=dev`/`LABEL=test` contract, needs no network or
+credentials and fails closed on an unresolvable reference (ci#1207).
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so

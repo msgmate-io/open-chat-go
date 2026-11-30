@@ -116,6 +116,30 @@ Consolidation (`chore/consolidate-*`), dependency and `no-issue` pull requests
 are exempt from the tracker line; a `test`-labelled, test-only PR is exempt too.
 Do not lean on the exemptions for ordinary work - link the leaf issue.
 
+### The tracker lives on a different forge than the code (ci#1207)
+
+Development tickets live on the self-hosted Forgejo
+(`git.msgmate.io/msgmate-io/open-chat-go-ci`); the code and the pull requests
+live on github.com (`msgmate-io/open-chat-go`). A ticket URL therefore does
+**not** tell you where to push, and guessing costs a whole CI cycle.
+
+Resolve the plan deterministically instead of re-deriving it by hand:
+
+```bash
+development/scripts/devloop_ticket_ref.py \
+  https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207
+```
+
+It prints the whole contract for the run - `TRACKER_HOST`, `TRACKER_REPO`,
+`TICKET`, the exact `CLOSES` line, `CODE_REPO`, `BASE=dev`, `LABEL=test` and the
+ready-to-run `PR_CMD`. It is offline (no network, no credentials), strips any
+userinfo from the reference so a token can never be echoed, and exits `2` instead
+of inventing a plan for an unresolvable reference. Both forge spellings and the
+`owner/repo#N` short form resolve to the same plan; `OPEN_CHAT_CODE_REPO`,
+`OPEN_CHAT_TRUNK` and `OPEN_CHAT_PR_LABEL` override the defaults.
+
+Self-test: `python3 development/scripts/tests/test_devloop_ticket_ref.py`.
+
 ### Report tests truthfully
 
 The coder sandbox image ships a Go toolchain pinned to `backend/go.mod` with a
