@@ -121,9 +121,10 @@ def main(argv=None) -> int:
         print("dry-run: credential=%s" % (env_name or "<anonymous read>"))
         return 0
 
-    prs = open_pull_requests(base, args.repo, secret, args.limit)
+    repo = forgejo_pr.canonical_repo(base, args.repo, secret)
+    prs = open_pull_requests(base, repo, secret, args.limit)
     coverage = [
-        {"number": pr["number"], "files": pull_request_files(base, args.repo, pr["number"], secret)}
+        {"number": pr["number"], "files": pull_request_files(base, repo, pr["number"], secret)}
         for pr in prs
         if pr.get("number") is not None
     ]

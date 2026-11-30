@@ -135,11 +135,24 @@ def canonical_repo(base: str, repo: str, secret: str) -> str:
     """
     try:
         info = request(base, "/repos/%s" % repo, "GET", secret)
-    except urllib.error.HTTPError:
+    except urllib.error.HTTPError as err:
+        # A 301/308 is not an error the caller should swallow: it means the slug
+        # this loop is configured with still names the *old* repository, i.e. the
+        # ticket tracker every agent is told to read has moved. Reads follow the
+        # redirect, writes do not, so the loop would keep working while silently
+        # filing nothing against the tracker the humans use. Report it so the
+        # configuration gets fixed instead of the loop drifting.
+        if err.code in (301, 302, 307, 308):
+            print("warning: the forge redirects /repos/%s (HTTP %s) - the configured "
+                  "repository slug is stale, update OPEN_CHAT_GIT_* / the ticket repo"
+                  % (repo, err.code), file=sys.stderr)
         return repo
     if not isinstance(info, dict):
         return repo
     full_name = (info.get("full_name") or "").strip()
+    if full_name and full_name != repo:
+        print("warning: the forge serves %r as %r - update the configured slug"
+              % (repo, full_name), file=sys.stderr)
     return full_name or repo
 
 

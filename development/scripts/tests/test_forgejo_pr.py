@@ -24,7 +24,7 @@ import os
 import sys
 import unittest
 import urllib.error
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -172,6 +172,19 @@ class ForgejoPRTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn(("/repos/open-chat/open-chat-go/pulls", "POST"), calls)
         self.assertNotIn(("/repos/msgmate-io/open-chat-go/pulls", "POST"), calls)
+
+    def test_renamed_slug_warns_about_the_stale_configuration(self) -> None:
+        def fake_request(base, path, method, secret, payload=None):  # noqa: ARG001
+            return {"full_name": "open-chat/open-chat-go"}
+
+        err = io.StringIO()
+        with mock.patch.object(forgejo_pr, "request", fake_request), redirect_stderr(err):
+            self.assertEqual(
+                forgejo_pr.canonical_repo("https://git.msgmate.io/api/v1",
+                                          "msgmate-io/open-chat-go", SECRET),
+                "open-chat/open-chat-go")
+        self.assertIn("update the configured slug", err.getvalue())
+        self.assertNotIn(SECRET, err.getvalue())
 
     def test_unresolvable_slug_falls_back_to_the_given_one(self) -> None:
         os.environ["OPEN_CHAT_GIT_WEB_BASE"] = "https://git.msgmate.io"

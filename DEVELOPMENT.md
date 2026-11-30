@@ -256,7 +256,13 @@ code only. Two forge-specific traps are handled explicitly, because both fail
 `open-chat/open-chat-go`), and a Forgejo `301` on a `POST` degrades to a `GET`
 in urllib, so writing to the old slug reports success without creating anything -
 the script therefore resolves the canonical slug via `GET /repos/<slug>` first
-and writes to the name the forge returns. Discovery also works *anonymously*, so
+and writes to the name the forge returns. A rename is *reported*, not just
+compensated for: when the configured slug redirects or the forge returns a
+different `full_name`, the script warns on stderr that the configuration is stale
+(`the forge serves 'msgmate-io/...' as 'open-chat/...'`), so a moved ticket
+tracker surfaces as a visible warning instead of a loop that keeps working while
+filing against a slug nobody reads - which is what the ci#1207 tracker move needed.
+Discovery also works *anonymously*, so
 a sandbox that was not given the token can still ask which branch already serves
 the ticket instead of branching blindly. `development/scripts/tests/test_forgejo_pr.py`
 pins all of it hermetically (stubbed HTTP transport, no token, no network) and
