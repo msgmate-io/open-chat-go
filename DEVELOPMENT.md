@@ -376,6 +376,15 @@ tooling. Ticket references are accepted as `owner/repo#N` or as a
 `https://git.msgmate.io/.../issues/N` / GitHub URL, so a ticket migrated between
 the two forges keeps resolving.
 
+Those two loop facts are prose-only, so nothing fails to compile when they rot:
+a docs edit that stops naming the Forgejo host, or that moves the tracker line
+into a sentence, silently breaks the loop instead of a test. `backend/devloopdoc`
+is the guard for both - it asserts that this file names `git.msgmate.io`, that
+this file and `AGENTS.md` still carry the `Closes msgmate-io/open-chat-go-ci#<n>`
+form, and that the form the merge gate accepts is matched the way the gate
+matches it. Keep it green with `go test ./devloopdoc/` when editing the docs
+above; `go test ./devloopdoc/ -run Docs` is the part that reads these files.
+
 ### Attributing a relayed private-sandbox failure (ci#1174)
 
 A `Private sandbox lw` run that fails *every* confirmable/interaction job while

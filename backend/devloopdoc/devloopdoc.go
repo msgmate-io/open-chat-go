@@ -1,0 +1,111 @@
+// Package devloopdoc guards the documentation contract the automatic
+// development loop depends on (ci#1207).
+//
+// The loop is driven entirely by prose: a coding agent reads the playbook, the
+// agent instructions and the pull-request template, and the CI merge gate then
+// parses the PR body it produced. Two of those contract points are invisible
+// when they rot - nothing fails to compile, no test turns red, and the damage
+// only shows up as a ticket that never closes or an agent that pushes to the
+// wrong forge:
+//
+//   - the tracker lives on the self-hosted Forgejo at git.msgmate.io, so the
+//     docs must name that host instead of implying github.com; and
+//   - the merge gate (ci#813) only links a PR when its body carries a
+//     standalone line `Closes msgmate-io/open-chat-go-ci#<n>`, anchored at both
+//     ends - a bullet, a bold marker or a backtick span makes the PR count as
+//     unlinked.
+//
+// This package checks both markers in the files that carry them so a docs edit
+// cannot silently break the loop.
+package devloopdoc
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	// TrackerHost is the Forgejo instance that hosts the open-chat-go-ci
+	// tracker the loop works through.
+	TrackerHost = "git.msgmate.io"
+	// TrackerRepo is the tracker repository the loop files and closes tickets
+	// in.
+	TrackerRepo = "msgmate-io/open-chat-go-ci"
+	// ClosingKeyword starts the anchored line the ci#813 merge gate parses.
+	ClosingKeyword = "Closes"
+)
+
+// Marker is one documentation requirement: Needle must appear in every file
+// listed in Files.
+type Marker struct {
+	// Description explains what the marker keeps working, for the failure
+	// message.
+	Description string
+	// Needle is the literal substring the file must contain.
+	Needle string
+	// Files are workspace-relative paths that must carry Needle.
+	Files []string
+}
+
+// Markers is the contract the development loop relies on.
+func Markers() []Marker {
+	return []Marker{
+		{
+			Description: "the tracker is the Forgejo at " + TrackerHost,
+			Needle:      TrackerHost,
+			Files:       []string{"DEVELOPMENT.md"},
+		},
+		{
+			Description: "the ci#813 merge gate needs the anchored closing line",
+			Needle:      ClosingKeyword + " " + TrackerRepo + "#",
+			Files:       []string{"DEVELOPMENT.md", "AGENTS.md"},
+		},
+	}
+}
+
+// Missing returns one human-readable line per unsatisfied marker, reading the
+// files relative to root. A file that cannot be read is reported as a miss
+// rather than an error: the guard's job is to say what the docs no longer say.
+// An empty result means the documented loop contract is intact.
+func Missing(root string) []string {
+	var misses []string
+	for _, marker := range Markers() {
+		for _, rel := range marker.Files {
+			body, err := os.ReadFile(filepath.Join(root, rel))
+			if err != nil {
+				misses = append(misses, rel+" is unreadable ("+err.Error()+"); "+marker.Description)
+				continue
+			}
+			if !strings.Contains(string(body), marker.Needle) {
+				misses = append(misses, rel+" no longer states "+marker.Description+
+					": expected the literal "+quote(marker.Needle))
+			}
+		}
+	}
+	return misses
+}
+
+// quote renders a needle for a message without adding escape noise.
+func quote(needle string) string {
+	return "\"" + needle + "\""
+}
+
+// AnchoredClosingLine reports whether body carries the bare closing line for
+// issue: the keyword, the tracker repository, `#`, the number, and nothing
+// before or after on that line.
+//
+// This is the strict subset the loop should always write. `PR Test Merge
+// Requirement` also tolerates a line wrapped in markdown (a `- ` bullet,
+// `**bold**`, a `| table cell |`) or ending in sentence punctuation, but the
+// unwrapped form is the only one that stays valid if that relaxation is ever
+// tightened again, so agents must not depend on it.
+func AnchoredClosingLine(body string, issue string) bool {
+	want := ClosingKeyword + " " + TrackerRepo + "#" + issue
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if line == want {
+			return true
+		}
+	}
+	return false
+}
