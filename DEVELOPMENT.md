@@ -339,6 +339,34 @@ input and the closure instruction. Agent-facing working notes - including the
 full set of PR conventions (base, draft state, labels, tracker line, truthful
 test reporting) - live in [`AGENTS.md`](AGENTS.md).
 
+### One PR per ticket, and the tracker line does not prove duplication (ci#1207)
+
+An unattended agent turn that finds a ticket already claimed must **push to the
+open pull request**, not open another one:
+
+```bash
+development/scripts/devloop_pr_preflight.sh --ticket msgmate-io/open-chat-go-ci#1207
+# ACTION=push-existing  PR=245 BRANCH=chore/...   -> continue on that branch
+# ACTION=create-new                               -> no PR claims the ticket yet
+# ACTION=review-manual  PR=245 KEEP=#247 ...      -> a PR carries files the
+#                                                    canonical PR cannot absorb
+```
+
+The classifier behind it, `development/scripts/ticket_pr_dedupe.py`, treats two
+PRs as duplicates only when they close the same ticket **and** the smaller file
+coverage is contained in the larger. The ci#1207 relay is why: sixteen open PRs
+against `dev` carried the same `Closes` line, and the only one touching
+`.forgejo/workflows/private-sandbox-tests.yaml` (a file that cannot exist in
+`open-chat-go`) was closed as "superseded" more than once, so that work never
+reached `dev`. Same rule for reviewers: never close a sibling PR on the tracker
+line alone - compare file coverage first.
+
+Both guards are hermetic (the tests stub `gh`, no token, no network) and run in
+`.forgejo/workflows/dev-loop-pr-hygiene.yaml`, path-filtered to the dev-loop
+tooling. Ticket references are accepted as `owner/repo#N` or as a
+`https://git.msgmate.io/.../issues/N` / GitHub URL, so a ticket migrated between
+the two forges keeps resolving.
+
 ### Attributing a relayed private-sandbox failure (ci#1174)
 
 A `Private sandbox lw` run that fails *every* confirmable/interaction job while

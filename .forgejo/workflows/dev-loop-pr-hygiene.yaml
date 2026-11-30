@@ -1,0 +1,68 @@
+# ci#1207: keep the automatic development loop honest about pull requests.
+#
+# The loop opened a fresh PR for every agent turn on the same ticket. For ci#1207
+# that produced fifteen open PRs against `dev`, all closing the same ticket, and
+# the only PR carrying a work item the others did not
+# (`.forgejo/workflows/private-sandbox-tests.yaml`, which cannot exist in
+# `open-chat-go`) was closed as "superseded" five times in a row. A ticket must
+# therefore be claimed by *one* PR, and `Closes` alone is not evidence of
+# duplication.
+#
+#   * `devloop_pr_preflight.sh` picks the PR to push to
+#     (`ACTION=push-existing`) or says `ACTION=create-new`, and reports any PR
+#     whose file coverage the canonical PR cannot absorb (`ACTION=review-manual`).
+#   * `ticket_pr_dedupe.py` is the classifier behind that decision.
+#
+# Both are hermetic: the tests stub `gh`, so this job needs no GitHub token, no
+# network and no repository history. Path-filtered, so it only runs on PRs that
+# touch the dev-loop tooling.
+name: Dev loop PR hygiene
+
+on:
+  pull_request:
+    paths:
+      - development/scripts/devloop_pr_preflight.sh
+      - development/scripts/ticket_pr_dedupe.py
+      - development/scripts/tests/test_devloop_pr_preflight.sh
+      - development/scripts/tests/test_ticket_pr_dedupe.py
+      - .forgejo/workflows/dev-loop-pr-hygiene.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: validate the dev-loop PR hygiene guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: shell syntax
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/devloop_pr_preflight.sh
+          bash -n development/scripts/tests/test_devloop_pr_preflight.sh
+
+      - name: shellcheck
+        run: |
+          set -euo pipefail
+          shellcheck development/scripts/devloop_pr_preflight.sh \
+            development/scripts/tests/test_devloop_pr_preflight.sh
+
+      - name: python compile
+        run: |
+          set -euo pipefail
+          python3 -m py_compile development/scripts/ticket_pr_dedupe.py \
+            development/scripts/tests/test_ticket_pr_dedupe.py
+
+      - name: classifier tests (no network, no gh)
+        run: |
+          set -euo pipefail
+          python3 development/scripts/tests/test_ticket_pr_dedupe.py
+
+      - name: preflight self-test (stubbed gh)
+        run: |
+          set -euo pipefail
+          bash development/scripts/tests/test_devloop_pr_preflight.sh
