@@ -52,6 +52,15 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+Because the CI repository and its tickets live on that instance, a coding or
+development sandbox has to be able to reach it: `git.msgmate.io:443` is part of
+`sandboxpool.DefaultEgressTargets` and of `sandboxsession.DefaultNetnsEgressHosts`,
+and both `development/scripts/sandbox-pool-egress-gate.sh` and
+`development/scripts/sandbox-workspace-netns.sh` probe it (ci#1207). Relay code
+uses `githublinks.HumanURL`, which also rewrites Forgejo API URLs
+(`https://git.msgmate.io/api/v1/repos/...`) into browsable web URLs, so ticket
+links posted into chats, trigger messages and notifications stay clickable.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so

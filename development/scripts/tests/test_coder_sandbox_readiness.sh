@@ -110,6 +110,24 @@ case "$out" in
   *) fail "probe must name the go_work: MISSING verdict an implementer has to quote" ;;
 esac
 
+# 6. ci#1207: the automatic development loop works on the tickets of
+#    msgmate-io/open-chat-go-ci, which lives on the Forgejo instance at
+#    git.msgmate.io. The probe must always report that host's reachability (ok or
+#    WARN) so a development agent can tell "the CI backend is unreachable from
+#    this sandbox" apart from "the ticket work itself is broken".
+case "$out" in
+  *"forgejo CI host (ci#1207)"*) : ;;
+  *) fail "probe output must contain the forgejo CI host section (ci#1207)" ;;
+esac
+case "$out" in
+  *git.msgmate.io*) : ;;
+  *) fail "probe must name the Forgejo CI host git.msgmate.io (ci#1207)" ;;
+esac
+case "$out" in
+  *"missing_cli: curl"*|*"git.msgmate.io API reachable"*|*"is not reachable from this sandbox"*) : ;;
+  *) fail "probe must report a forgejo reachability verdict (ok/WARN/missing_cli)" ;;
+esac
+
 if [ "$failures" -ne 0 ]; then
   printf '%d check(s) failed\n' "$failures" >&2
   exit 1

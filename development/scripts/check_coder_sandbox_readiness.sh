@@ -209,6 +209,27 @@ else
   note "     (github_pr_create, github_issue_comment, ...) instead of shelling out to gh."
 fi
 
+# ci#1207: the automatic development loop works on the tickets of the CI
+# repository msgmate-io/open-chat-go-ci, which lives on the Forgejo instance at
+# git.msgmate.io. A sandbox that cannot reach that host can neither clone the
+# repository nor read/write its issues, so every development agent silently
+# stalls. Reachability is reported, not enforced: a sandbox without egress still
+# writes code and lets PR CI gate it.
+note "== forgejo CI host (ci#1207) =="
+forgejo_host="git.msgmate.io"
+if command -v curl >/dev/null 2>&1; then
+  if curl -fsS -o /dev/null --max-time 10 "https://$forgejo_host/api/v1/version" 2>/dev/null; then
+    note "ok   $forgejo_host API reachable; the development loop can clone and read CI tickets."
+  else
+    note "WARN $forgejo_host/api/v1/version is not reachable from this sandbox."
+    note "     The development loop cannot clone msgmate-io/open-chat-go-ci or read its"
+    note "     issues here. Do not improvise a mirror: report the gap and let PR CI gate."
+  fi
+else
+  note "missing_cli: curl"
+  note "WARN curl is not installed, so $forgejo_host reachability cannot be probed."
+fi
+
 # ci#1038: a report is only trustworthy if it carries command output instead of a
 # narrative. This states the one command that produces verifiable evidence, with
 # the environment the installer provisions, so an implementer never has to guess

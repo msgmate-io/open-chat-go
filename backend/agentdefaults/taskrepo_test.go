@@ -303,3 +303,25 @@ func TestReconcileTaskRepoKeepsConfiguredHost(t *testing.T) {
 		})
 	}
 }
+
+// ci#1207: the CI repository and its tickets live on the Forgejo instance at
+// git.msgmate.io, so a development agent is often pinned to a Forgejo-hosted
+// repository. Pinning must keep that host instead of rewriting the clone URL
+// onto github.com, and the slug must still reduce to owner/name so the pin
+// reconciliation compares like with like.
+func TestForgejoTaskRepoRoundTrip(t *testing.T) {
+	for _, reference := range []string{
+		"https://git.msgmate.io/msgmate-io/open-chat-go-ci",
+		"https://git.msgmate.io/msgmate-io/open-chat-go-ci.git",
+	} {
+		if got, want := RepoSlug(reference), "msgmate-io/open-chat-go-ci"; got != want {
+			t.Fatalf("RepoSlug(%q) = %q, want %q", reference, got, want)
+		}
+		if got, want := RepoPrefix(reference), "https://git.msgmate.io/"; got != want {
+			t.Fatalf("RepoPrefix(%q) = %q, want %q (host must be preserved)", reference, got, want)
+		}
+		if got, want := RepoPrefix(reference)+RepoSlug(reference), "https://git.msgmate.io/msgmate-io/open-chat-go-ci"; got != want {
+			t.Fatalf("round trip of %q = %q, want %q", reference, got, want)
+		}
+	}
+}
