@@ -110,6 +110,8 @@ var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",
+	// ci#1207: the development loop's tracker lives on the Forgejo instance,
+	// so a sandbox must be able to clone/push and call its REST API.
 	"git.msgmate.io",
 }
 

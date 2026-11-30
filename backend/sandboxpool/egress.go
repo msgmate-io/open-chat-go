@@ -98,9 +98,10 @@ const ProbeScriptPath = "development/scripts/sandbox-pool-egress-gate.sh"
 // like a dedicated pod: cluster DNS (which the kubelet/CoreDNS of the pool
 // namespace answers) plus the GitHub and GitHub API endpoints the credential
 // flow of ci#497 and `gh` need (github.com for git, api.github.com for the API,
-// uploads.github.com for release/asset uploads) and the Forgejo forge that now
-// hosts the CI tracker (git.msgmate.io, ci#1207: issue reads, comments and
-// PR creation of the automatic development loop go through it).
+// uploads.github.com for release/asset uploads) and the Forgejo forge that
+// hosts the CI tracker (git.msgmate.io, ci#1207: issue reads, comments and PR
+// creation of the automatic development loop go through it, so a sandbox must
+// be able to `git clone`/`git push` and call its REST API).
 var DefaultEgressTargets = []Target{
 	{Name: "cluster-dns", Kind: KindDNS, Host: "kubernetes.default.svc.cluster.local"},
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},

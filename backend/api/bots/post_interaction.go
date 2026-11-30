@@ -339,9 +339,10 @@ func postCommentBody(endpoint, token, body, action string) error {
 	return nil
 }
 
-// commentTargetEndpoint derives the comment collection endpoint of a github
+// commentTargetEndpoint derives the comment collection endpoint of a tracker
 // comment action. An explicit `issue_url` wins; otherwise repo+number is used.
-// A non-empty apiBase overrides the public GitHub API host (used by tests).
+// A non-empty apiBase keeps the historical behaviour for tests and self-hosted
+// mirrors.
 //
 // ci#1207: an `issue_url` may point at the Forgejo tracker
 // (git.msgmate.io/msgmate-io/open-chat-go-ci), whose human URLs are not REST
@@ -437,7 +438,7 @@ func runPlanAutoImplement(db *gorm.DB, queueClient *asynq.Client, queueInspector
 	if token == "" {
 		commentErr = fmt.Errorf("%s is not configured; skipping plan comment post action", postGithubTokenEnv)
 	} else {
-		commentErr = postPlanAutoImplementCommentTo("", token, action, replyText)
+		commentErr = postPlanAutoImplementCommentTo(planImplementationAPIBase(action), token, action, replyText)
 	}
 	dispatchErr := dispatchPlanImplementation(db, queueClient, queueInspector, chat, action, replyText, commentErr == nil)
 	if dispatchErr != nil {
@@ -562,6 +563,19 @@ func planImplementationGitHubAPIBase() string {
 		return base
 	}
 	return "https://api.github.com"
+}
+
+// planImplementationAPIBase resolves the REST API base of the tracker a plan
+// action belongs to (ci#1207). An explicit issue URL wins, so a plan dispatched
+// from the Forgejo tracker git.msgmate.io is read back from Forgejo instead of
+// api.github.com; without a recognizable URL the configured base is used.
+func planImplementationAPIBase(action postActionPlanAutoImplement) string {
+	if action.Issue != nil {
+		if base, ok := githublinks.APIBaseForURL(*action.Issue); ok {
+			return base
+		}
+	}
+	return planImplementationGitHubAPIBase()
 }
 
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with

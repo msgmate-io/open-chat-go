@@ -26,12 +26,6 @@ import (
 //
 // Pull request URLs are accepted as well: both forges collect PR comments
 // through their issue comment API.
-const (
-	// ForgejoWebHost is the authoritative forge hosting the private trackers.
-	ForgejoWebHost = "git.msgmate.io"
-	// ForgejoAPIPathPrefix is Forgejo's REST root on the same host.
-	ForgejoAPIPathPrefix = "/api/v1"
-)
 
 // IssueCommentEndpoint returns the REST endpoint that creates a comment on the
 // issue (or pull request) named by a human forge URL. The second result is
@@ -70,7 +64,7 @@ func IssueCommentEndpoint(raw string) (string, bool) {
 			return "", false
 		}
 		return "https://" + gitHubAPIHost + "/repos/" + owner + "/" + name + "/issues/" + number + "/comments", true
-	case ForgejoWebHost:
+	case ForgejoHost:
 		owner, name, number, ok := issueSegments(segments)
 		if !ok {
 			return "", false
@@ -107,7 +101,7 @@ func PullReviewsEndpoint(raw string) (string, bool) {
 	switch host {
 	case gitHubWebHost:
 		base = "https://" + gitHubAPIHost
-	case ForgejoWebHost:
+	case ForgejoHost:
 		base = ForgejoBaseURL()
 	case gitHubAPIHost:
 		if len(segments) >= 5 && segments[0] == "repos" && strings.EqualFold(segments[3], "pulls") {
@@ -148,24 +142,7 @@ func AuthScheme(endpoint string) string {
 // ForgejoBaseURL is the Forgejo REST root, e.g.
 // `https://git.msgmate.io/api/v1`.
 func ForgejoBaseURL() string {
-	return "https://" + ForgejoWebHost + ForgejoAPIPathPrefix
-}
-
-// IsForgejoURL reports whether a reference points at the Forgejo forge. It is
-// how the delivery helpers decide which tracker an issue belongs to.
-func IsForgejoURL(raw string) bool {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return false
-	}
-	if strings.Contains(strings.ToLower(trimmed), ForgejoWebHost) {
-		return true
-	}
-	parsed, err := url.Parse(trimmed)
-	if err != nil || parsed == nil {
-		return false
-	}
-	return strings.EqualFold(parsed.Hostname(), ForgejoWebHost)
+	return "https://" + ForgejoHost + forgejoAPIPrefix
 }
 
 // splitPath trims the surrounding slashes and splits a URL path into segments.
