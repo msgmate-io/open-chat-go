@@ -270,6 +270,15 @@ Never close a sibling PR as "superseded" on the strength of the tracker line
 alone, and never treat a duplicate-PR report as permission to discard a branch
 you did not inspect.
 
+The guard works on both forges, so it also answers on git.msgmate.io: `--forge
+auto` (the default) reads the fleet with `gh` on github.com and with
+`development/scripts/forgejo_pr_list.py` (anonymous Forgejo REST) when the repo is
+served by git.msgmate.io. Before ci#1207 it only knew `gh`, so on the Forgejo
+every read failed and each turn looked like "no PR claims this ticket" - which is
+where the sibling PRs came from. If the output carries `reason=` (for example
+`reason=forgejo-pr-list-failed`), the guard could not see the fleet: do not read
+that as a green light for a second PR, fix the read or hand off.
+
 ## Merging the `dev` -> `main` promotion PR is allowed, verifying it is required
 
 The `[Dev promotion]` pull request is special: merging it is the deployment hop

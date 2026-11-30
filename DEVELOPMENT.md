@@ -406,6 +406,18 @@ tooling. Ticket references are accepted as `owner/repo#N` or as a
 `https://git.msgmate.io/.../issues/N` / GitHub URL, so a ticket migrated between
 the two forges keeps resolving.
 
+The guard reads the PR fleet of the forge that actually serves the repository
+(`--forge auto`, the default): `gh` for github.com, and
+`development/scripts/forgejo_pr_list.py` - an anonymous Forgejo REST read that
+emits the exact shapes the classifier consumes - for git.msgmate.io. Routing
+follows the server's own `OPEN_CHAT_GIT_PROVIDER`, falling back to the host of
+`origin`. This is not cosmetic: `gh` speaks api.github.com only, so on
+git.msgmate.io every read failed, "could not look" was indistinguishable from
+"nothing open", and the loop opened a sibling PR on every turn - the fifteen
+sibling PRs of ci#1207. A forge that is unreachable (or a missing reader) now
+still yields `ACTION=create-new` with a `reason=` line, so the loop keeps moving
+but the broken guard is visible in the log instead of looking like a green light.
+
 Those two loop facts are prose-only, so nothing fails to compile when they rot:
 a docs edit that stops naming the Forgejo host, or that moves the tracker line
 into a sentence, silently breaks the loop instead of a test. `backend/devloopdoc`

@@ -120,7 +120,73 @@ grep -qx 'reason=gh-pr-list-failed' <<<"$out" || fail "the fallback reason must 
 set +e
 bash "$PREFLIGHT" >/dev/null 2>&1
 rc=$?
+bash "$PREFLIGHT" --ticket msgmate-io/open-chat-go-ci#1207 --forge gitlab >/dev/null 2>&1
+rc_bad_forge=$?
 set -e
 [ "$rc" -eq 2 ] || fail "missing --ticket must exit 2 (got $rc)"
+[ "$rc_bad_forge" -eq 2 ] || fail "an unknown --forge must exit 2 (got $rc_bad_forge)"
+
+# --- case 6: the self-hosted forge is read, not `gh` ----------------------
+# ci#1207 was caused by the guard only ever asking `gh` (api.github.com). On
+# git.msgmate.io that call fails, so "nothing open" was indistinguishable from
+# "could not look" and every turn opened a sibling PR. The Forgejo reader must
+# therefore reach the *same* decision from the same fleet, without `gh`.
+cat > "$TMP/forgejo_list_stub.py" <<'PY'
+import argparse, json, os
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--repo")
+parser.add_argument("--prs-out")
+parser.add_argument("--files-out")
+parser.add_argument("--limit", type=int, default=50)
+args = parser.parse_args()
+if os.environ.get("FORGEJO_FAIL"):
+    raise SystemExit("stub: forge unreachable")
+fixture = os.environ["GH_FIXTURE_DIR"]
+with open(os.path.join(fixture, "prs.json"), encoding="utf-8") as handle:
+    prs = json.load(handle)
+with open(args.prs_out, "w", encoding="utf-8") as handle:
+    json.dump(prs, handle)
+with open(args.files_out, "w", encoding="utf-8") as handle:
+    for pr in prs:
+        path = os.path.join(fixture, "files", "%s.json" % pr["number"])
+        entry = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {"files": []}
+        handle.write(json.dumps({"number": pr["number"], "files": entry["files"]}) + "\n")
+PY
+
+out="$(DEVLOOP_FORGEJO_PR_LIST="$TMP/forgejo_list_stub.py" \
+  bash "$PREFLIGHT" --ticket msgmate-io/open-chat-go-ci#1207 --forge forgejo)"
+printf '%s\n' "$out"
+grep -qx 'forge=forgejo' <<<"$out" || fail "the Forgejo reader must be reported as the source"
+grep -qx 'PR=245' <<<"$out" || fail "the Forgejo path must pick the same canonical PR"
+grep -q 'KEEP=#247' <<<"$out" || fail "the Forgejo path must keep the unique-coverage PR too"
+
+# A repository on git.msgmate.io must auto-route to Forgejo, and a github.com
+# checkout must keep using `gh`.
+out="$(OPEN_CHAT_GIT_PROVIDER=forgejo DEVLOOP_FORGEJO_PR_LIST="$TMP/forgejo_list_stub.py" \
+  bash "$PREFLIGHT" --ticket msgmate-io/open-chat-go-ci#1207)"
+grep -qx 'forge=forgejo' <<<"$out" || fail "OPEN_CHAT_GIT_PROVIDER=forgejo must route to the forge"
+out="$(OPEN_CHAT_GIT_PROVIDER=github bash "$PREFLIGHT" --ticket msgmate-io/open-chat-go-ci#1207)"
+grep -qx 'forge=github' <<<"$out" || fail "OPEN_CHAT_GIT_PROVIDER=github must keep using gh"
+
+# --- case 7: an unreachable forge still yields create-new, exit 0 ---------
+set +e
+out="$(FORGEJO_FAIL=1 DEVLOOP_FORGEJO_PR_LIST="$TMP/forgejo_list_stub.py" \
+  bash "$PREFLIGHT" --ticket msgmate-io/open-chat-go-ci#1207 --forge forgejo 2>/dev/null)"
+rc=$?
+set -e
+printf '%s\n' "$out"
+[ "$rc" -eq 0 ] || fail "an unreachable forge must not fail the loop (rc=$rc)"
+grep -qx 'ACTION=create-new' <<<"$out" || fail "unreachable forge must fall back to creating a PR"
+grep -qx 'reason=forgejo-pr-list-failed' <<<"$out" || fail "the forge fallback reason must be reported"
+
+# --- case 8: a missing Forgejo reader is reported, not silently ignored ---
+set +e
+out="$(DEVLOOP_FORGEJO_PR_LIST="$TMP/does-not-exist.py" \
+  bash "$PREFLIGHT" --ticket msgmate-io/open-chat-go-ci#1207 --forge forgejo 2>/dev/null)"
+rc=$?
+set -e
+[ "$rc" -eq 0 ] || fail "a missing reader must not fail the loop (rc=$rc)"
+grep -qx 'reason=forgejo-pr-lister-missing' <<<"$out" || fail "a missing reader must name its reason"
 
 echo "OK: devloop_pr_preflight.sh"

@@ -20,19 +20,33 @@
 #                                                    canonical one lacks; a human
 #                                                    must merge or rebase them
 #
+# Forge routing (ci#1207): the guard must read the PR fleet of the forge that
+# actually serves the repository. It used to shell out to `gh` only, and `gh`
+# speaks api.github.com exclusively - on git.msgmate.io every call failed, the
+# guard fell through to `ACTION=create-new`, and "could not look" was
+# indistinguishable from "nothing open". That is the duplication above. The
+# reader is now selected per forge: `gh` for github.com, and
+# `development/scripts/forgejo_pr_list.py` for the self-hosted Forgejo, which
+# emits exactly the shapes the classifier consumes. `--forge auto` (the default)
+# follows the deployment's own routing (`OPEN_CHAT_GIT_PROVIDER`,
+# `OPEN_CHAT_GIT_FORGEJO_OWNERS`), so a GitHub-shaped job keeps its behaviour.
+#
 # The classification (same `Closes` target *and* file coverage contained in the
 # canonical PR) lives in `ticket_pr_dedupe.py`, so it is unit-tested separately.
 #
-# Only unauthenticated-free reads are performed (`gh pr list`, `gh pr view`);
-# no secrets, tokens or kubeconfig are read, printed or required.
+# No secrets are read, printed or required: the Forgejo reader performs an
+# anonymous read unless the deployment already exported a forge token, which it
+# then sends in the Authorization header and never echoes.
 set -uo pipefail
 
 REPO="msgmate-io/open-chat-go"
 TICKET=""
+FORGE="auto"
+DEFAULT_FORGEJO_OWNERS="open-chat,msgmate-io"
 
 usage() {
   cat <<'USAGE'
-usage: devloop_pr_preflight.sh --ticket owner/repo#N [--repo owner/name]
+usage: devloop_pr_preflight.sh --ticket owner/repo#N [--repo owner/name] [--forge auto|github|forgejo]
 
 Prints ACTION=push-existing|create-new|review-manual for the ci ticket.
 USAGE
@@ -44,6 +58,8 @@ while [ $# -gt 0 ]; do
     --ticket=*) TICKET="${1#*=}"; shift ;;
     --repo) REPO="${2:-}"; shift 2 ;;
     --repo=*) REPO="${1#*=}"; shift ;;
+    --forge) FORGE="${2:-}"; shift 2 ;;
+    --forge=*) FORGE="${1#*=}"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -54,32 +70,88 @@ if [ -z "$TICKET" ]; then
   exit 2
 fi
 
+case "$FORGE" in
+  auto|github|forgejo) ;;
+  *) echo "unknown --forge value: $FORGE (auto|github|forgejo)" >&2; exit 2 ;;
+esac
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CLASSIFIER="$REPO_ROOT/development/scripts/ticket_pr_dedupe.py"
+FORGEJO_LISTER="${DEVLOOP_FORGEJO_PR_LIST:-$REPO_ROOT/development/scripts/forgejo_pr_list.py}"
 
 if [ ! -f "$CLASSIFIER" ]; then
   echo "classifier not found: $CLASSIFIER" >&2
   exit 2
 fi
 
-command -v gh >/dev/null 2>&1 || { echo "ACTION=create-new"; echo "reason=gh-not-available"; exit 0; }
 command -v python3 >/dev/null 2>&1 || { echo "ACTION=create-new"; echo "reason=python3-not-available"; exit 0; }
+
+# ci#1207: which forge serves this repository? `auto` mirrors the server's own
+# routing (backend/githublinks): the provider is the gate, and only a Forgejo
+# provider makes the owner split apply. An unset provider falls back to the
+# origin remote of this checkout, so an agent working in a git.msgmate.io clone
+# reads the forge it is actually going to push to instead of guessing GitHub.
+resolve_forge() {
+  if [ "$FORGE" != "auto" ]; then
+    printf '%s\n' "$FORGE"
+    return 0
+  fi
+  provider="$(printf '%s' "${OPEN_CHAT_GIT_PROVIDER:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  case "$provider" in
+    forgejo|gitea) printf 'forgejo\n'; return 0 ;;
+    github) printf 'github\n'; return 0 ;;
+    "") ;;
+    *) printf 'github\n'; return 0 ;;
+  esac
+  origin="$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)"
+  case "$origin" in
+    *msgmate.io*|*"/api/v1"*) printf 'forgejo\n' ;;
+    *) printf 'github\n' ;;
+  esac
+}
+
+RESOLVED_FORGE="$(resolve_forge)"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-if ! gh pr list --repo "$REPO" --state open --limit 100 \
-      --json number,title,headRefName,isDraft,body > "$TMP/prs.json" 2>"$TMP/err"; then
-  # A GitHub-unreachable run must not block development: fall through to the
-  # normal "open a PR" path and say why.
-  echo "ACTION=create-new"
-  echo "reason=gh-pr-list-failed"
-  head -c 300 "$TMP/err" >&2 || true
-  exit 0
-fi
-
 : > "$TMP/files.jsonl"
-python3 - "$TMP/prs.json" > "$TMP/numbers.txt" <<'PY'
+
+if [ "$RESOLVED_FORGE" = "forgejo" ]; then
+  # --- self-hosted Forgejo (git.msgmate.io) --------------------------------
+  if [ ! -f "$FORGEJO_LISTER" ]; then
+    echo "ACTION=create-new"
+    echo "reason=forgejo-pr-lister-missing"
+    echo "forge=forgejo"
+    echo "lister not found: $FORGEJO_LISTER" >&2
+    exit 0
+  fi
+  if ! python3 "$FORGEJO_LISTER" --repo "$REPO" \
+        --prs-out "$TMP/prs.json" --files-out "$TMP/files.jsonl" >/dev/null 2>"$TMP/err"; then
+    # The forge being unreachable must not stall the loop, but it must say so:
+    # the reason is reported so a silently-broken guard is visible in the log.
+    echo "ACTION=create-new"
+    echo "reason=forgejo-pr-list-failed"
+    echo "forge=forgejo"
+    head -c 300 "$TMP/err" >&2 || true
+    exit 0
+  fi
+else
+  # --- github.com via the `gh` CLI ----------------------------------------
+  command -v gh >/dev/null 2>&1 || { echo "ACTION=create-new"; echo "reason=gh-not-available"; echo "forge=github"; exit 0; }
+
+  if ! gh pr list --repo "$REPO" --state open --limit 100 \
+        --json number,title,headRefName,isDraft,body > "$TMP/prs.json" 2>"$TMP/err"; then
+    # A GitHub-unreachable run must not block development: fall through to the
+    # normal "open a PR" path and say why.
+    echo "ACTION=create-new"
+    echo "reason=gh-pr-list-failed"
+    echo "forge=github"
+    head -c 300 "$TMP/err" >&2 || true
+    exit 0
+  fi
+
+  python3 - "$TMP/prs.json" > "$TMP/numbers.txt" <<'PY'
 import json, sys
 
 for pr in json.load(open(sys.argv[1], encoding="utf-8")):
@@ -88,41 +160,46 @@ for pr in json.load(open(sys.argv[1], encoding="utf-8")):
         print(int(number))
 PY
 
-# A PR whose file list cannot be read simply has no coverage entry; the
-# classifier then treats it as "no evidence", never as a duplicate.
-while IFS= read -r number; do
-  [ -n "$number" ] || continue
-  gh pr view "$number" --repo "$REPO" --json files \
-    --jq "{number: $number, files: [.files[].path]}" >> "$TMP/files.jsonl" 2>/dev/null || true
-done < "$TMP/numbers.txt"
+  # A PR whose file list cannot be read simply has no coverage entry; the
+  # classifier then treats it as "no evidence", never as a duplicate.
+  while IFS= read -r number; do
+    [ -n "$number" ] || continue
+    gh pr view "$number" --repo "$REPO" --json files \
+      --jq "{number: $number, files: [.files[].path]}" >> "$TMP/files.jsonl" 2>/dev/null || true
+  done < "$TMP/numbers.txt"
+fi
 
 report_json="$(python3 "$CLASSIFIER" --prs "$TMP/prs.json" \
   --files "$TMP/files.jsonl" --ticket "$TICKET" --json)" || {
   echo "ACTION=create-new"
   echo "reason=classifier-failed"
+  echo "forge=$RESOLVED_FORGE"
   exit 0
 }
 
-python3 - "$report_json" <<'PY'
+python3 - "$report_json" "$RESOLVED_FORGE" <<'PY'
 import json, sys
 
 report = json.loads(sys.argv[1])
+forge = sys.argv[2]
 canon = report.get("canonical")
 if not canon:
     print("ACTION=create-new")
     print(f"ticket={report['ticket']} open_prs=0")
+    print(f"forge={forge}")
     sys.exit(0)
 
 print(f"ACTION=push-existing")
 print(f"PR={canon['number']}")
 print(f"BRANCH={canon['head']}")
 print(f"FILES={canon['files']}")
+print(f"forge={forge}")
 if canon.get("is_draft"):
     print("DRAFT=true")
 
 unique = report.get("excluded_with_unique_coverage") or []
 if unique:
-    print("ACTION=review-manual")
+    print(f"ACTION=review-manual")
     print(f"PR={canon['number']}")
     print(f"BRANCH={canon['head']}")
     for entry in unique:
