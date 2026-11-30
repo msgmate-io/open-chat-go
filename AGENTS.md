@@ -220,6 +220,32 @@ Before reporting, re-read the pull request with `github_pr_view` and confirm
 `base=dev`, `draft=false`, the label set and the body. Do not rely on the
 create call having echoed what you asked for.
 
+### One pull request per ticket, and `Closes` is not proof of duplication (ci#1207)
+
+A ticket is claimed by **one** pull request. Do not open a second PR for a ticket
+that already has one - push to the open branch instead:
+
+```bash
+development/scripts/devloop_pr_preflight.sh --ticket msgmate-io/open-chat-go-ci#1207
+# ACTION=push-existing  PR=245  BRANCH=chore/...
+# ACTION=create-new
+# ACTION=review-manual  PR=...  KEEP=#247 ...   -> several PRs carry files the
+#                                                  canonical one cannot absorb
+```
+
+The decision comes from `development/scripts/ticket_pr_dedupe.py`: same `Closes`
+target **and** file coverage contained in the canonical PR. File coverage, not
+the tracker line, decides - a PR that touches a single file the canonical PR
+cannot contain (for example a workflow that only exists in
+`open-chat-go-ci`) is *not* a duplicate, whatever its `Closes` line says. The
+ci#1207 relay accumulated sixteen open PRs against `dev` that way, and the one
+carrying `private-sandbox-tests.yaml` was closed as "superseded" repeatedly, so
+that work kept disappearing.
+
+Never close a sibling PR as "superseded" on the strength of the tracker line
+alone, and never treat a duplicate-PR report as permission to discard a branch
+you did not inspect.
+
 ## Merging the `dev` -> `main` promotion PR is allowed, verifying it is required
 
 The `[Dev promotion]` pull request is special: merging it is the deployment hop
