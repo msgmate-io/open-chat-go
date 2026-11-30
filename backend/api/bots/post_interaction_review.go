@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -136,37 +137,122 @@ func reviewsEndpoint(apiBase, repo string, number int) string {
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL.
+//
+// ci#1207: the trackers moved to a Forgejo instance (git.msgmate.io), so the
+// API shape is no longer only GitHub's. Both API forms are self-contained and
+// used as-is - `api.github.com/repos/...` and the Forgejo/Gitea
+// `<host>/api/v1/repos/...` shape - while a web URL is rebased onto the
+// configured API base (or, when none is configured, onto the base derived from
+// the URL's own host).
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if isForgeAPIURL(trimmed) {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
+	}
+	if base == "" {
+		base = forgeAPIBaseForURL(trimmed)
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// forgeAPIBaseForURL returns the REST API base of the forge a *web* URL lives
+// on: `https://api.github.com` for github.com, and `<scheme>://<host>/api/v1`
+// for a self-hosted Gitea/Forgejo instance (whose API lives on the same host,
+// ci#1207). The public default is returned when the URL carries no host.
+func forgeAPIBaseForURL(rawURL string) string {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Host == "" {
+		return "https://api.github.com"
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "github.com" || host == "www.github.com" || host == "api.github.com" {
+		return "https://api.github.com"
+	}
+	scheme := parsed.Scheme
+	if scheme == "" {
+		scheme = "https"
+	}
+	return scheme + "://" + parsed.Host + "/api/v1"
+}
+
+// forgeRepoAndNumber splits an issue/pull URL of either forge into its
+// owner/repo slug and number, preserving the slug's case (ci#1207). The path
+// shape is not positional, so the slug is taken from the two segments right
+// before the `issues`/`pulls`/`pull` marker:
+//
+//	https://github.com/<owner>/<repo>/issues/<n>
+//	https://api.github.com/repos/<owner>/<repo>/issues/<n>
+//	https://git.msgmate.io/<owner>/<repo>/issues/<n>
+//	https://git.msgmate.io/api/v1/repos/<owner>/<repo>/issues/<n>
+//
+// It returns empty strings when the URL does not identify a single issue or
+// pull request.
+func forgeRepoAndNumber(rawURL string) (string, string) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Host == "" {
+		return "", ""
+	}
+	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	for i, part := range parts {
+		switch strings.ToLower(part) {
+		case "issues", "pulls", "pull", "merge_requests":
+			if i < 2 || i+1 >= len(parts) {
+				return "", ""
+			}
+			owner := strings.TrimSpace(parts[i-2])
+			repo := strings.TrimSpace(parts[i-1])
+			number := strings.TrimSpace(parts[i+1])
+			for _, r := range number {
+				if r < '0' || r > '9' {
+					return "", ""
+				}
+			}
+			if owner == "" || repo == "" || number == "" {
+				return "", ""
+			}
+			return owner + "/" + repo, number
+		}
+	}
+	return "", ""
+}
+
+// isForgeAPIURL reports whether a URL already is a REST API URL of one of the
+// forges this project talks to: GitHub's `api.github.com/repos/...` or a
+// Gitea/Forgejo `<host>/api/v1/repos/...`.
+func isForgeAPIURL(rawURL string) bool {
+	trimmed := strings.TrimSpace(rawURL)
+	if strings.Contains(trimmed, "api.github.com/repos/") {
+		return true
+	}
+	return strings.Contains(trimmed, "/api/v1/repos/") || strings.Contains(trimmed, "/api/v1/orgs/")
+}
+
+// repoFromPullURL extracts owner/repo from a pull request web URL of either
+// forge. The owner/repo pair is taken from the segments right before the
+// `pull`/`pulls`/`pulls/N` marker, so the host and an optional `/api/v1` prefix
+// do not matter (ci#1207).
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Path == "" {
 		return ""
 	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
-		return ""
+	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	for i, part := range parts {
+		switch strings.ToLower(part) {
+		case "pulls", "pull":
+			if i < 2 {
+				return ""
+			}
+			return parts[i-2] + "/" + parts[i-1]
+		}
 	}
-	return parts[0] + "/" + parts[1]
+	return ""
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL

@@ -132,16 +132,39 @@ func repoAndNumberFromPostActions(config map[string]interface{}) (string, string
 
 // repoAndNumberFromIssueURL splits an issue/pull URL into its repo slug and
 // number.
+//
+// The path shape differs between the forges this project uses, so the split is
+// not positional (ci#1207):
+//
+//	https://github.com/<owner>/<repo>/issues/<n>
+//	https://api.github.com/repos/<owner>/<repo>/issues/<n>
+//	https://git.msgmate.io/<owner>/<repo>/issues/<n>
+//	https://git.msgmate.io/api/v1/repos/<owner>/<repo>/issues/<n>
+//
+// The owner/repo pair is therefore taken from the segments right before the
+// `issues` / `pulls` marker, which resolves all four shapes (and keeps a
+// Forgejo/Gitea API URL from pinning `api/v1` as the repository).
 func repoAndNumberFromIssueURL(raw string) (string, string) {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Host == "" {
 		return "", ""
 	}
 	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	if len(parts) < 4 {
-		return "", ""
+	for i, part := range parts {
+		switch strings.ToLower(part) {
+		case "issues", "pulls", "pull", "merge_requests":
+			if i < 2 || i+1 >= len(parts) {
+				return "", ""
+			}
+			repo := normalizeToolInitPinRepo(parts[i-2] + "/" + parts[i-1])
+			number := normalizeToolInitPinNumber(parts[i+1])
+			if repo == "" || number == "" {
+				return "", ""
+			}
+			return repo, number
+		}
 	}
-	return normalizeToolInitPinRepo(parts[0] + "/" + parts[1]), normalizeToolInitPinNumber(parts[3])
+	return "", ""
 }
 
 // bindInteractionToolInitPins stamps the reserved `tool_init_pins` section onto

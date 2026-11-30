@@ -330,6 +330,12 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 // commentTargetEndpoint derives the comment collection endpoint of a github
 // comment action. An explicit `issue_url` wins; otherwise repo+number is used.
 // A non-empty apiBase overrides the public GitHub API host (used by tests).
+//
+// ci#1207: the trackers moved to a Forgejo instance (git.msgmate.io). A
+// dispatching integration may therefore carry the issue's *web* URL rather than
+// the API URL; appending `/comments` to it would POST to a page instead of the
+// API. A web URL is rebased onto the API base (explicit, else derived from the
+// URL's own host) and an API URL of either forge is used as-is.
 func commentTargetEndpoint(action postActionGithubComment, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	issue := ""
@@ -337,7 +343,19 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 		issue = strings.TrimSpace(*action.Issue)
 	}
 	if issue != "" {
-		return strings.TrimSuffix(issue, "/") + "/comments"
+		trimmed := strings.TrimSuffix(issue, "/")
+		if isForgeAPIURL(trimmed) {
+			return trimmed + "/comments"
+		}
+		if repo, number := forgeRepoAndNumber(trimmed); repo != "" && number != "" {
+			if base == "" {
+				base = forgeAPIBaseForURL(trimmed)
+			}
+			return fmt.Sprintf("%s/repos/%s/issues/%s/comments", base, repo, number)
+		}
+		// Not a recognised forge URL: keep the historical behaviour so a
+		// generic API endpoint still works.
+		return trimmed + "/comments"
 	}
 	if strings.TrimSpace(action.Repo) == "" || action.Number == 0 {
 		return ""

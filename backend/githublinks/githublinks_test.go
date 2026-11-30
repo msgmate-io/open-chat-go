@@ -63,6 +63,40 @@ func TestHumanURL(t *testing.T) {
 			in:   "   ",
 			want: "",
 		},
+		// ci#1207: the project trackers live on the Forgejo instance, so the
+		// Gitea/Forgejo API shape (`<host>/api/v1/repos/...`, API and web UI on
+		// the same host) must normalize too - otherwise every relayed tracker
+		// link points at an `/api/v1` page no human can read.
+		{
+			name: "forgejo issue api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo pull api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go/pulls/1204",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go/pulls/1204",
+		},
+		{
+			name: "forgejo comment api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/comments/4211",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/comments/4211",
+		},
+		{
+			name: "forgejo human url is left untouched",
+			in:   "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo api path that is not a repository is left untouched",
+			in:   "https://git.msgmate.io/api/v1/version",
+			want: "https://git.msgmate.io/api/v1/version",
+		},
+		{
+			name: "forgejo self-hosted port is preserved",
+			in:   "https://git.example.com:3000/api/v1/repos/acme/widgets/issues/7/",
+			want: "https://git.example.com:3000/acme/widgets/issues/7",
+		},
 	}
 
 	for _, tc := range cases {
