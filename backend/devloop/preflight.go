@@ -65,6 +65,12 @@ type PreflightReport struct {
 	ContinuityInstruction bool
 	ForgePlaybook         bool
 
+	// MergeSignal names the host whose check state decides whether a pull
+	// request against `dev` may be merged (ci#1212), plus the sentence the pull
+	// request body has to carry so an empty mirror rollup is not misread.
+	MergeSignal   MergeSignal
+	MergeGateNote string
+
 	Checks []PreflightCheck
 }
 
@@ -157,6 +163,18 @@ func LoopPreflight(repo, ticket string) PreflightReport {
 		Fix:    "resolve the header with githublinks.AcceptHeaderForEndpoint instead of hardcoding the GitHub media type",
 	})
 
+	// Merge signal (ci#1212): "merge when green" must name the host allowed to
+	// say green. On a git.msgmate.io repository github.com carries a force-pushed
+	// mirror, so its empty check rollup is not applicable rather than a failure.
+	report.MergeSignal = MergeSignalForRepo(slug)
+	report.MergeGateNote = report.MergeSignal.Instruction(slug)
+	report.Checks = append(report.Checks, PreflightCheck{
+		Name:   "merge signal",
+		OK:     report.MergeSignal.Host != "",
+		Detail: fmt.Sprintf("%s gated by %s", report.MergeSignal.Source, report.MergeSignal.Host),
+		Fix:    "the merge decision must name the CI host of record; set OPEN_CHAT_GIT_WEB_BASE / OPEN_CHAT_GIT_API_BASE so the gate host resolves",
+	})
+
 	// Ticket continuity: the second half of ci#1207.
 	ref, hasRef := parseTicketRef(report.Ticket)
 	if ref.Valid() {
@@ -227,6 +245,9 @@ func (r PreflightReport) Markdown() string {
 	fmt.Fprintf(&b, "- request headers: `Authorization: %s <token>`, `Accept: %s`\n", r.AuthScheme, r.AcceptHeader)
 	if r.TrackerLine != "" {
 		fmt.Fprintf(&b, "- tracker line: `%s`\n", r.TrackerLine)
+	}
+	if r.MergeGateNote != "" {
+		fmt.Fprintf(&b, "- merge gate: %s\n", r.MergeGateNote)
 	}
 	fmt.Fprintf(&b, "\n| check | result | detail |\n| --- | --- | --- |\n")
 	for _, check := range r.Checks {

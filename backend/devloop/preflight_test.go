@@ -255,3 +255,47 @@ func TestLoopPreflightRejectsMalformedTicket(t *testing.T) {
 		}
 	}
 }
+
+// ci#1212: the preflight of a split-forge deployment has to report the merge
+// signal, so "merge when green" names the host allowed to say green instead of
+// reading the mirror's empty rollup.
+func TestLoopPreflightReportsMergeSignal(t *testing.T) {
+	isolateForgeEnv(t)
+	t.Setenv(githublinks.EnvGitProvider, "forgejo")
+	t.Setenv(githublinks.EnvGitWebBase, "https://git.msgmate.io")
+	t.Setenv(githublinks.EnvGitForgejoToken, "forgejo-credential-value")
+
+	report := LoopPreflight("open-chat/open-chat-go",
+		"https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1212")
+
+	var found bool
+	for _, check := range report.Checks {
+		if check.Name != "merge signal" {
+			continue
+		}
+		found = true
+		if !check.OK {
+			t.Fatalf("merge signal check failed: %+v", check)
+		}
+		if !strings.Contains(check.Detail, "git.msgmate.io") {
+			t.Fatalf("merge signal detail must name the gate host: %q", check.Detail)
+		}
+	}
+	if !found {
+		t.Fatal("preflight must carry a merge signal check")
+	}
+	if report.MergeSignal.Host != "git.msgmate.io" || !report.MergeSignal.Mirror {
+		t.Fatalf("merge signal = %+v", report.MergeSignal)
+	}
+	if !strings.Contains(report.MergeGateNote, "not applicable") {
+		t.Fatalf("merge gate note = %q", report.MergeGateNote)
+	}
+
+	markdown := report.Markdown()
+	if !strings.Contains(markdown, "merge gate") {
+		t.Fatalf("markdown report must render the merge gate:\n%s", markdown)
+	}
+	if strings.Contains(markdown, "forgejo-credential-value") {
+		t.Fatalf("markdown report leaked the credential:\n%s", markdown)
+	}
+}

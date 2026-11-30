@@ -61,6 +61,10 @@ func ForgePlaybook(repo, ticketLine string) string {
 	}
 	b.WriteString("- Target trunk: `dev`. Open the pull request against `dev` (never `main`), carry only\n")
 	b.WriteString("  the ordinary code-change label and never push to `dev` or `main` directly.\n")
+	b.WriteString("- Merge signal (ci#1212): github.com only carries a force-pushed mirror of this\n")
+	b.WriteString("  repository's branches, so an empty GitHub check rollup is NOT applicable - it is\n")
+	b.WriteString("  neither green nor failed. The merge state is the forge pull request's own commit\n")
+	b.WriteString("  status; never merge on an empty GitHub rollup and never report one as passing.\n")
 	b.WriteString("- The pull request body needs the standalone line that closes the tracker ticket\n")
 	b.WriteString("  (`Closes <owner>/<name>#<n>`), otherwise the merge gate rejects it.\n")
 	if line := strings.TrimSpace(ticketLine); line != "" {

@@ -26,6 +26,8 @@ func TestForgePlaybookForgejoRepo(t *testing.T) {
 		"`dev`",                           // trunk the pull request targets
 		"msgmate-io/open-chat-go-ci#1207", // tracker ticket it serves
 		"Authorization: token",            // how to authenticate without echoing the secret
+		"ci#1212",                         // the merge-signal clause the prompt must carry
+		"mirror",                          // github.com is only a mirror of this repo
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("ForgePlaybook() = %q, want it to contain %q", got, want)
