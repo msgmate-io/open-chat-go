@@ -16,8 +16,9 @@
 #     credential flow and `gh` resolve exactly like they do in the pod;
 #   * print the exec prefix that joins the namespace, which the coder exec target
 #     prepends while keeping its ci#603 per-agent UID/HOME;
-#   * verify the boundary from *inside* the namespace: egress to the GitHub
-#     endpoints works and a sibling's bound port does not.
+#   * verify the boundary from *inside* the namespace: egress to the forge
+#     endpoints works (GitHub plus the ci#1207 Forgejo tracker git.msgmate.io)
+#     and a sibling's bound port does not.
 #
 # Nothing here reads or prints credential material: the report carries names,
 # paths, argv and boolean probe results only.
@@ -34,7 +35,10 @@
 #   --sibling-port P  a port bound by another slot in the same pod; the boundary
 #                     is only healthy when it is NOT reachable from the namespace
 #   --egress-host H   an endpoint that must be reachable (repeatable, default:
-#                     github.com api.github.com) - resolved *and* dialed on 443
+#                     github.com api.github.com git.msgmate.io) - resolved *and*
+#                     dialed on 443. git.msgmate.io is the self-hosted Forgejo
+#                     instance hosting the open-chat-go-ci tracker (ci#1207), so a
+#                     namespace that cannot reach it cannot drive the loop.
 #   --print-only      never exit non-zero (the report is still printed)
 #   --dry-run         print the plan/commands without touching the host; also
 #                     enabled by SANDBOX_WORKSPACE_NETNS_DRY_RUN=1
@@ -265,7 +269,9 @@ fi
 # verify: the acceptance criteria of ci#612, probed from inside the namespace.
 NS="$(namespace_name)"
 if [ -z "$EGRESS_HOSTS" ]; then
-  EGRESS_HOSTS=",github.com,api.github.com"
+  # ci#1207: git.msgmate.io is the self-hosted Forgejo instance that hosts the
+  # open-chat-go-ci tracker the automatic development loop works through.
+  EGRESS_HOSTS=",github.com,api.github.com,git.msgmate.io"
 fi
 
 entries=""

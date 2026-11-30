@@ -4,6 +4,7 @@ import (
 	"backend/api/msgmate"
 	"backend/coordination"
 	"backend/database"
+	"backend/githublinks"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -131,9 +132,13 @@ func repoAndNumberFromPostActions(config map[string]interface{}) (string, string
 }
 
 // repoAndNumberFromIssueURL splits an issue/pull URL into its repo slug and
-// number.
+// number. The URL is normalized to its human form first (ci#1207): the
+// dispatcher may hand over a REST URL - `https://api.github.com/repos/...` or the
+// Forgejo `https://{host}/api/v1/repos/...` shape of the self-hosted tracker -
+// whose extra path segments would otherwise be read as the repo slug, silently
+// pinning (or, after the number check, dropping) the wrong target.
 func repoAndNumberFromIssueURL(raw string) (string, string) {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
+	parsed, err := url.Parse(githublinks.HumanURL(raw))
 	if err != nil || parsed.Host == "" {
 		return "", ""
 	}
