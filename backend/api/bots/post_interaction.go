@@ -327,9 +327,15 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 	return nil
 }
 
-// commentTargetEndpoint derives the comment collection endpoint of a github
+// commentTargetEndpoint derives the comment collection endpoint of a git
 // comment action. An explicit `issue_url` wins; otherwise repo+number is used.
-// A non-empty apiBase overrides the public GitHub API host (used by tests).
+// A non-empty apiBase overrides the resolved REST root (used by tests).
+//
+// The REST root is resolved per target (ci#1207) rather than assumed to be
+// api.github.com, so a Forgejo-hosted tracker such as
+// `git.msgmate.io/msgmate-io/open-chat-go-ci` produces
+// `https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/{n}/comments`
+// while a plain `owner/repo` target keeps using the GitHub API host.
 func commentTargetEndpoint(action postActionGithubComment, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	issue := ""
@@ -342,9 +348,12 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 	if strings.TrimSpace(action.Repo) == "" || action.Number == 0 {
 		return ""
 	}
-	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
+	repo, _ := normalizeRepoTarget(action.Repo)
+	if repo == "" {
+		return ""
+	}
 	if base == "" {
-		base = "https://api.github.com"
+		base = defaultGitAPIBase(action.Repo)
 	}
 	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, action.Number)
 }

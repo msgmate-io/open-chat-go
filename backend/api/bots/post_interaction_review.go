@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"strings"
 )
@@ -127,46 +128,62 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 }
 
 // reviewsEndpoint renders the review collection endpoint of one pull request.
+// The REST base is derived from the repository target (ci#1207), so a Forgejo
+// host-qualified slug such as `git.msgmate.io/msgmate-io/open-chat-go-ci` lands
+// on `https://git.msgmate.io/api/v1/repos/.../pulls/{n}/reviews` instead of
+// being rebased onto the GitHub API host.
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	slug, _ := normalizeRepoTarget(repo)
 	if base == "" {
-		base = "https://api.github.com"
+		base = defaultGitAPIBase(repo)
 	}
-	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
+	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, slug, number)
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL: a REST URL of any supported provider is used as-is, a web URL is
+// rebased onto that host's REST root.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if isGitAPIURL(trimmed) {
 		return trimmed + "/reviews"
 	}
+	repo, host := normalizeRepoTarget(repoFromPullURL(trimmed))
+	if repo == "" {
+		return ""
+	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
-	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if base == "" {
+		base = defaultGitAPIBase(host + "/" + repo)
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// repoFromPullURL extracts owner/repo from a web pull request URL of any
+// supported provider (GitHub or Forgejo/Gitea). The host segment is returned as
+// part of the target so the caller can pick the matching REST root; see
+// normalizeRepoTarget.
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
+	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
+	parsed, err := neturl.Parse(trimmed)
+	if err != nil || parsed == nil || parsed.Hostname() == "" {
 		return ""
 	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
+	path := strings.Trim(parsed.EscapedPath(), "/")
+	// Drop a REST prefix so API and web forms reduce to the same segments.
+	for _, prefix := range []string{"api/v1/repos/", "repos/"} {
+		path = strings.TrimPrefix(path, prefix)
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
 		return ""
 	}
-	return parts[0] + "/" + parts[1]
+	host := strings.ToLower(parsed.Hostname())
+	if host == "api.github.com" {
+		host = "github.com"
+	}
+	return host + "/" + parts[0] + "/" + parts[1]
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL
