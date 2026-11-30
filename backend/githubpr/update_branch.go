@@ -23,6 +23,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"backend/githublinks"
 )
 
 const (
@@ -187,6 +189,12 @@ func (c *Client) baseURL() string {
 		if base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/"); base != "" {
 			return base
 		}
+	}
+	// ci#1207: fall back to the forge configured for the deployment (github.com
+	// by default, git.msgmate.io/api/v1 for the self-hosted Forgejo) instead of
+	// pinning the public GitHub API host.
+	if forge := githublinks.ForgeFromEnv(); strings.TrimSpace(forge.APIBase) != "" {
+		return strings.TrimRight(forge.APIBase, "/")
 	}
 	return DefaultBaseURL
 }

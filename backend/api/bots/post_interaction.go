@@ -344,7 +344,10 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		// ci#1207: default to the configured forge (github.com, or
+		// git.msgmate.io/api/v1 when the deployment runs on the self-hosted
+		// Forgejo) instead of hardcoding the GitHub API host.
+		base = githublinks.ForgeFromEnv().APIBase
 	}
 	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, action.Number)
 }
@@ -526,14 +529,15 @@ func titleCarriesWipMarker(title, marker string) bool {
 	return strings.Contains(strings.ToLower(title), strings.ToLower(marker))
 }
 
-// planImplementationGitHubAPIBase is the GitHub API host used to resolve an
-// issue title; OPEN_CHAT_GITHUB_API_BASE overrides it (tests point it at a local
-// server).
+// planImplementationGitHubAPIBase is the forge API host used to resolve an issue
+// title. OPEN_CHAT_GITHUB_API_BASE overrides it (tests point it at a local
+// server), otherwise the forge configured for the deployment applies - GitHub by
+// default, git.msgmate.io/api/v1 on the self-hosted Forgejo (ci#1207).
 func planImplementationGitHubAPIBase() string {
 	if base := strings.TrimRight(strings.TrimSpace(os.Getenv(planImplementationGitHubAPIBaseEnv)), "/"); base != "" {
 		return base
 	}
-	return "https://api.github.com"
+	return githublinks.ForgeFromEnv().APIBase
 }
 
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
@@ -547,8 +551,10 @@ func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (stri
 	return fetchIssueTitleTo(planImplementationGitHubAPIBase(), token, repo, action.Number)
 }
 
-// fetchIssueTitleTo GETs an issue's title from the GitHub API. The apiBase
-// parameter lets tests point the lookup at a local server.
+// fetchIssueTitleTo GETs an issue's title from the forge API. The apiBase
+// parameter lets tests point the lookup at a local server; an empty value falls
+// back to the configured forge (GitHub by default, git.msgmate.io/api/v1 on the
+// self-hosted Forgejo, ci#1207).
 func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) {
 	repo = strings.Trim(strings.TrimSpace(repo), "/")
 	if repo == "" || number <= 0 {
@@ -556,7 +562,7 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	}
 	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = githublinks.ForgeFromEnv().APIBase
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/issues/%d", base, repo, number)
 	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
@@ -634,7 +640,9 @@ func buildPlanImplementationPrompt(action postActionPlanAutoImplement, replyText
 		fmt.Fprintf(&b, "- Issue/PR number: %d\n", action.Number)
 	}
 	if action.Issue != nil && strings.TrimSpace(*action.Issue) != "" {
-		fmt.Fprintf(&b, "- Issue/PR URL: %s\n", githublinks.HumanURL(*action.Issue))
+		// ci#1207: normalize for the configured forge (github.com by default,
+		// git.msgmate.io when the deployment runs against the self-hosted Forgejo).
+		fmt.Fprintf(&b, "- Issue/PR URL: %s\n", githublinks.HumanURLEnv(*action.Issue))
 	}
 	b.WriteString("\nPlan (verbatim):\n```\n")
 	b.WriteString(strings.TrimSpace(replyText))

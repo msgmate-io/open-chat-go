@@ -383,7 +383,7 @@ func interactionRepoContext(db *gorm.DB, chat database.Chat) (string, int, strin
 					number = typed
 				}
 				if strings.TrimSpace(repo) != "" || strings.TrimSpace(subjectURL) != "" {
-					return strings.TrimSpace(repo), number, githublinks.HumanURL(subjectURL)
+					return strings.TrimSpace(repo), number, githublinks.HumanURLEnv(subjectURL)
 				}
 			}
 		}

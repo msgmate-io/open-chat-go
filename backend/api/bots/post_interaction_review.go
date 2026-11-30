@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -127,36 +129,56 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 }
 
 // reviewsEndpoint renders the review collection endpoint of one pull request.
+// An empty apiBase resolves to the forge configured in the environment
+// (github.com by default, git.msgmate.io for the self-hosted Forgejo - ci#1207).
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = githublinks.ForgeFromEnv().APIBase
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL: an API URL of the configured forge is used as-is, a web URL is
+// rebased onto that forge's API host.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if isForgeAPIResourceURL(trimmed) {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	if base == "" {
+		base = githublinks.ForgeFromEnv().APIBase
+	}
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// isForgeAPIResourceURL reports whether rawURL already is a REST API URL of a
+// forge resource (the GitHub form `.../repos/...` or the Forgejo form
+// `.../api/v1/repos/...`), in which case it can be used as an endpoint as-is.
+func isForgeAPIResourceURL(rawURL string) bool {
+	if !strings.Contains(rawURL, "/repos/") {
+		return false
+	}
+	if strings.Contains(rawURL, "api.github.com/repos/") {
+		return true
+	}
+	return strings.Contains(rawURL, githublinks.ForgejoAPIPathSuffix+"/repos/")
+}
+
+// repoFromPullURL extracts owner/repo from a forge pull request URL: the GitHub
+// web form (github.com/{owner}/{repo}/pull/{n}) as well as the Forgejo web and
+// API forms (git.msgmate.io/{owner}/{repo}/... and
+// git.msgmate.io/api/v1/repos/{owner}/{repo}/...), ci#1207.
 func repoFromPullURL(rawURL string) string {
+	if repo := githublinks.ForgeFromEnv().RepoFromURL(rawURL); repo != "" {
+		return repo
+	}
 	marker := "github.com/"
 	idx := strings.Index(rawURL, marker)
 	if idx < 0 {
