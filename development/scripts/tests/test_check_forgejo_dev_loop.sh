@@ -44,7 +44,8 @@ make_fixture() {
     "$root/backend/githubpr" "$root/backend/sandboxpool" \
     "$root/backend/sandboxsession" "$root/backend/api/bots" \
     "$root/backend/agentdefaults" \
-    "$root/backend/api/msgmate/tools"
+    "$root/backend/api/msgmate/tools" \
+    "$root/backend/uxtesting"
   cp "$SCRIPT" "$root/development/scripts/check_forgejo_dev_loop.sh"
 
   cat >"$root/backend/githublinks/githublinks.go" <<'GO'
@@ -113,6 +114,11 @@ package agentdefaults
 
 var _ = githublinks.WebBase()
 GO
+    cat >"$root/backend/uxtesting/uxtesting.go" <<'GO'
+package uxtesting
+
+var _ = githublinks.WebBase()
+GO
     cat >"$root/docker-compose.ci.yaml" <<'YAML'
 services:
   backend:
@@ -124,6 +130,7 @@ YAML
   else
     printf '# Development\n\nNo tracker overrides documented.\n' >"$root/DEVELOPMENT.md"
     echo 'package agentdefaults' >"$root/backend/agentdefaults/taskrepo.go"
+    echo 'package uxtesting' >"$root/backend/uxtesting/uxtesting.go"
     printf 'services:\n  backend:\n    environment:\n      OPEN_CHAT_CONFIG: x\n' \
       >"$root/docker-compose.ci.yaml"
     cp "$root/docker-compose.ci.yaml" "$root/docker-compose.yaml"
@@ -194,7 +201,19 @@ if SKIP_GO_TESTS=1 bash "$workdir/noenv/development/scripts/check_forgejo_dev_lo
   fail "a deployment that drops OPEN_CHAT_GIT_API_BASE must fail the gate"
 fi
 
-# 7. The gate itself must pass on this repository (documentation + wiring).
+# 7. A UX testing agent that hardcodes github.com in its thread URL must fail.
+make_fixture "$workdir/noux" complete
+echo 'package uxtesting' >"$workdir/noux/backend/uxtesting/uxtesting.go"
+if out="$(SKIP_GO_TESTS=1 bash "$workdir/noux/development/scripts/check_forgejo_dev_loop.sh" 2>&1)"; then
+  fail "a UX testing thread URL that hardcodes github.com must fail the gate"
+else
+  case "$out" in
+    *'FAIL  UX testing thread URL uses the configured git host'*) ;;
+    *) fail "the gate must name the UX testing thread URL (got: $(printf '%s' "$out" | tail -5))" ;;
+  esac
+fi
+
+# 8. The gate itself must pass on this repository (documentation + wiring).
 if ! out="$(SKIP_GO_TESTS=1 bash "$SCRIPT" 2>&1)"; then
   fail "the gate must pass on this repository: $(printf '%s' "$out" | grep '^FAIL' | head -5)"
 fi

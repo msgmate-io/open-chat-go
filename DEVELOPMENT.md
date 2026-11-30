@@ -83,6 +83,10 @@ What honours them today:
   `open-chat-go-ci` ticket reconciles to
   `https://git.msgmate.io/msgmate-io/open-chat-go-ci` instead of a github.com
   checkout that does not exist. A pin that already names a host keeps it.
+- The UX testing agent (`backend/uxtesting`, ci#1051) renders the thread it
+  reports into from `githublinks.WebBase()`, so its recording is linked and
+  posted to the `git.msgmate.io` pull request/issue rather than a github.com
+  URL that does not exist on a self-hosted deployment.
 - Both compose files forward `OPEN_CHAT_GIT_API_BASE`/`OPEN_CHAT_GIT_WEB_BASE`
   into the backend container, so a deployment pins the host through its env
   file rather than by patching the compose file.
