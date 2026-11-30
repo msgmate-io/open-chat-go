@@ -44,6 +44,31 @@ func TestHumanURL(t *testing.T) {
 			want: "https://github.com/acme/widgets/issues/7",
 		},
 		{
+			name: "forgejo issue api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo pull api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go/pulls/1240",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go/pulls/1240",
+		},
+		{
+			name: "forgejo api url with port keeps the host",
+			in:   "https://git.example.com:3000/api/v1/repos/acme/widgets/issues/7",
+			want: "https://git.example.com:3000/acme/widgets/issues/7",
+		},
+		{
+			name: "forgejo human url is left untouched",
+			in:   "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo api path without repository is left untouched",
+			in:   "https://git.msgmate.io/api/v1/repos/",
+			want: "https://git.msgmate.io/api/v1/repos/",
+		},
+		{
 			name: "unrelated host is left untouched",
 			in:   "https://example.com/repos/acme/widgets/issues/7",
 			want: "https://example.com/repos/acme/widgets/issues/7",
