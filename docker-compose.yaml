@@ -38,6 +38,14 @@ services:
     environment:
       DEEPINFRA_API_KEY: ${DEEPINFRA_API_KEY}
       OPEN_CHAT_CONFIG: ${OPEN_CHAT_CONFIG:-}
+      # ci#1207: git forge the automatic development loop drives (empty => public
+      # GitHub). Forwarded so a local run against the git.msgmate.io tracker sets
+      # it in .env instead of patching this file.
+      OPEN_CHAT_GIT_PROVIDER: ${OPEN_CHAT_GIT_PROVIDER:-}
+      OPEN_CHAT_GIT_API_BASE: ${OPEN_CHAT_GIT_API_BASE:-}
+      OPEN_CHAT_GIT_WEB_BASE: ${OPEN_CHAT_GIT_WEB_BASE:-}
+      OPEN_CHAT_GIT_FORGEJO_OWNERS: ${OPEN_CHAT_GIT_FORGEJO_OWNERS:-}
+      OPEN_CHAT_GIT_FORGEJO_TOKEN: ${OPEN_CHAT_GIT_FORGEJO_TOKEN:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       IONOS_API_KEY: ${IONOS_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
