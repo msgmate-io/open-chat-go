@@ -84,6 +84,14 @@ echo '== sandbox can reach the tracker =='
 require_grep 'GitHosts\(\)' "backend/sandboxpool/egress.go" "egress gate allows the configured git host"
 require_grep 'GitHosts\(\)' "backend/sandboxsession/netns.go" "sandbox netns allows the configured git host"
 
+echo '== task-repo pins follow the configured host =='
+require_grep 'githublinks\.WebBase\(\)' "backend/agentdefaults/taskrepo.go" "bare-spec pin default uses the configured git host"
+
+echo '== deployment forwards the host levers =='
+require_grep "$API_BASE_ENV" "docker-compose.ci.yaml" "ci deployment forwards $API_BASE_ENV"
+require_grep "$WEB_BASE_ENV" "docker-compose.ci.yaml" "ci deployment forwards $WEB_BASE_ENV"
+require_grep "$API_BASE_ENV" "docker-compose.yaml" "local compose forwards $API_BASE_ENV"
+
 echo '== operator documentation =='
 require_grep "$API_BASE_ENV" "DEVELOPMENT.md" "DEVELOPMENT.md documents $API_BASE_ENV"
 require_grep "$WEB_BASE_ENV" "DEVELOPMENT.md" "DEVELOPMENT.md documents $WEB_BASE_ENV"
@@ -94,8 +102,8 @@ if [ "${SKIP_GO_TESTS:-0}" != "1" ]; then
     fail 'go toolchain not found (set SKIP_GO_TESTS=1 to run wiring checks only)'
   else
     if (cd "$BACKEND_DIR" && go test -count=1 \
-        ./githublinks/ ./githubpr/ ./sandboxpool/ ./sandboxsession/); then
-      ok 'githublinks/githubpr/sandboxpool/sandboxsession tests pass'
+        ./githublinks/ ./githubpr/ ./agentdefaults/ ./sandboxpool/ ./sandboxsession/); then
+      ok 'githublinks/githubpr/agentdefaults/sandboxpool/sandboxsession tests pass'
     else
       fail 'targeted unit tests failed'
     fi

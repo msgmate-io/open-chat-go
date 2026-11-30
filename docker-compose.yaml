@@ -38,6 +38,11 @@ services:
     environment:
       DEEPINFRA_API_KEY: ${DEEPINFRA_API_KEY}
       OPEN_CHAT_CONFIG: ${OPEN_CHAT_CONFIG:-}
+      # ci#1207: git host the automatic development loop drives (empty => public
+      # GitHub). Forwarded so a local run against the Forgejo tracker sets it in
+      # .env instead of patching the compose file.
+      OPEN_CHAT_GIT_API_BASE: ${OPEN_CHAT_GIT_API_BASE:-}
+      OPEN_CHAT_GIT_WEB_BASE: ${OPEN_CHAT_GIT_WEB_BASE:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       IONOS_API_KEY: ${IONOS_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}

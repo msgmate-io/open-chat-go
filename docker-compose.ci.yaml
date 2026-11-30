@@ -21,6 +21,14 @@ services:
       ANTHROPIC_API_HOST: ${ANTHROPIC_API_HOST}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPEN_CHAT_CONFIG: ${OPEN_CHAT_CONFIG:-}
+      # ci#1207: the automatic development loop writes to, and links back from,
+      # the git host named here. Empty => public GitHub (unchanged). A Forgejo
+      # deployment sets these to https://git.msgmate.io/api/v1 and
+      # https://git.msgmate.io, which is what moves the loop onto the
+      # git.msgmate.io/msgmate-io/open-chat-go-ci tracker. Forward both so a run
+      # can pin the host instead of silently inheriting the GitHub default.
+      OPEN_CHAT_GIT_API_BASE: ${OPEN_CHAT_GIT_API_BASE:-}
+      OPEN_CHAT_GIT_WEB_BASE: ${OPEN_CHAT_GIT_WEB_BASE:-}
       # ci#645: keep the CI logs readable; set LOG_LEVEL=debug for full tracing.
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LOG_FORMAT: ${LOG_FORMAT:-text}

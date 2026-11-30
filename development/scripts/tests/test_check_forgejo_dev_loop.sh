@@ -43,6 +43,7 @@ make_fixture() {
   mkdir -p "$root/development/scripts" "$root/backend/githublinks" \
     "$root/backend/githubpr" "$root/backend/sandboxpool" \
     "$root/backend/sandboxsession" "$root/backend/api/bots" \
+    "$root/backend/agentdefaults" \
     "$root/backend/api/msgmate/tools"
   cp "$SCRIPT" "$root/development/scripts/check_forgejo_dev_loop.sh"
 
@@ -107,8 +108,25 @@ GO
 `OPEN_CHAT_GIT_API_BASE` and `OPEN_CHAT_GIT_WEB_BASE` point the bot at a
 self-hosted tracker such as https://git.msgmate.io.
 MD
+    cat >"$root/backend/agentdefaults/taskrepo.go" <<'GO'
+package agentdefaults
+
+var _ = githublinks.WebBase()
+GO
+    cat >"$root/docker-compose.ci.yaml" <<'YAML'
+services:
+  backend:
+    environment:
+      OPEN_CHAT_GIT_API_BASE: ${OPEN_CHAT_GIT_API_BASE:-}
+      OPEN_CHAT_GIT_WEB_BASE: ${OPEN_CHAT_GIT_WEB_BASE:-}
+YAML
+    cp "$root/docker-compose.ci.yaml" "$root/docker-compose.yaml"
   else
     printf '# Development\n\nNo tracker overrides documented.\n' >"$root/DEVELOPMENT.md"
+    echo 'package agentdefaults' >"$root/backend/agentdefaults/taskrepo.go"
+    printf 'services:\n  backend:\n    environment:\n      OPEN_CHAT_CONFIG: x\n' \
+      >"$root/docker-compose.ci.yaml"
+    cp "$root/docker-compose.ci.yaml" "$root/docker-compose.yaml"
   fi
 }
 
@@ -156,7 +174,27 @@ if SKIP_GO_TESTS=1 bash "$workdir/nodocs/development/scripts/check_forgejo_dev_l
   fail "undocumented tracker overrides must fail the gate"
 fi
 
-# 5. The gate itself must pass on this repository (documentation + wiring).
+# 5. A task-repo pin default that ignores the configured host must fail the gate.
+make_fixture "$workdir/nopin" complete
+echo 'package agentdefaults' >"$workdir/nopin/backend/agentdefaults/taskrepo.go"
+if out="$(SKIP_GO_TESTS=1 bash "$workdir/nopin/development/scripts/check_forgejo_dev_loop.sh" 2>&1)"; then
+  fail "a bare-slug pin default that hardcodes github.com must fail the gate"
+else
+  case "$out" in
+    *'FAIL  bare-spec pin default uses the configured git host'*) ;;
+    *) fail "the gate must name the task-repo pin default (got: $(printf '%s' "$out" | tail -5))" ;;
+  esac
+fi
+
+# 6. A deployment that does not forward the host levers must fail the gate.
+make_fixture "$workdir/noenv" complete
+printf 'services:\n  backend:\n    environment:\n      OPEN_CHAT_CONFIG: x\n' \
+  >"$workdir/noenv/docker-compose.ci.yaml"
+if SKIP_GO_TESTS=1 bash "$workdir/noenv/development/scripts/check_forgejo_dev_loop.sh" >/dev/null 2>&1; then
+  fail "a deployment that drops OPEN_CHAT_GIT_API_BASE must fail the gate"
+fi
+
+# 7. The gate itself must pass on this repository (documentation + wiring).
 if ! out="$(SKIP_GO_TESTS=1 bash "$SCRIPT" 2>&1)"; then
   fail "the gate must pass on this repository: $(printf '%s' "$out" | grep '^FAIL' | head -5)"
 fi

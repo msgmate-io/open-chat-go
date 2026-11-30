@@ -3,6 +3,8 @@ package agentdefaults
 import (
 	"fmt"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // Task-repo reconciliation (ci#687, surfaced by the native-coder self-check
@@ -126,24 +128,35 @@ func pinnedWorkspaceRepo(config map[string]interface{}) string {
 // RepoPrefix returns the URL prefix (scheme+host, or the scp-like `git@host:`)
 // a repository reference was written with, so a rewritten pin keeps the host it
 // was configured with instead of being forced onto github.com. A bare
-// `owner/name` slug has no host, and defaults to https://github.com/.
+// `owner/name` slug has no host, and defaults to the configured git host
+// (https://github.com unless OPEN_CHAT_GIT_API_BASE/OPEN_CHAT_GIT_WEB_BASE point
+// the development loop at a self-hosted tracker, ci#1207) - otherwise a
+// reconciled pin would hand the sandbox a github.com checkout for a repo that
+// only exists on git.msgmate.io.
 func RepoPrefix(reference string) string {
 	trimmed := strings.TrimSpace(reference)
 	if trimmed == "" {
-		return "https://github.com/"
+		return defaultRepoPrefix()
 	}
 	if idx := strings.Index(trimmed, "://"); idx >= 0 {
 		rest := trimmed[idx+3:]
 		slash := strings.Index(rest, "/")
 		if slash < 0 {
-			return "https://github.com/"
+			return defaultRepoPrefix()
 		}
 		return trimmed[:idx+3] + rest[:slash] + "/"
 	}
 	if colon := strings.Index(trimmed, ":"); colon >= 0 && !strings.Contains(trimmed[:colon], "/") {
 		return trimmed[:colon+1]
 	}
-	return "https://github.com/"
+	return defaultRepoPrefix()
+}
+
+// defaultRepoPrefix is the host prefix a bare `owner/name` reference is pinned
+// with: the configured git host, so the automatic development loop stays on the
+// tracker the deployment actually uses (ci#1207).
+func defaultRepoPrefix() string {
+	return strings.TrimRight(githublinks.WebBase(), "/") + "/"
 }
 
 // ReconcileTaskRepo rewrites a *stored* workspace pin that contradicts the task

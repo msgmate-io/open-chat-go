@@ -303,3 +303,27 @@ func TestReconcileTaskRepoKeepsConfiguredHost(t *testing.T) {
 		})
 	}
 }
+
+// ci#1207: a bare `owner/name` dispatch tag is pinned on the *configured* git
+// host, not on github.com. Otherwise the automatic development loop would point
+// the sandbox at a github.com checkout for a repository that only exists on the
+// self-hosted tracker (git.msgmate.io/msgmate-io/open-chat-go-ci).
+func TestReconcileTaskRepoDefaultsToConfiguredGitHost(t *testing.T) {
+	t.Setenv("OPEN_CHAT_GIT_API_BASE", "https://git.msgmate.io/api/v1")
+	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", "")
+
+	taskTags := []string{"repo:msgmate-io/open-chat-go-ci"}
+	config := storedPinnedConfig("msgmate-io/msgmate-coder-mcp")
+	want := "https://git.msgmate.io/msgmate-io/open-chat-go-ci"
+	if got := pinnedRepoOf(t, ReconcileTaskRepo(config, taskTags, nil)); got != want {
+		t.Fatalf("rewritten pin = %q, want %q", got, want)
+	}
+
+	// An explicit host in the stored pin still wins over the deployment default,
+	// so a deliberate cross-host selection is never rewritten.
+	explicit := storedPinnedConfig("https://github.com/msgmate-io/msgmate-coder-mcp")
+	want = "https://github.com/msgmate-io/open-chat-go-ci"
+	if got := pinnedRepoOf(t, ReconcileTaskRepo(explicit, taskTags, nil)); got != want {
+		t.Fatalf("explicit host pin = %q, want %q", got, want)
+	}
+}

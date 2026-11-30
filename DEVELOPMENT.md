@@ -78,6 +78,14 @@ What honours them today:
   reach the host for git-over-HTTPS, the REST API and the web UI without a
   per-host override. With neither variable set the list stays public GitHub, so
   the hosted default is unchanged.
+- Task-repo pins (`backend/agentdefaults.ReconcileTaskRepo`) resolve a bare
+  `repo:<owner/name>` dispatch tag against the configured web base, so an
+  `open-chat-go-ci` ticket reconciles to
+  `https://git.msgmate.io/msgmate-io/open-chat-go-ci` instead of a github.com
+  checkout that does not exist. A pin that already names a host keeps it.
+- Both compose files forward `OPEN_CHAT_GIT_API_BASE`/`OPEN_CHAT_GIT_WEB_BASE`
+  into the backend container, so a deployment pins the host through its env
+  file rather than by patching the compose file.
 
 Sanity check after setting the variables:
 
