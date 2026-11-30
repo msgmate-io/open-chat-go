@@ -78,6 +78,24 @@ so a sandbox that can clone and push to the ci repository is not reported as a
 broken network boundary. When a trigger message relays a Forgejo API URL,
 `githublinks` rewrites it to the browsable `https://git.msgmate.io/...` form.
 
+An unreachable forge does not fail the loop loudly - it just stops making
+progress - so check reachability before hunting for a deeper cause:
+
+```bash
+development/scripts/check_forgejo_loop_readiness.sh        # READY/exit 0, MISS/exit 1
+```
+
+The probe prints `READY` (exit `0`) when the forge answers `/api/v1` and names
+the `msgmate-io/open-chat-go-ci` tracker, `MISS` (exit `1`) with the reason when
+the host is unreachable, the base URL is not a Forgejo or the request is
+rejected, and exits `2` on usage errors. It is deliberately credential-free, so
+it cannot leak a token; its guard is
+`development/scripts/tests/test_forgejo_loop_readiness.sh`, which runs
+hermetically against a local forge stand-in in PR CI. The same host is what the
+pool egress gate script probes (`development/scripts/sandbox-pool-egress-gate.sh`
+`DEFAULT_TARGETS`), pinned to `sandboxpool.DefaultEgressTargets` by
+`backend/sandboxpool/egress_test.go`.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
