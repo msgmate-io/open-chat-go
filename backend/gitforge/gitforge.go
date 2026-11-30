@@ -14,8 +14,11 @@
 //  1. a full URL is routed by its host (git.msgmate.io -> forgejo,
 //     github.com/api.github.com -> github);
 //  2. otherwise OPEN_CHAT_GIT_FORGEJO_OWNERS decides: a bare `owner/name` whose
-//     owner is listed (comma separated, case-insensitive, default
-//     `open-chat,msgmate-io`) resolves to Forgejo, everything else to GitHub;
+//     owner is listed (comma separated, case-insensitive, default `open-chat`)
+//     resolves to Forgejo, everything else to GitHub. The ci.msgmate.io
+//     deployment lists the tracker owner (`msgmate-io`) here, because a bare
+//     `owner/name` alone cannot tell the GitHub mirror and the Forgejo tracker
+//     apart; an explicit `provider` on the action always wins;
 //  3. the legacy per-host overrides (OPEN_CHAT_GIT_FORGEJO_BASE_URL,
 //     OPEN_CHAT_GIT_FORGEJO_API_BASE, OPEN_CHAT_GITHUB_API_BASE) still win over
 //     the built-in defaults, so a single-forge deployment is unchanged.
@@ -41,7 +44,7 @@ const (
 	defaultForgejoAPIBase = "https://git.msgmate.io/api/v1"
 	defaultGitHubWebBase  = "https://github.com"
 	defaultGitHubAPIBase  = "https://api.github.com"
-	defaultForgejoOwners  = "open-chat,msgmate-io"
+	defaultForgejoOwners  = "open-chat"
 
 	// EnvForgejoBaseURL overrides the browsable Forgejo base (default
 	// https://git.msgmate.io).
@@ -53,9 +56,8 @@ const (
 	// https://api.github.com); tests point it at a local server.
 	EnvGitHubAPIBase = "OPEN_CHAT_GITHUB_API_BASE"
 	// EnvForgejoOwners is the comma separated owner list routed to Forgejo when
-	// a bare `owner/name` reference is resolved (default `open-chat,msgmate-io`,
-	// which covers both the `open-chat-go-ci`-style owner and the
-	// `msgmate-io/open-chat-go-ci` spelling).
+	// a bare `owner/name` reference is resolved (default `open-chat`); the
+	// ci.msgmate.io deployment sets it to `msgmate-io` for the ci tracker.
 	EnvForgejoOwners = "OPEN_CHAT_GIT_FORGEJO_OWNERS"
 	// EnvForgejoToken is the credential variable used for Forgejo writes.
 	EnvForgejoToken = "OPEN_CHAT_GIT_FORGEJO_TOKEN"
@@ -182,7 +184,10 @@ func TokenEnvVars(provider string) []string {
 // deployments: pass the server host (for example from `github.server_url`) when
 // it is known, empty otherwise.
 func Resolve(repo string, number int, hostHint string) Reference {
-	owner, name, host := splitRepoRef(repo)
+	owner, name, host, parsedNumber := splitRepoRef(repo)
+	if number <= 0 {
+		number = parsedNumber
+	}
 	forge := forgeForHost(host)
 	if forge == nil {
 		forge = forgeForOwner(owner)
@@ -254,26 +259,29 @@ func forgeForOwner(owner string) *Forge {
 	return nil
 }
 
-// splitRepoRef extracts owner, repository and host from `owner/name`, a
-// repository URL or Forgejo/GitHub API URLs of repositories and tickets.
-func splitRepoRef(raw string) (owner, name, host string) {
+// splitRepoRef extracts owner, repository, host and ticket number from
+// `owner/name`, a repository/ticket URL or the Forgejo (`/api/v1/repos/...`)
+// and GitHub (`/repos/...`) REST shapes of both.
+func splitRepoRef(raw string) (owner, name, host string, number int) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", "", ""
+		return "", "", "", 0
 	}
-	isURL := strings.Contains(trimmed, "://")
-	if !isURL {
+	if !strings.Contains(trimmed, "://") {
 		// Bare `owner/name`, `owner/name/issues/1` or `name` forms.
-		trimmed = strings.Trim(trimmed, "/")
-		parts := strings.Split(trimmed, "/")
-		if len(parts) == 1 {
-			return "", parts[0], ""
+		parts := strings.Split(strings.Trim(trimmed, "/"), "/")
+		switch len(parts) {
+		case 1:
+			return "", parts[0], "", 0
+		case 2:
+			return parts[0], parts[1], "", 0
+		default:
+			return parts[0], parts[1], "", issueNumberFromPath(parts[2:])
 		}
-		return parts[0], parts[1], ""
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed == nil {
-		return "", "", ""
+		return "", "", "", 0
 	}
 	host = parsed.Hostname()
 	path := strings.Trim(parsed.EscapedPath(), "/")
@@ -283,9 +291,25 @@ func splitRepoRef(raw string) (owner, name, host string) {
 	path = strings.TrimPrefix(path, "repos/")
 	parts := strings.Split(path, "/")
 	if len(parts) < 2 {
-		return "", "", host
+		return "", "", host, 0
 	}
-	return parts[0], parts[1], host
+	return parts[0], parts[1], host, issueNumberFromPath(parts[2:])
+}
+
+// issueNumberFromPath returns the ticket number of the `/issues/{n}` (or
+// `/pulls/{n}`) tail of a path, 0 when the path carries none.
+func issueNumberFromPath(rest []string) int {
+	for i := 0; i+1 < len(rest); i++ {
+		if rest[i] != "issues" && rest[i] != "pulls" {
+			continue
+		}
+		n, err := strconv.Atoi(rest[i+1])
+		if err != nil || n <= 0 {
+			return 0
+		}
+		return n
+	}
+	return 0
 }
 
 func hostOf(raw string) string {

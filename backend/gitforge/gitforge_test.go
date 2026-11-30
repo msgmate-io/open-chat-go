@@ -22,12 +22,13 @@ func clearForgeEnv(t *testing.T) {
 // the owner defaults say.
 func TestResolveRoutesTheForgejoTrackerByURL(t *testing.T) {
 	clearForgeEnv(t)
+	t.Setenv(EnvForgejoOwners, "open-chat,msgmate-io")
 	cases := []struct {
 		name string
 		repo string
 		want string
 	}{
-		{"bare slug by owner", "msgmate-io/open-chat-go-ci", ProviderForgejo},
+		{"bare slug by configured owner", "msgmate-io/open-chat-go-ci", ProviderForgejo},
 		{"web url", "https://git.msgmate.io/msgmate-io/open-chat-go-ci", ProviderForgejo},
 		{"web issue url", "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207", ProviderForgejo},
 		{"rest issue url", "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207", ProviderForgejo},
