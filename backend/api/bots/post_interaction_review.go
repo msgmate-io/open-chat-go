@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -103,9 +105,14 @@ func decodePostActionPullRequestReview(raw map[string]interface{}) (postActionPu
 
 // reviewTargetEndpoint derives the review collection endpoint of a review
 // action. An explicit `pull_url` wins; otherwise repo+number is used. A non-empty
-// apiBase overrides the public GitHub API host (used by tests).
+// apiBase overrides the forge API host (used by tests); otherwise the host of
+// the pull request URL decides, so a pull request on the self-hosted
+// git.msgmate.io forge is not addressed on api.github.com (open-chat-go-ci#1207).
 func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	if base == "" && action.Pull != nil {
+		base = githublinks.APIBaseForURL(*action.Pull)
+	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if repo != "" && !strings.Contains(repo, "/") && strings.TrimSpace(action.Org) != "" {
 		// The dispatch pins a separate `org` field next to a bare repo name;
@@ -130,43 +137,28 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = githublinks.APIBase("")
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL: an API URL is used as-is, a web URL is rebased onto the API host
+// of the forge that serves it.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if githublinks.IsAPIURL(trimmed) {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
-	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if base == "" {
+		base = githublinks.APIBaseForURL(trimmed)
+	}
+	repo := githublinks.RepoSlugFromURL(trimmed)
+	if repo == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
-}
-
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
-func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
-		return ""
-	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[0] + "/" + parts[1]
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL

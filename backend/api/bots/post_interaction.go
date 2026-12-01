@@ -328,8 +328,10 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 }
 
 // commentTargetEndpoint derives the comment collection endpoint of a github
-// comment action. An explicit `issue_url` wins; otherwise repo+number is used.
-// A non-empty apiBase overrides the public GitHub API host (used by tests).
+// comment action. An explicit `issue_url` wins — it may be a web URL, a GitHub
+// API URL or a self-hosted forge API URL (open-chat-go-ci#1207); otherwise
+// repo+number is used. A non-empty apiBase overrides the derived forge API host
+// (used by tests).
 func commentTargetEndpoint(action postActionGithubComment, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	issue := ""
@@ -337,6 +339,9 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 		issue = strings.TrimSpace(*action.Issue)
 	}
 	if issue != "" {
+		if endpoint, ok := githublinks.IssueCommentsAPIURL(issue); ok {
+			return endpoint
+		}
 		return strings.TrimSuffix(issue, "/") + "/comments"
 	}
 	if strings.TrimSpace(action.Repo) == "" || action.Number == 0 {
@@ -344,7 +349,7 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = githublinks.APIBase("")
 	}
 	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, action.Number)
 }
@@ -526,14 +531,21 @@ func titleCarriesWipMarker(title, marker string) bool {
 	return strings.Contains(strings.ToLower(title), strings.ToLower(marker))
 }
 
-// planImplementationGitHubAPIBase is the GitHub API host used to resolve an
+// planImplementationGitHubAPIBase is the forge API host used to resolve an
 // issue title; OPEN_CHAT_GITHUB_API_BASE overrides it (tests point it at a local
-// server).
-func planImplementationGitHubAPIBase() string {
+// server) and otherwise the host of the triggering issue URL decides, so a
+// ticket on the self-hosted git.msgmate.io tracker is fetched from *its* API and
+// not from api.github.com (open-chat-go-ci#1207).
+func planImplementationGitHubAPIBase(action postActionPlanAutoImplement) string {
 	if base := strings.TrimRight(strings.TrimSpace(os.Getenv(planImplementationGitHubAPIBaseEnv)), "/"); base != "" {
 		return base
 	}
-	return "https://api.github.com"
+	if action.Issue != nil {
+		if base := githublinks.APIBaseForURL(*action.Issue); base != "" {
+			return base
+		}
+	}
+	return githublinks.APIBase("")
 }
 
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
@@ -544,7 +556,11 @@ func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (stri
 		return "", fmt.Errorf("%s is not configured", postGithubTokenEnv)
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
-	return fetchIssueTitleTo(planImplementationGitHubAPIBase(), token, repo, action.Number)
+	if repo == "" && action.Issue != nil {
+		// A self-hosted tracker dispatch may pin only the issue URL.
+		repo = githublinks.RepoSlugFromURL(*action.Issue)
+	}
+	return fetchIssueTitleTo(planImplementationGitHubAPIBase(action), token, repo, action.Number)
 }
 
 // fetchIssueTitleTo GETs an issue's title from the GitHub API. The apiBase
