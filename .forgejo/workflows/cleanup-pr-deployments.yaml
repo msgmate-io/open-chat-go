@@ -5,6 +5,11 @@ on:
     types:
       - closed
 
+concurrency:
+  # Cleanups for the same PR are idempotent; keep only the newest (ci#1207).
+  group: cleanup-pr-deployments-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   issues: write

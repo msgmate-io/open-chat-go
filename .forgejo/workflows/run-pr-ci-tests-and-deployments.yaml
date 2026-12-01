@@ -120,38 +120,42 @@ on:
       - main
 
 concurrency:
-  # Key pull-request runs by PR number *and* head SHA. A run that is parked
-  # waiting on a protected deployment environment is not cancelled by
-  # `cancel-in-progress` (GitHub does not cancel environment-gated runs), so a
-  # plain `pr-ci-<number>` group lets one stale, unapproved run block every
-  # later run for the same PR. Scoping to the head SHA lets a fresh push start
-  # immediately; the per-environment `pr-deploy-<number>` job concurrency still
-  # serialises/cancels the actual deploys.
+  # Key pull-request runs by PR number ALONE so a new push cancels every
+  # in-flight run of the same pull request (ci#1207).
   #
-  # The same reasoning applies to the post-merge flow: a stalled merged-deploy
-  # run guarded by a protected environment cannot be cancelled with
-  # `cancel-in-progress`, so keying merged runs only by `base.ref` let one stale
-  # merge block every later merge (`merged-deploy-main` starvation). Keying them
-  # by the merge commit lets a fresh merge start immediately;
-  # `cancel-superseded-merged-deployment` then cancels the stale run and the
-  # per-environment dispatch job concurrency serialises the actual deploys.
-  # ci#1080: a `push` run carries no `pull_request` payload, so it needs its own
-  # group key; without this arm every push to `dev` would collapse into the
-  # shape-invalid `pr-ci--` group and cancel the run that implements the hop.
-  # ci#1173: the arm is keyed by the pushed ref name, so a push to `main` gets
-  # its own `main-push-<after>` group and cannot cross-cancel the `dev-push-<after>`
-  # group. `dev` keeps the exact key it had before (`dev-push-<after>`), and a
-  # `main` push can never land in the `merged-deploy-*` group either: that group
-  # is only reachable from a `pull_request` payload, which a push run does not
-  # carry.
+  # This used to be keyed by `pr-<number>-<head.sha>` to work around GitHub not
+  # cancelling environment-gated runs: a stale run parked on a protected
+  # deployment would otherwise block every later run. On Forgejo that
+  # workaround backfires badly -- a new commit lands in a brand-new group, so
+  # nothing old is ever cancelled and every push adds a full parallel run.
+  # Observed: one commit produced 8 runs at 0s (push + pull_request arms of
+  # every workflow), and PR #4 accumulated 80 pending checks.
+  #
+  # The starvation risk it protected against is handled by cancelling the stale
+  # run explicitly (`cancel-superseded-merged-deployment`, and the
+  # `pr-deploy-<number>` per-environment job concurrency), which serialises the
+  # actual deploys without letting a dead run hold the group forever.
+  #
+  # The same reasoning applies to the post-merge flow: keying merged runs only
+  # by `base.ref` let one stale merge block every later merge, so they stay
+  # keyed by the merge commit.
+  # The `push` arm exists so the `dev` -> `main` hop and the `main` deploy are
+  # driven by branch state, not by who merged (ci#1080/#1173) -- removing it
+  # would regress that. It is keyed by ref NAME, not `event.after`: a
+  # SHA-keyed group puts every push in a brand-new group, so the previous push
+  # run is never cancelled and each commit stacks a full parallel run on top of
+  # its `pull_request` twin (ci#1207: one commit produced 8 runs at 0s).
+  # Keying by ref means the newest push supersedes the older push run; the
+  # `pull_request` arm is a separate group so the PR gate is never cancelled by
+  # a push run that carries no PR payload.
   group: >-
     ${{ github.event_name == 'workflow_dispatch'
         && format('manual-deploy-{0}', github.run_id)
         || github.event_name == 'push'
-        && format('{0}-push-{1}', github.ref_name, github.event.after)
+        && format('{0}-push', github.ref_name)
         || github.event.action == 'closed'
         && format('merged-deploy-{0}-{1}', github.event.pull_request.base.ref, github.event.pull_request.merge_commit_sha)
-        || format('pr-ci-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) }}
+        || format('pr-ci-{0}', github.event.pull_request.number) }}
   cancel-in-progress: true
 
 permissions:
@@ -964,19 +968,29 @@ jobs:
     name: Build Backend Image Once
     runs-on: ubuntu-latest
     needs: [run-pr-ci-tests-and-deployments]
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the whole job with "'runs-on' key not defined"). Gate on the
+    # dependency result here; the output test runs in `Evaluate job guard`.
     if: |
       always() &&
-      needs.run-pr-ci-tests-and-deployments.result == 'success' &&
-      (needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' ||
-       needs.run-pr-ci-tests-and-deployments.outputs.should_ai_test_mock != '' ||
-       needs.run-pr-ci-tests-and-deployments.outputs.should_ai_test_real != '' ||
-       needs.run-pr-ci-tests-and-deployments.outputs.should_e2e_test != '' ||
-       needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '')
+      needs.run-pr-ci-tests-and-deployments.result == 'success'
     outputs:
       image_url: ${{ steps.image.outputs.image_url }}
       image_digest: ${{ steps.build.outputs.digest }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        # ci#1207: the output-dependent half of the job condition, evaluated
+        # here because Forgejo cannot resolve `needs.*.outputs` at job level.
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' || needs.run-pr-ci-tests-and-deployments.outputs.should_ai_test_mock != '' || needs.run-pr-ci-tests-and-deployments.outputs.should_ai_test_real != '' || needs.run-pr-ci-tests-and-deployments.outputs.should_e2e_test != '' || needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -1003,6 +1017,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -1020,6 +1035,7 @@ jobs:
       # cache, so the cached copy is kept in $RUNNER_TEMP - outside
       # GITHUB_WORKSPACE - and copied in/out around the materialization step.
       - name: Cache integration checkouts
+        if: steps.guard.outputs.should_run == 'true'
         id: integrations-cache
         uses: actions/cache@v4
         with:
@@ -1029,6 +1045,7 @@ jobs:
             integrations-staged-${{ runner.os }}-
 
       - name: Seed integration checkouts from cache
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           CACHE_DIR="$RUNNER_TEMP/openchat-integrations"
@@ -1049,6 +1066,7 @@ jobs:
           chmod -R u+w clients/integrations .integrations 2>/dev/null || true
 
       - name: Materialize full integrations
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
@@ -1056,7 +1074,7 @@ jobs:
           "$BUILD_TOOLS" sync --frozen --profile full
 
       - name: Stage integration checkouts for the cache
-        if: always() && steps.integrations-cache.outputs.cache-hit != 'true'
+        if: always() && steps.guard.outputs.should_run == 'true' && steps.integrations-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           CACHE_DIR="$RUNNER_TEMP/openchat-integrations"
@@ -1074,6 +1092,7 @@ jobs:
           fi
 
       - name: Resolve image metadata
+        if: steps.guard.outputs.should_run == 'true'
         id: image
         run: |
           set -euo pipefail
@@ -1087,6 +1106,7 @@ jobs:
           echo "cache_ref=git.msgmate.io/${IMAGE_REPO}:buildcache-full" >> "$GITHUB_OUTPUT"
 
       - name: Login to GHCR
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
@@ -1104,6 +1124,7 @@ jobs:
       # in-workspace path (e.g. .ci-cache/go-build) would let that code poison the
       # default-branch cache. $RUNNER_TEMP is not under the checkout.
       - name: Restore Go build cache
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/open-chat-go-build-cache
@@ -1113,9 +1134,11 @@ jobs:
             docker-go-build-${{ runner.os }}-
 
       - name: Ensure Go build cache directory exists
+        if: steps.guard.outputs.should_run == 'true'
         run: mkdir -p "$RUNNER_TEMP/open-chat-go-build-cache"
 
       - name: Build and push backend image
+        if: steps.guard.outputs.should_run == 'true'
         id: build
         run: |
           set -euo pipefail
@@ -1131,6 +1154,7 @@ jobs:
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Print built image provenance
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           echo "Built image: ${{ steps.image.outputs.image_url }}"
@@ -1141,14 +1165,24 @@ jobs:
     runs-on: ubuntu-latest
     needs: [run-pr-ci-tests-and-deployments]
     continue-on-error: true
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      github.event_name == 'pull_request' &&
-      github.event.action != 'closed' &&
-      needs.run-pr-ci-tests-and-deployments.result == 'success' &&
-      needs.run-pr-ci-tests-and-deployments.outputs.should_test_core_only != ''
+      always() && github.event_name == 'pull_request' && github.event.action != 'closed' && needs.run-pr-ci-tests-and-deployments.result == 'success'
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_test_core_only != '' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -1175,6 +1209,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository (public submodules only)
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -1182,6 +1217,7 @@ jobs:
           submodules: true
 
       - name: Materialize core-only integrations
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
@@ -1189,6 +1225,7 @@ jobs:
           "$BUILD_TOOLS" sync --frozen --profile core-only
 
       - name: Resolve core-only image metadata
+        if: steps.guard.outputs.should_run == 'true'
         id: image
         run: |
           set -euo pipefail
@@ -1200,12 +1237,14 @@ jobs:
           echo "cache_ref=git.msgmate.io/${IMAGE_REPO}:buildcache-core-only" >> "$GITHUB_OUTPUT"
 
       - name: Login to GHCR
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
 
 
       - name: Build and push core-only backend image
+        if: steps.guard.outputs.should_run == 'true'
         id: build
         run: |
           set -euo pipefail
@@ -1221,6 +1260,7 @@ jobs:
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Start backend from core-only image for smoke test
+        if: steps.guard.outputs.should_run == 'true'
         env:
           BACKEND_IMAGE: ${{ steps.image.outputs.image_url }}
         run: |
@@ -1251,7 +1291,7 @@ jobs:
           exit 1
 
       - name: Stop backend after core-only smoke test
-        if: always()
+        if: always() && steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           if [ -f .ci-test.env ]; then
@@ -1270,13 +1310,11 @@ jobs:
     # context job lets all shards overlap with build-backend-image-once
     # instead of starting only after it finishes.
     needs: [run-pr-ci-tests-and-deployments]
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      needs.run-pr-ci-tests-and-deployments.result == 'success' &&
-      ((github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '') ||
-      (github.event_name == 'pull_request' && github.event.action != 'closed' &&
-      (github.event.pull_request.base.ref == 'production' ||
-      needs.run-pr-ci-tests-and-deployments.outputs.should_test != '')))
+      always() && needs.run-pr-ci-tests-and-deployments.result == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -1284,7 +1322,18 @@ jobs:
     outputs:
       should_test: ${{ steps.context.outputs.should_test }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ ((github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '') || (github.event_name == 'pull_request' && github.event.action != 'closed' && (github.event.pull_request.base.ref == 'production' || needs.run-pr-ci-tests-and-deployments.outputs.should_test != ''))) }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -1311,6 +1360,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Resolve the pull request's live labels
+        if: steps.guard.outputs.should_run == 'true'
         id: live_labels
         env:
           LABEL_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
@@ -1331,6 +1381,7 @@ jobs:
           echo "Live PR labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt")"
 
       - name: Resolve context and label actions
+        if: steps.guard.outputs.should_run == 'true'
         id: context
         run: |
           set -euo pipefail
@@ -1342,6 +1393,7 @@ jobs:
           echo "should_test=$SHOULD_TEST" >> "$GITHUB_OUTPUT"
 
       - name: Checkout source repository
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
@@ -1349,7 +1401,7 @@ jobs:
           submodules: recursive
 
       - name: Install Go for tests
-        if: steps.context.outputs.should_test != ''
+        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
         run: |
           set -euo pipefail
           go_version="$(awk '/^go /{print $2}' backend/go.mod)"
@@ -1366,7 +1418,7 @@ jobs:
       # per-commit build cache with restore-keys so the cache is refreshed every
       # run and each shard can reuse the compiled packages.
       - name: Restore Go build cache
-        if: steps.context.outputs.should_test != ''
+        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
         uses: actions/cache@v4
         with:
           path: ~/.cache/go-build
@@ -1376,7 +1428,7 @@ jobs:
             go-build-${{ runner.os }}-
 
       - name: Cache integration checkouts
-        if: steps.context.outputs.should_test != ''
+        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
         uses: actions/cache@v4
         with:
           path: |
@@ -1387,7 +1439,7 @@ jobs:
             integrations-${{ runner.os }}-
 
       - name: Materialize full integration test module set
-        if: steps.context.outputs.should_test != ''
+        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
         run: |
           set -euo pipefail
           # Private integration repos require auth for git clone.
@@ -1432,13 +1484,13 @@ jobs:
       # during the migration an integration the baseline does not pin is reported
       # as still-migrating, never failed.
       - name: Dependency-surface gate
-        if: steps.context.outputs.should_test != '' && matrix.shard == 1
+        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 1
         run: |
           set -euo pipefail
           bash development/scripts/check_dep_surface_gate.sh
 
       - name: Start Redis for Go tests
-        if: steps.context.outputs.should_test != ''
+        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
         run: |
           set -euo pipefail
           # docker.io occasionally answers manifest pulls with a transient 502;
@@ -1469,7 +1521,7 @@ jobs:
 
       - name: Run Go tests
         id: go_tests
-        if: steps.context.outputs.should_test != ''
+        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
         continue-on-error: true
         working-directory: backend
         env:
@@ -1494,13 +1546,14 @@ jobs:
           go test -count=1 ${packages}
 
       - name: Stop Redis for Go tests
-        if: steps.context.outputs.should_test != '' && always()
+        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && always()
         run: |
           set -euo pipefail
           docker compose -f docker-compose.ci.yaml logs redis || true
           docker compose -f docker-compose.ci.yaml down -v || true
 
       - name: Finalize Go test status
+        if: steps.guard.outputs.should_run == 'true'
         id: finalize
         run: |
           set -euo pipefail
@@ -1518,13 +1571,11 @@ jobs:
     name: Run PR CI AI Mock Tests
     runs-on: ubuntu-latest
     needs: [run-pr-ci-tests-and-deployments, build-backend-image-once]
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      needs.run-pr-ci-tests-and-deployments.result == 'success' &&
-      needs.build-backend-image-once.result == 'success' &&
-      github.event_name == 'pull_request' && github.event.action != 'closed' &&
-      (github.event.pull_request.base.ref == 'production' ||
-      needs.run-pr-ci-tests-and-deployments.outputs.should_ai_test_mock != '')
+      always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && needs.build-backend-image-once.result == 'success' && github.event_name == 'pull_request' && github.event.action != 'closed'
     outputs:
       should_deploy: ${{ steps.context.outputs.should_deploy }}
       ai_mock_status: ${{ steps.finalize.outputs.ai_mock_status }}
@@ -1532,7 +1583,18 @@ jobs:
       AI_API_HOST: ${{ secrets.AI_API_HOST }}
       AI_API_KEY: ${{ secrets.AI_API_KEY }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ (github.event.pull_request.base.ref == 'production' || needs.run-pr-ci-tests-and-deployments.outputs.should_ai_test_mock != '') }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -1559,6 +1621,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Resolve the pull request's live labels
+        if: steps.guard.outputs.should_run == 'true'
         id: live_labels
         env:
           LABEL_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
@@ -1579,6 +1642,7 @@ jobs:
           echo "Live PR labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt")"
 
       - name: Resolve context and label actions
+        if: steps.guard.outputs.should_run == 'true'
         id: context
         run: |
           set -euo pipefail
@@ -1588,6 +1652,7 @@ jobs:
           echo "should_deploy=$SHOULD_DEPLOY" >> "$GITHUB_OUTPUT"
 
       - name: Checkout source repository
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
@@ -1595,11 +1660,13 @@ jobs:
           submodules: recursive
 
       - name: Profile setup
+        if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Install Python AI process test dependencies
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           python3 -m venv .venv-ai
@@ -1609,11 +1676,13 @@ jobs:
           echo "$PWD/.venv-ai/bin" >> "$GITHUB_PATH"
 
       - name: Login to GHCR for backend image pull
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
 
       - name: Start backend for AI process tests
+        if: steps.guard.outputs.should_run == 'true'
         env:
           BACKEND_IMAGE: ${{ needs.build-backend-image-once.outputs.image_url }}
           AI_API_HOST: ${{ env.AI_API_HOST }}
@@ -1650,6 +1719,7 @@ jobs:
           exit 1
 
       - name: Run mocked AI process tests
+        if: steps.guard.outputs.should_run == 'true'
         id: ai_mock_tests
         continue-on-error: true
         env:
@@ -1662,7 +1732,7 @@ jobs:
           ./development/ci/ai_process_tests/run_suite.sh mocked
 
       - name: Stop backend for AI process tests
-        if: always()
+        if: always() && steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           if [ -f .ci-test.env ]; then
@@ -1674,6 +1744,7 @@ jobs:
           fi
 
       - name: Finalize AI mock test status
+        if: steps.guard.outputs.should_run == 'true'
         id: finalize
         run: |
           set -euo pipefail
@@ -1763,18 +1834,28 @@ jobs:
     name: Run PR CI E2E Tests (${{ matrix.shard }}/${{ needs.run-pr-ci-e2e-plan.outputs.shards }})
     runs-on: ubuntu-latest
     needs: [run-pr-ci-tests-and-deployments, build-backend-image-once, run-pr-ci-e2e-plan]
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      needs.run-pr-ci-tests-and-deployments.result == 'success' &&
-      needs.build-backend-image-once.result == 'success' &&
-      needs.run-pr-ci-e2e-plan.result == 'success' &&
-      needs.run-pr-ci-tests-and-deployments.outputs.should_e2e_test != ''
+      always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && needs.build-backend-image-once.result == 'success' && needs.run-pr-ci-e2e-plan.result == 'success'
     strategy:
       fail-fast: false
       matrix:
         shard: ${{ fromJson(needs.run-pr-ci-e2e-plan.outputs.matrix) }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_e2e_test != '' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -1807,6 +1888,7 @@ jobs:
       # phases are the rm -rf of Android/.NET, not just the apt/prune phases).
 
       - name: Checkout source repository
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
@@ -1814,11 +1896,13 @@ jobs:
           submodules: recursive
 
       - name: Profile setup
+        if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Install Node.js for E2E tests
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           node_version="22.14.0"
@@ -1832,6 +1916,7 @@ jobs:
           npm --version
 
       - name: Install npm dependencies for E2E
+        if: steps.guard.outputs.should_run == 'true'
         working-directory: development/ci/e2e
         run: |
           set -euo pipefail
@@ -1850,6 +1935,7 @@ jobs:
           done
 
       - name: Get Playwright version
+        if: steps.guard.outputs.should_run == 'true'
         id: playwright-version
         working-directory: development/ci/e2e
         run: |
@@ -1857,6 +1943,7 @@ jobs:
           echo "version=$(npx playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright browser binaries
+        if: steps.guard.outputs.should_run == 'true'
         id: playwright-cache
         uses: actions/cache@v4
         with:
@@ -1864,25 +1951,27 @@ jobs:
           key: ${{ runner.os }}-playwright-browsers-${{ steps.playwright-version.outputs.version }}
 
       - name: Install Playwright browsers with deps (cache miss)
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
         working-directory: development/ci/e2e
         run: |
           set -euo pipefail
           npx playwright install --with-deps chromium
 
       - name: Install Playwright system deps (cache hit)
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.playwright-cache.outputs.cache-hit == 'true'
         working-directory: development/ci/e2e
         run: |
           set -euo pipefail
           npx playwright install-deps chromium
 
       - name: Login to GHCR for backend image pull
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
 
       - name: Start backend for E2E tests
+        if: steps.guard.outputs.should_run == 'true'
         env:
           BACKEND_IMAGE: ${{ needs.build-backend-image-once.outputs.image_url }}
         run: |
@@ -1918,6 +2007,7 @@ jobs:
           exit 1
 
       - name: Run Playwright E2E tests
+        if: steps.guard.outputs.should_run == 'true'
         id: playwright_tests
         continue-on-error: true
         working-directory: development/ci/e2e
@@ -1939,7 +2029,7 @@ jobs:
             --pass-with-no-tests
 
       - name: Stop backend for E2E tests
-        if: always()
+        if: always() && steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           if [ -f .ci-e2e.env ]; then
@@ -1951,7 +2041,7 @@ jobs:
           fi
 
       - name: Upload Playwright report
-        if: always() && steps.playwright_tests.outcome != 'skipped'
+        if: always() && steps.guard.outputs.should_run == 'true' && steps.playwright_tests.outcome != 'skipped'
         uses: actions/upload-artifact@v3
         with:
           name: playwright-e2e-report-shard-${{ matrix.shard }}
@@ -1959,6 +2049,7 @@ jobs:
           retention-days: 7
 
       - name: Finalize E2E test status
+        if: steps.guard.outputs.should_run == 'true'
         id: finalize
         run: |
           set -euo pipefail
@@ -1973,16 +2064,26 @@ jobs:
     name: Ensure Android Sandbox Image
     runs-on: ubuntu-latest
     needs: [run-pr-ci-tests-and-deployments, build-backend-image-once]
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      needs.run-pr-ci-tests-and-deployments.result == 'success' &&
-      ((github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '') ||
-       (github.event_name == 'pull_request' && github.event.action != 'closed' &&
-        (needs.run-pr-ci-tests-and-deployments.outputs.should_android_build_test != '')))
+      always() && needs.run-pr-ci-tests-and-deployments.result == 'success'
     outputs:
       image_url: ${{ steps.image.outputs.image_url }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ ((github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '') || (github.event_name == 'pull_request' && github.event.action != 'closed' && (needs.run-pr-ci-tests-and-deployments.outputs.should_android_build_test != ''))) }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -2012,6 +2113,7 @@ jobs:
       # the runner's preinstalled toolchains before pulling/building it.
 
       - name: Checkout sandbox-integration submodule
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
@@ -2019,6 +2121,7 @@ jobs:
           submodules: recursive
 
       - name: Materialize integrations
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
@@ -2026,6 +2129,7 @@ jobs:
           "$BUILD_TOOLS" sync --frozen --profile full
 
       - name: Resolve android sandbox image tag from content hash
+        if: steps.guard.outputs.should_run == 'true'
         id: image
         run: |
           set -euo pipefail
@@ -2036,11 +2140,13 @@ jobs:
           echo "android sandbox image content hash: ${HASH}"
 
       - name: Login to GHCR
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
 
       - name: Check whether android sandbox image already exists
+        if: steps.guard.outputs.should_run == 'true'
         id: probe
         env:
           IMAGE_URL: ${{ steps.image.outputs.image_url }}
@@ -2054,7 +2160,7 @@ jobs:
           fi
 
       - name: Refresh android sandbox-latest alias for existing image
-        if: steps.probe.outputs.exists == 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.probe.outputs.exists == 'true'
         env:
           IMAGE_URL: ${{ steps.image.outputs.image_url }}
         run: |
@@ -2063,11 +2169,11 @@ jobs:
           docker buildx imagetools create -t "$LATEST_URL" "$IMAGE_URL"
 
       - name: Set up Docker Buildx
-        if: steps.probe.outputs.exists != 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.probe.outputs.exists != 'true'
         uses: docker/setup-buildx-action@v3
 
       - name: Build and push android sandbox image (with retries)
-        if: steps.probe.outputs.exists != 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.probe.outputs.exists != 'true'
         env:
           IMAGE_URL: ${{ steps.image.outputs.image_url }}
         run: |
@@ -2096,16 +2202,24 @@ jobs:
     # dominated by the gomobile/Gradle compile.
     timeout-minutes: 45
     needs: [run-pr-ci-tests-and-deployments, build-backend-image-once, sandbox-android-image-ensure]
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      needs.run-pr-ci-tests-and-deployments.result == 'success' &&
-      (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped') &&
-      (needs.sandbox-android-image-ensure.result == 'success' || needs.sandbox-android-image-ensure.result == 'skipped') &&
-      ((github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '') ||
-       (github.event_name == 'pull_request' && github.event.action != 'closed' &&
-        (needs.run-pr-ci-tests-and-deployments.outputs.should_android_build_test != '')))
+      always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped') && (needs.sandbox-android-image-ensure.result == 'success' || needs.sandbox-android-image-ensure.result == 'skipped')
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ ((github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '') || (github.event_name == 'pull_request' && github.event.action != 'closed' && (needs.run-pr-ci-tests-and-deployments.outputs.should_android_build_test != ''))) }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -2133,6 +2247,7 @@ jobs:
           fi
 
       - name: Checkout source repository
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
@@ -2141,6 +2256,7 @@ jobs:
           fetch-depth: 0
 
       - name: Materialize integrations
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
@@ -2151,11 +2267,13 @@ jobs:
           "$BUILD_TOOLS" prepare --frozen --profile full-android
 
       - name: Login to GHCR for sandbox image pull
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
 
       - name: Build Android AAR + debug APK
+        if: steps.guard.outputs.should_run == 'true'
         env:
           SANDBOX_IMAGE_URL: ${{ needs.sandbox-android-image-ensure.outputs.image_url }}
         run: |
@@ -2174,7 +2292,7 @@ jobs:
             bash -lc 'bash development/ci/android/run_android_build.sh'
 
       - name: Dump android build logs on failure
-        if: failure()
+        if: steps.guard.outputs.should_run == 'true' && failure()
         run: |
           set -euo pipefail
           if [ -f .android-ci-results/android_build.out ]; then
@@ -2183,7 +2301,7 @@ jobs:
           fi
 
       - name: Upload Android build artifacts
-        if: always()
+        if: always() && steps.guard.outputs.should_run == 'true'
         uses: actions/upload-artifact@v3
         with:
           name: android-build-artifacts
@@ -2200,14 +2318,11 @@ jobs:
     # image resolution, the per-test matrix and summary posting all live in
     # reusable-sandbox-benchmark.yaml.
     needs: [run-pr-ci-tests-and-deployments, build-backend-image-once, approve-and-dispatch-deploy]
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      needs.run-pr-ci-tests-and-deployments.result == 'success' &&
-      (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped') &&
-      needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '' &&
-      (needs.approve-and-dispatch-deploy.result == 'success' ||
-       (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'production') ||
-       (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'main'))
+      always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped') && (needs.approve-and-dispatch-deploy.result == 'success' || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'production') || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'main'))
     uses: ./.forgejo/workflows/reusable-sandbox-benchmark.yaml
     with:
       target_ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -2226,7 +2341,6 @@ jobs:
       bot_user: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
       gh_pr_repo: ${{ github.repository }}
       gh_pr_number: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
-    secrets: inherit
 
   dispatch-private-sandbox-tests:
     name: Dispatch Private Sandbox Tests
@@ -2238,19 +2352,27 @@ jobs:
     # commit status -- never on a PR head, so an informational status can never
     # make GitHub report `mergeable_state: blocked`, ci#683).
     needs: [run-pr-ci-tests-and-deployments, build-backend-image-once, approve-and-dispatch-deploy]
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      needs.run-pr-ci-tests-and-deployments.result == 'success' &&
-      (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped') &&
-      needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '' &&
-      (needs.approve-and-dispatch-deploy.result == 'success' ||
-       (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'production') ||
-       (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'main'))
+      always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped') && (needs.approve-and-dispatch-deploy.result == 'success' || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'production') || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'main'))
     env:
       CI_DISPATCH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       CI_REF: ${{ vars.CI_REF || 'main' }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -2277,6 +2399,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Dispatch private sandbox workflow in CI repository
+        if: steps.guard.outputs.should_run == 'true'
         env:
           CI_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}
           TARGET_REF: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -2461,18 +2584,31 @@ jobs:
     # Security trigger scope: same-repo PR events only, and only when the head
     # branch is a consolidation branch targeting main. Everything else is
     # intentionally silent: no comment, no interaction, no plan session.
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"), so the
+    # `is_same_repo_pr` test lives in the `Evaluate job guard` step.
     if: >-
       always() &&
       github.event_name == 'pull_request' &&
       github.event.action != 'closed' &&
-      (needs.run-pr-ci-tests-and-deployments.outputs.is_same_repo_pr == 'true') &&
       (contains(needs.*.result, 'failure')) &&
       github.base_ref == 'main' &&
       startsWith(github.event.pull_request.head.ref, 'chore/consolidate-')
     env:
       COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.is_same_repo_pr == 'true' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -2499,15 +2635,18 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout repository
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
 
       - name: Profile setup
+        if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       - name: Collect failing job details
+        if: steps.guard.outputs.should_run == 'true'
         id: failure
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -2550,6 +2689,7 @@ jobs:
             > "$RUNNER_TEMP/ci-failure-event.json"
 
       - name: Relay the failure to the development lead
+        if: steps.guard.outputs.should_run == 'true'
         env:
           OPEN_CHAT_API_KEY: ${{ secrets.OPEN_CHAT_API_KEY }}
           OPEN_CHAT_HOST: ${{ secrets.OPEN_CHAT_HOST || vars.OPEN_CHAT_HOST || 'https://ci.msgmate.io' }}
@@ -3611,11 +3751,11 @@ jobs:
     # skipped E2E job also skips the deploy job on Forgejo even with
     # `always()`.
     needs: [run-pr-ci-tests-and-deployments, build-backend-image-once, run-pr-ci-go-tests, run-pr-ci-ai-mock-tests]
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      needs.run-pr-ci-tests-and-deployments.result == 'success' &&
-      needs.build-backend-image-once.result == 'success' &&
-      needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != ''
+      always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && needs.build-backend-image-once.result == 'success'
     concurrency:
       group: pr-deploy-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -3640,7 +3780,18 @@ jobs:
       dispatch_response: ${{ steps.dispatch_ci_deploy.outputs.dispatch_response }}
       dispatch_target_ref: ${{ steps.dispatch_ci_deploy.outputs.dispatch_target_ref }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -3667,6 +3818,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository for templates
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -3674,13 +3826,14 @@ jobs:
           submodules: recursive
 
       - name: Profile setup
+        if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       - name: Cancel superseded CI deployment runs for this PR
-        if: github.server_url == 'https://github.com'
+        if: steps.guard.outputs.should_run == 'true' && github.server_url == 'https://github.com'
         env:
           CI_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}
           PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
@@ -3723,6 +3876,7 @@ jobs:
       # have claimed is unaffected. Unit tests:
       # development/ci/scripts/ci-flows/test_pr_ci_pr_deploy_target_guard.py.
       - name: Verify deploy dispatch target (ci#890)
+        if: steps.guard.outputs.should_run == 'true'
         env:
           CI_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}
           SRC_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}
@@ -3754,6 +3908,7 @@ jobs:
           PR_STATE="$PR_STATE" python3 development/ci/scripts/ci-flows/pr_ci_pr_deploy_target_guard.py
 
       - name: Dispatch deployment workflow in CI repository
+        if: steps.guard.outputs.should_run == 'true'
         id: dispatch_ci_deploy
         env:
           CI_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}
@@ -3858,7 +4013,7 @@ jobs:
           echo "::notice::Deploy dispatch accepted (HTTP 204): repo='${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}' ref='${CI_REF:-main}' dispatch_id='${DISPATCH_RUN_ID:-none}' target='${DEPLOYMENT_NAME:-none}' response_body=$(cat /tmp/ci_deploy_dispatch.json 2>/dev/null || echo '(empty)')."
 
       - name: Dispatch build and release workflow in source repository
-        if: needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && needs.run-pr-ci-tests-and-deployments.outputs.is_same_repo_pr == 'true'
+        if: steps.guard.outputs.should_run == 'true' && needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && needs.run-pr-ci-tests-and-deployments.outputs.is_same_repo_pr == 'true'
         run: |
           set -euo pipefail
           SOURCE_REPO="${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}"
@@ -3931,7 +4086,7 @@ jobs:
           fi
 
       - name: Dispatch python client tagging workflow
-        if: needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && needs.run-pr-ci-tests-and-deployments.outputs.is_same_repo_pr == 'true'
+        if: steps.guard.outputs.should_run == 'true' && needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && needs.run-pr-ci-tests-and-deployments.outputs.is_same_repo_pr == 'true'
         run: |
           set -euo pipefail
           SOURCE_REPO="${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}"
@@ -4010,10 +4165,11 @@ jobs:
     name: Wait For Approved Deploy
     runs-on: ubuntu-latest
     needs: [run-pr-ci-tests-and-deployments, approve-and-dispatch-deploy]
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' &&
-      needs.approve-and-dispatch-deploy.result == 'success'
+      always() && needs.approve-and-dispatch-deploy.result == 'success'
     env:
       CI_DISPATCH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       DISPATCH_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
@@ -4023,7 +4179,18 @@ jobs:
       DISPATCH_RESPONSE: ${{ needs.approve-and-dispatch-deploy.outputs.dispatch_response }}
       DISPATCH_TARGET_REF: ${{ needs.approve-and-dispatch-deploy.outputs.dispatch_target_ref }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -4050,6 +4217,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Wait for dispatched CI deployment workflow
+        if: steps.guard.outputs.should_run == 'true'
         timeout-minutes: 30
         env:
           DEPLOYMENT_NAME: ${{ needs.run-pr-ci-tests-and-deployments.outputs.deployment_name }}
@@ -4331,20 +4499,29 @@ jobs:
     name: Run AI Real Tests After Deploy Approval
     runs-on: ubuntu-latest
     needs: [run-pr-ci-tests-and-deployments, build-backend-image-once, approve-and-dispatch-deploy]
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      github.event_name == 'pull_request' &&
-      needs.build-backend-image-once.result == 'success' &&
-      needs.run-pr-ci-tests-and-deployments.outputs.should_ai_test_real != '' &&
-      (needs.approve-and-dispatch-deploy.result == 'success' ||
-       (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'production'))
+      always() && github.event_name == 'pull_request' && needs.build-backend-image-once.result == 'success' && (needs.approve-and-dispatch-deploy.result == 'success' || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'production'))
     outputs:
       ai_real_status: ${{ steps.finalize.outputs.ai_real_status }}
     env:
       AI_API_HOST: ${{ secrets.AI_API_HOST }}
       AI_API_KEY: ${{ secrets.AI_API_KEY }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_ai_test_real != '' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -4371,6 +4548,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -4378,11 +4556,13 @@ jobs:
           submodules: recursive
 
       - name: Profile setup
+        if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Print checked-out revisions
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           echo "Workflow target ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}"
@@ -4391,6 +4571,7 @@ jobs:
           git submodule status --recursive || true
 
       - name: Install Python AI process test dependencies
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           python3 -m venv .venv-ai
@@ -4400,11 +4581,13 @@ jobs:
           echo "$PWD/.venv-ai/bin" >> "$GITHUB_PATH"
 
       - name: Login to GHCR for backend image pull
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
 
       - name: Start backend for real AI process tests
+        if: steps.guard.outputs.should_run == 'true'
         env:
           BACKEND_IMAGE: ${{ needs.build-backend-image-once.outputs.image_url }}
           AI_API_HOST: ${{ env.AI_API_HOST }}
@@ -4481,6 +4664,7 @@ jobs:
           '
 
       - name: Run real AI process tests
+        if: steps.guard.outputs.should_run == 'true'
         id: ai_real_tests
         continue-on-error: true
         env:
@@ -4507,7 +4691,7 @@ jobs:
           ./development/ci/ai_process_tests/run_suite.sh real
 
       - name: Stop backend for real AI process tests
-        if: always()
+        if: always() && steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           if [ -f .ci-test.env ]; then
@@ -4519,6 +4703,7 @@ jobs:
           fi
 
       - name: Finalize AI real status
+        if: steps.guard.outputs.should_run == 'true'
         id: finalize
         run: |
           set -euo pipefail
@@ -4534,12 +4719,27 @@ jobs:
     name: Update Progress Comment After Approved Dispatch
     runs-on: ubuntu-latest
     needs: [run-pr-ci-tests-and-deployments, run-pr-ci-go-tests, run-pr-ci-ai-mock-tests, run-pr-ci-e2e-tests, run-pr-ci-sandbox-tests-after-deploy, approve-and-dispatch-deploy]
-    if: always() && github.event_name == 'pull_request' && needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' && needs.approve-and-dispatch-deploy.result == 'success'
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
+    if: |
+      always() && github.event_name == 'pull_request' && needs.approve-and-dispatch-deploy.result == 'success'
     env:
       COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       BOT_USER: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -4566,6 +4766,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository for templates
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -4573,11 +4774,13 @@ jobs:
           submodules: recursive
 
       - name: Profile setup
+        if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Update progress comment after approved dispatch
+        if: steps.guard.outputs.should_run == 'true'
         env:
           # ci#745: explicit, non-empty comment target. The orchestration
           # outputs are empty whenever that job is skipped, which used to
@@ -4607,12 +4810,27 @@ jobs:
     name: Update Progress Comment After AI Real
     runs-on: ubuntu-latest
     needs: [run-pr-ci-tests-and-deployments, run-pr-ci-go-tests, run-pr-ci-ai-mock-tests, run-pr-ci-e2e-tests, run-pr-ci-sandbox-tests-after-deploy, run-pr-ci-ai-real-after-deploy]
-    if: always() && github.event_name == 'pull_request' && needs.run-pr-ci-tests-and-deployments.outputs.should_ai_test_real != '' && (needs.run-pr-ci-ai-real-after-deploy.result == 'success' || needs.run-pr-ci-ai-real-after-deploy.result == 'failure')
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
+    if: |
+      always() && github.event_name == 'pull_request' && (needs.run-pr-ci-ai-real-after-deploy.result == 'success' || needs.run-pr-ci-ai-real-after-deploy.result == 'failure')
     env:
       COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       BOT_USER: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_ai_test_real != '' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -4639,6 +4857,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository for templates
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -4646,11 +4865,13 @@ jobs:
           submodules: recursive
 
       - name: Profile setup
+        if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Render final progress comment with AI real result
+        if: steps.guard.outputs.should_run == 'true'
         env:
           # ci#745: explicit, non-empty comment target. The orchestration
           # outputs are empty whenever that job is skipped, which used to
@@ -4908,16 +5129,28 @@ jobs:
     # refresh the `main` -> production promotion PR, and it must not be able to
     # make `msgmate-io-production` deployable: that hop stays merge-event-only.
     # A `main` push therefore stops at `dispatch-merged-ci-deployment`.
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      github.event_name == 'pull_request' &&
-      needs.resolve-merged-deployment.outputs.should_deploy == 'true' &&
-      needs.resolve-merged-deployment.outputs.merge_target == 'main'
+      github.event_name == 'pull_request'
     env:
       PR_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       REPOSITORY: ${{ github.repository }}
       REPO_OWNER: ${{ github.repository_owner }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.resolve-merged-deployment.outputs.should_deploy == 'true' && needs.resolve-merged-deployment.outputs.merge_target == 'main' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -4944,6 +5177,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Open or refresh main to production promotion PR
+        if: steps.guard.outputs.should_run == 'true'
         env:
           MERGED_PR_NUMBER: ${{ github.event.pull_request.number }}
           MERGED_PR_TITLE: ${{ github.event.pull_request.title }}
@@ -5403,13 +5637,26 @@ jobs:
     # the `push: branches: [main]` arm; that arm exists solely to reach
     # `dispatch-merged-ci-deployment` and never deploys `msgmate-io-production`
     # or the staging environment on a push.
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      github.event_name == 'pull_request' &&
-      needs.resolve-merged-deployment.outputs.should_deploy == 'true'
+      github.event_name == 'pull_request'
     env:
       COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.resolve-merged-deployment.outputs.should_deploy == 'true' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -5436,6 +5683,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository for templates
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.resolve-merged-deployment.outputs.target_ref }}
@@ -5443,11 +5691,13 @@ jobs:
           submodules: recursive
 
       - name: Profile setup
+        if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Comment deployment approval link on merged PR
+        if: steps.guard.outputs.should_run == 'true'
         env:
           BOT_USER: ${{ env.BOT_USER }}
           DEPLOYMENT_NAME: ${{ needs.resolve-merged-deployment.outputs.deployment_name }}
@@ -5489,6 +5739,7 @@ jobs:
           fi
 
       - name: Create or update deployment approval issue
+        if: steps.guard.outputs.should_run == 'true'
         env:
           ISSUE_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
           DEPLOYMENT_NAME: ${{ needs.resolve-merged-deployment.outputs.deployment_name }}
@@ -5551,11 +5802,11 @@ jobs:
     # `msgmate-io-ci` alone (`dispatch-merged-ci-deployment`); it must not
     # dispatch the staging/production deploy, and its concurrency group key
     # reads `github.event.pull_request.base.ref`, which is empty on a push.
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      github.event_name == 'pull_request' &&
-      needs.resolve-merged-deployment.outputs.should_deploy == 'true' &&
-      (needs.post-merged-deploy-approval-link.result == 'success' || needs.post-merged-deploy-approval-link.result == 'skipped')
+      always() && github.event_name == 'pull_request' && (needs.post-merged-deploy-approval-link.result == 'success' || needs.post-merged-deploy-approval-link.result == 'skipped')
     concurrency:
       group: merged-deploy-dispatch-${{ github.event.pull_request.base.ref }}
       cancel-in-progress: true
@@ -5567,7 +5818,18 @@ jobs:
       DEPLOY_BOT_USER: ${{ vars.DEPLOY_BOT_USER || 'forgejo-admin' }}
       DISPATCH_RUN_ID: merged-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.resolve-merged-deployment.outputs.should_deploy == 'true' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -5594,6 +5856,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Cancel superseded CI deployment runs for this branch
+        if: steps.guard.outputs.should_run == 'true'
         env:
           CI_REPO: ${{ needs.resolve-merged-deployment.outputs.ci_repository }}
           DEPLOYMENT_NAME: ${{ needs.resolve-merged-deployment.outputs.deployment_name }}
@@ -5624,6 +5887,7 @@ jobs:
           done
 
       - name: Reuse the PR-built image (skip the production rebuild)
+        if: steps.guard.outputs.should_run == 'true'
         id: built_image
         env:
           GH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
@@ -5646,6 +5910,7 @@ jobs:
           fi
 
       - name: Dispatch deployment workflow in CI repository
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           payload="$(
@@ -5684,6 +5949,7 @@ jobs:
           fi
 
       - name: Dispatch build and release workflow for merged deployment
+        if: steps.guard.outputs.should_run == 'true'
         env:
           MERGE_TARGET: ${{ needs.resolve-merged-deployment.outputs.merge_target }}
         run: |
@@ -5779,6 +6045,7 @@ jobs:
           fi
 
       - name: Dispatch python client tagging workflow for merged deployment
+        if: steps.guard.outputs.should_run == 'true'
         env:
           MERGE_TARGET: ${{ needs.resolve-merged-deployment.outputs.merge_target }}
         run: |
@@ -5884,6 +6151,7 @@ jobs:
           fi
 
       - name: Wait for dispatched CI deployment workflow
+        if: steps.guard.outputs.should_run == 'true'
         id: wait_ci_deploy
         timeout-minutes: 30
         env:
@@ -6116,7 +6384,7 @@ jobs:
           echo "run=true" >> "$GITHUB_OUTPUT"
 
       - name: Install CI prerequisites
-        if: steps.guard.outputs.run == 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.guard.outputs.run == 'true'
         run: |
           set -euo pipefail
           # This job only dispatches and polls the CI deployment; it does not
@@ -6130,7 +6398,7 @@ jobs:
           jq --version
 
       - name: Cancel superseded CI deployment runs for this branch
-        if: steps.guard.outputs.run == 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.guard.outputs.run == 'true'
         run: |
           # Forgejo's public API exposes no run-cancel endpoint. The CI repo's
           # per-deployment concurrency group supersedes stale deploys, so this
@@ -6138,7 +6406,7 @@ jobs:
           echo "::notice::Forgejo has no run-cancel API; relying on the CI repository concurrency group to supersede stale deploys."
 
       - name: Dispatch deployment workflow in CI repository
-        if: steps.guard.outputs.run == 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.guard.outputs.run == 'true'
         run: |
           set -euo pipefail
           payload="$(
@@ -6175,7 +6443,7 @@ jobs:
           fi
 
       - name: Report the dispatched CI deployment
-        if: steps.guard.outputs.run == 'true'
+        if: steps.guard.outputs.should_run == 'true' && steps.guard.outputs.run == 'true'
         run: |
           # The dispatched CI deployment run is the source of truth and reports
           # its own status. Forgejo's runner terminates this job's long poll with
@@ -6189,16 +6457,27 @@ jobs:
     needs: [resolve-merged-deployment, post-merged-deploy-approval-link, dispatch-merged-deployment]
     # ci#1173: merge-event only - it closes the approval issue opened by
     # `post-merged-deploy-approval-link`, which does not run on a push.
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
+    # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() &&
-      github.event_name == 'pull_request' &&
-      needs.resolve-merged-deployment.outputs.should_deploy == 'true' &&
-      (needs.post-merged-deploy-approval-link.result == 'success' || needs.post-merged-deploy-approval-link.result == 'skipped')
+      always() && github.event_name == 'pull_request' && (needs.post-merged-deploy-approval-link.result == 'success' || needs.post-merged-deploy-approval-link.result == 'skipped')
     env:
       ISSUE_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       DISPATCH_RESULT: ${{ needs.dispatch-merged-deployment.result }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.resolve-merged-deployment.outputs.should_deploy == 'true' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "guard not satisfied; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -6225,6 +6504,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Close deployment approval issue for this run
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           marker="<!-- open-chat-merged-deploy-approval-issue run:${GITHUB_RUN_ID} -->"
