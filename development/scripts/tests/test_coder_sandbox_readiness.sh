@@ -110,6 +110,35 @@ case "$out" in
   *) fail "probe must name the go_work: MISSING verdict an implementer has to quote" ;;
 esac
 
+# 6. ci#1207: the development loop runs on the Forgejo backend, so the tracker
+#    is `msgmate-io/open-chat-go-ci` on git.msgmate.io, not a GitHub repo. The
+#    probe must name it (an agent that only knows the GitHub surface files its
+#    work against the wrong tracker) and must report reachability from *this*
+#    sandbox as guidance only, never as a readiness blocker. The network probe is
+#    switched off here so the assertion stays hermetic.
+case "$out" in
+  *"tracker backend (ci#1207)"*) : ;;
+  *) fail "probe must contain the tracker backend section (ci#1207)" ;;
+esac
+case "$out" in
+  *"https://git.msgmate.io/msgmate-io/open-chat-go-ci"*) : ;;
+  *) fail "probe must name the authoritative Forgejo tracker (ci#1207)" ;;
+esac
+case "$out" in
+  *"Closes msgmate-io/open-chat-go-ci#<n>"*) : ;;
+  *) fail "probe must spell the tracker line the merge gate reads (ci#1207)" ;;
+esac
+tracker_offline="$(OPENCHAT_CI_TRACKER_SKIP_NETWORK=1 bash "$SCRIPT" "$empty_root" 2>&1)"
+case "$tracker_offline" in
+  *"skip tracker reachability probe"*) : ;;
+  *) fail "OPENCHAT_CI_TRACKER_SKIP_NETWORK must skip the reachability probe" ;;
+esac
+case "$tracker_offline" in
+  *"tracker API reachable"*|*"tracker API answered"*)
+    fail "the reachability verdict must not appear when the probe is skipped" ;;
+  *) : ;;
+esac
+
 if [ "$failures" -ne 0 ]; then
   printf '%d check(s) failed\n' "$failures" >&2
   exit 1

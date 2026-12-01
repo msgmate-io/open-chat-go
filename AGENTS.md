@@ -64,6 +64,30 @@ merge the promotion pull request (ci#833, ci#931).
   Get `base=dev` right at creation time - `github_pr_create` takes the base and
   a later retarget costs a full CI cycle.
 
+## The tracker lives on Forgejo, not GitHub (ci#1207)
+
+The automatic development loop runs on the Forgejo backend: the ticket tracker
+for this repo family is `msgmate-io/open-chat-go-ci` **on `git.msgmate.io`**,
+not a GitHub repository. Two consequences an agent gets wrong most often:
+
+- **Look the ticket up on the tracker, not on GitHub.** A GitHub issue/PR search
+  for a `ci#<n>` reference finds nothing (or an unrelated number) and the run
+  then stalls waiting for a ticket that does not exist there. The authoritative
+  URL is `https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/<n>`; the
+  REST form is `https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/<n>`
+  (Forgejo serves its API from the web host under `/api/v1`, unlike GitHub's
+  `api.github.com`).
+- **The tracker line still names the Forgejo repo.** The merge gate parses
+  `Closes msgmate-io/open-chat-go-ci#<n>` as free text in the PR body; it never
+  dereferences it, so the line is identical whichever forge hosts the tracker.
+
+`development/scripts/check_coder_sandbox_readiness.sh` reports this backend and
+whether *this* sandbox can reach it. A sandbox without egress to
+`git.msgmate.io` (it is in `sandboxpool.DefaultEgressTargets` and
+`DefaultNetnsEgressHosts`, ci#1207) must **not** substitute a GitHub lookup: the
+ticket text arrives with the prompt, `gh`-style writes to a GitHub mirror are
+wrong, and PR CI on the Forgejo side is the authoritative full-suite gate.
+
 ## Pull request conventions (ci#1032)
 
 Every agent-authored pull request must satisfy all five checks below *before*

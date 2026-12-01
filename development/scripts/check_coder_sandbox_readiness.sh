@@ -209,6 +209,41 @@ else
   note "     (github_pr_create, github_issue_comment, ...) instead of shelling out to gh."
 fi
 
+# ci#1207: the automatic development loop runs on the Forgejo backend. Tickets
+# live in `msgmate-io/open-chat-go-ci` on git.msgmate.io, and a sandbox that only
+# knows the GitHub surface either files its PR against the wrong tracker or waits
+# for an issue that does not exist there. The authoritative tracker is therefore
+# part of what the probe always reports, together with whether *this* sandbox can
+# reach its API. Reachability is guidance, never a blocker: PR CI runs on the
+# Forgejo side and stays the authoritative gate. The base URL and repository are
+# overridable so the hermetic test can prove the verdicts without the network.
+note "== tracker backend (ci#1207) =="
+tracker_base="${OPENCHAT_CI_TRACKER_BASE_URL:-https://git.msgmate.io}"
+tracker_repo="${OPENCHAT_CI_TRACKER_REPO:-msgmate-io/open-chat-go-ci}"
+note "ok   authoritative tracker: ${tracker_base}/${tracker_repo}"
+note "     open the ticket there (issues, not GitHub) and put its number in the PR"
+note "     body as a standalone 'Closes ${tracker_repo}#<n>' line."
+if [ -n "${OPENCHAT_CI_TRACKER_SKIP_NETWORK:-}" ]; then
+  note "skip tracker reachability probe (OPENCHAT_CI_TRACKER_SKIP_NETWORK is set)"
+elif ! command -v curl >/dev/null 2>&1; then
+  note "missing_cli: curl"
+  note "WARN curl is not installed, so tracker reachability cannot be probed here."
+else
+  tracker_api="${tracker_base%/}/api/v1"
+  tracker_code=$(curl -s -o /dev/null -m 8 -w '%{http_code}' "${tracker_api}/repos/${tracker_repo}/issues?limit=1" 2>/dev/null)
+  case "${tracker_code:-}" in
+    ""       ) note "WARN the tracker API did not answer (${tracker_api}); this sandbox is offline."
+               note "     Do not substitute a GitHub lookup for it: report the gap and let PR CI"
+               note "     on the Forgejo side be the authoritative gate (ci#1207)." ;;
+    2*|401|403) note "ok   tracker API reachable (${tracker_api}, HTTP ${tracker_code})" ;;
+    404      ) note "WARN the tracker answered 404 for ${tracker_repo}; either OPENCHAT_CI_TRACKER_REPO"
+               note "     is wrong or the tracker is private, which is expected for a token-less"
+               note "     sandbox. Neither is a blocker: the ticket text arrives with the prompt and"
+               note "     PR CI on the Forgejo side is the authoritative gate (ci#1207)." ;;
+    *        ) note "WARN the tracker API answered HTTP ${tracker_code} for ${tracker_api}." ;;
+  esac
+fi
+
 # ci#1038: a report is only trustworthy if it carries command output instead of a
 # narrative. This states the one command that produces verifiable evidence, with
 # the environment the installer provisions, so an implementer never has to guess

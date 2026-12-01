@@ -59,6 +59,26 @@ func TestHumanURL(t *testing.T) {
 			want: "https://api.github.com/repos/",
 		},
 		{
+			name: "forgejo issue api url becomes web url (ci#1207)",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo pull api url becomes web url (ci#1207)",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go/pulls/1104",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go/pulls/1104",
+		},
+		{
+			name: "forgejo human url is left untouched (ci#1207)",
+			in:   "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo api url without repository is left untouched (ci#1207)",
+			in:   "https://git.msgmate.io/api/v1/user",
+			want: "https://git.msgmate.io/api/v1/user",
+		},
+		{
 			name: "empty stays empty",
 			in:   "   ",
 			want: "",
