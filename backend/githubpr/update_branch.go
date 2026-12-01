@@ -23,6 +23,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"backend/gitforges"
 )
 
 const (
@@ -188,7 +190,9 @@ func (c *Client) baseURL() string {
 			return base
 		}
 	}
-	return DefaultBaseURL
+	// The deployment may develop against a self-hosted Forgejo/Gitea forge
+	// (git.msgmate.io, ci#1207); else the public GitHub API is used.
+	return gitforges.APIBaseFor(c.defaultRepo())
 }
 
 func (c *Client) token() string {
