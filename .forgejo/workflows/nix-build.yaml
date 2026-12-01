@@ -17,6 +17,11 @@ on:
       - ".forgejo/workflows/nix-build.yaml"
   workflow_dispatch:
 
+concurrency:
+  # A newer push/PR commit supersedes the in-flight Nix build (ci#1207).
+  group: nix-build-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

@@ -72,6 +72,13 @@ on:
         type: boolean
         default: true
 
+concurrency:
+  # A new push to the same pull request supersedes the previous run (ci#1207):
+  # without a group every commit added a full parallel run instead of replacing
+  # the stale one.
+  group: integration-module-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -204,4 +211,3 @@ jobs:
       workspace_path: ${{ inputs.workspace_path }}
       profile: ${{ inputs.profile }}
       run_tests: ${{ inputs.run_tests }}
-    secrets: inherit
