@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -136,23 +138,29 @@ func reviewsEndpoint(apiBase, repo string, number int) string {
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL. The URL may belong to any tracker the fleet uses, so both GitHub
+// and Forgejo/Gitea web and REST forms are understood (ci#1207); an explicit
+// apiBase override still wins and only contributes the repo slug from the URL.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
-		return trimmed + "/reviews"
-	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
-	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
+	// An explicit API base override wins over the host embedded in the URL
+	// (used by tests and by dispatches that pin a tracker).
+	if base != "" {
+		repo := githublinks.RepoSlug(trimmed)
 		if repo == "" {
 			return ""
 		}
+		return reviewsEndpoint(base, repo, number)
 	}
-	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
+	if endpoint, ok := githublinks.PullReviewsEndpoint(trimmed); ok {
+		return endpoint
+	}
+	repo := githublinks.RepoSlug(trimmed)
+	if repo == "" {
+		return ""
+	}
+	return reviewsEndpoint("", repo, number)
 }
 
 // repoFromPullURL extracts owner/repo from a GitHub web pull request URL.

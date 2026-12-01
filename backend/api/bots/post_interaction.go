@@ -330,6 +330,11 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 // commentTargetEndpoint derives the comment collection endpoint of a github
 // comment action. An explicit `issue_url` wins; otherwise repo+number is used.
 // A non-empty apiBase overrides the public GitHub API host (used by tests).
+//
+// The issue reference may point at any tracker the fleet uses: a GitHub or a
+// Forgejo/Gitea web or REST URL is normalized onto its issue-comments
+// collection (ci#1207), so the automatic development loop can comment back on
+// the self-hosted ci tracker as well as on GitHub.
 func commentTargetEndpoint(action postActionGithubComment, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	issue := ""
@@ -337,6 +342,9 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 		issue = strings.TrimSpace(*action.Issue)
 	}
 	if issue != "" {
+		if endpoint, ok := githublinks.IssueCommentsEndpoint(issue); ok {
+			return endpoint
+		}
 		return strings.TrimSuffix(issue, "/") + "/comments"
 	}
 	if strings.TrimSpace(action.Repo) == "" || action.Number == 0 {
@@ -344,7 +352,7 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = githublinks.DefaultAPIBase
 	}
 	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, action.Number)
 }
