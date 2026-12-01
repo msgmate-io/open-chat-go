@@ -25,7 +25,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          # ci#1207: a shallow (`fetch-depth: 1`) clone cannot be pushed to
+          # another remote. The pack it produces contains only the tip commit,
+          # so GitHub's receive-side `index-pack` aborts with
+          #
+          #   remote: fatal: did not receive expected object 8119510...
+          #   error: remote unpack failed: index-pack failed
+          #
+          # because the pushed ref's history is not present locally. Fetch the
+          # full history so the mirror carries every object the GitHub ref
+          # needs. The repository is ~42 MB, so a full clone is cheap and the
+          # mirror stays a plain `git push --force` with no partial-clone
+          # negotiation to get wrong.
+          fetch-depth: 0
 
       - name: Push the branch to GitHub
         env:
