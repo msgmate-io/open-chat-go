@@ -106,10 +106,21 @@ func TestProbePassesForHealthyPool(t *testing.T) {
 			t.Fatalf("healthy probe %s carried a remediation: %q", target.Target, target.Remediation)
 		}
 	}
-	for _, want := range []string{"dns:kubernetes.default.svc.cluster.local", "tcp:github.com:443", "tcp:api.github.com:443", "tcp:uploads.github.com:443"} {
+	for _, want := range []string{"dns:kubernetes.default.svc.cluster.local", "tcp:github.com:443", "tcp:api.github.com:443", "tcp:uploads.github.com:443", "tcp:git.msgmate.io:443"} {
 		if !seen[want] {
 			t.Fatalf("default targets should include %s, got %v", want, seen)
 		}
+	}
+	// ci#1207: the automatic development loop drives its tickets and pull
+	// requests on the CI forge, so the forge host must be a probed default.
+	forgeProbed := false
+	for _, target := range DefaultEgressTargets {
+		if target.Name == ForgeTargetName && target.Host == DefaultForgeHost {
+			forgeProbed = true
+		}
+	}
+	if !forgeProbed {
+		t.Fatalf("default targets should carry the %q probe for %s", ForgeTargetName, DefaultForgeHost)
 	}
 
 	if err := gate.AdmitLease(context.Background(), "chat-1"); err != nil {

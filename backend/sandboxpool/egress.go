@@ -94,16 +94,33 @@ const (
 // is named here so the admin surface and the pool start path agree on one path.
 const ProbeScriptPath = "development/scripts/sandbox-pool-egress-gate.sh"
 
+// CI forge endpoints (ci#1207). The automatic development loop reads and writes
+// its tickets on the CI forge, so the pool has to prove egress to it just like
+// it proves it to GitHub. The values are host names only: no credential
+// material.
+const (
+	// DefaultForgeHost is the CI forge (Forgejo) host of the deployment.
+	DefaultForgeHost = "git.msgmate.io"
+	// ForgeTargetName is the probe name of the CI forge in a report.
+	ForgeTargetName = "forge"
+)
+
 // DefaultEgressTargets are the endpoints a pooled sandbox must reach to behave
 // like a dedicated pod: cluster DNS (which the kubelet/CoreDNS of the pool
 // namespace answers) plus the GitHub and GitHub API endpoints the credential
 // flow of ci#497 and `gh` need (github.com for git, api.github.com for the API,
 // uploads.github.com for release/asset uploads).
+//
+// ci#1207 adds the CI forge (git.msgmate.io): the automatic development loop
+// drives its tickets and pull requests there, so a pool that cannot reach the
+// forge cannot develop anything. The host is probed on the same TCP-443 basis as
+// the GitHub endpoints and carries no credential material.
 var DefaultEgressTargets = []Target{
 	{Name: "cluster-dns", Kind: KindDNS, Host: "kubernetes.default.svc.cluster.local"},
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+	{Name: ForgeTargetName, Kind: KindTCP, Host: DefaultForgeHost, Port: 443},
 }
 
 // Sentinel errors callers can match with errors.Is.
