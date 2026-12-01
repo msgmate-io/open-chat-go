@@ -47,14 +47,30 @@ func TestForgePlaybookDocumentsRealForgejoPRFlags(t *testing.T) {
 	if len(documented) == 0 {
 		t.Fatalf("playbook documents no forgejo_pr.py flags:\n%s", playbook)
 	}
+	// The queue selector (ci#1207) is the second script the playbook tells an
+	// agent to run, so its flags are documented by the same block and must be
+	// resolvable too.
+	queueBody, err := os.ReadFile(filepath.Join("..", "..", "development/scripts/devloop_ticket_queue.py"))
+	if err != nil {
+		t.Fatalf("read development/scripts/devloop_ticket_queue.py: %v", err)
+	}
+	if !strings.Contains(playbook, "development/scripts/devloop_ticket_queue.py") {
+		t.Errorf("playbook no longer tells a ticket-less turn how to select the next ticket:\n%s", playbook)
+	}
+	for _, required := range []string{"NEXT=none", "devloop_pr_preflight.sh"} {
+		if !strings.Contains(playbook, required) {
+			t.Errorf("playbook no longer documents the queue contract (%s):\n%s", required, playbook)
+		}
+	}
+	known := string(body) + "\n" + string(queueBody)
 	seen := map[string]bool{}
 	for _, flag := range documented {
 		if seen[flag] {
 			continue
 		}
 		seen[flag] = true
-		if !strings.Contains(string(body), `"`+flag+`"`) {
-			t.Errorf("playbook documents %s but %s does not define it", flag, script)
+		if !strings.Contains(known, `"`+flag+`"`) {
+			t.Errorf("playbook documents %s but neither script defines it", flag)
 		}
 	}
 

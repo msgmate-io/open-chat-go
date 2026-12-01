@@ -88,6 +88,12 @@ func ForgePlaybook(repo, ticketLine string) string {
 		b.WriteString("  or the credential helper the sandbox already installed, and never echo it into\n")
 		b.WriteString("  logs, files, commit messages or the chat.\n")
 	}
+	b.WriteString("- When no ticket was handed to you, pick the next one with\n")
+	b.WriteString("  `python3 development/scripts/devloop_ticket_queue.py --live` from the code\n")
+	b.WriteString("  repository root; it drops every ticket an open pull request already serves and\n")
+	b.WriteString("  prints `NEXT=<owner>/<repo>#<n>` plus the preflight and pull-request commands\n")
+	b.WriteString("  for that ticket. `NEXT=none` (exit 3) means the queue is empty: write that on\n")
+	b.WriteString("  the tracker umbrella ticket and stop instead of inventing work.\n")
 	b.WriteString("- Target trunk: `dev`. Open the pull request against `dev` (never `main`), carry only\n")
 	b.WriteString("  the ordinary code-change label and never push to `dev` or `main` directly.\n")
 	b.WriteString("- The pull request body needs the standalone line that closes the tracker ticket\n")
