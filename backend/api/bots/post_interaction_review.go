@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 
 	"backend/githublinks"
@@ -210,11 +209,12 @@ func pullNumber(raw *string) int {
 
 // runPullRequestReview submits the finished interaction as a pull request review.
 func runPullRequestReview(action postActionPullRequestReview, replyText string) error {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	apiBase := trackerAPIBaseOfReviewAction(action)
+	token := trackerPostToken(apiBase)
 	if token == "" {
-		return fmt.Errorf("%s is not configured; skipping pull request review post action", postGithubTokenEnv)
+		return trackerTokenMissingError(apiBase)
 	}
-	return submitPullRequestReview(token, action, replyText)
+	return submitPullRequestReviewTo(apiBase, token, action, replyText)
 }
 
 // submitPullRequestReview posts the review to GitHub.
@@ -250,16 +250,14 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
+	applyTrackerRequestHeaders(req, token, true)
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("github api returned status %d submitting pull request review", resp.StatusCode)
+		return fmt.Errorf("tracker api returned status %d submitting pull request review", resp.StatusCode)
 	}
 	return nil
 }

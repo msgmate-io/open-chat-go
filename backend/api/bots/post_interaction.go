@@ -241,19 +241,29 @@ func composePostCommentBody(action postActionGithubComment, replyText, defaultHe
 	return body
 }
 
-// postGithubInteractionComment posts the composed comment to GitHub.
+// postGithubInteractionComment posts the composed comment to the tracker the
+// action targets (GitHub or the self-hosted Forgejo tracker, ci#1207).
 func postGithubInteractionComment(action postActionGithubComment, replyText string) error {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	apiBase := trackerAPIBaseOfCommentAction(action)
+	token := trackerPostToken(apiBase)
 	if token == "" {
-		return fmt.Errorf("%s is not configured; skipping github post action", postGithubTokenEnv)
+		return trackerTokenMissingError(apiBase)
 	}
 	body := composePostCommentBody(action, replyText, postActionDefaultReportHeader)
-	return postGithubIssueComment(token, action, body)
+	return postTrackerIssueComment(apiBase, token, action, body)
 }
 
-// postGithubIssueComment POSTs a comment body to the action's target.
+// postGithubIssueComment POSTs a comment body to the action's target using the
+// public GitHub API (kept for the historical call sites and its tests).
 func postGithubIssueComment(token string, action postActionGithubComment, body string) error {
-	endpoint := strings.TrimSpace(commentTargetEndpoint(action, "https://api.github.com"))
+	return postTrackerIssueComment(trackerAPIBaseOfCommentAction(action), token, action, body)
+}
+
+// postTrackerIssueComment POSTs a comment body to the issue/pull the action
+// references. The endpoint comes from the action's own reference, so an
+// `issue_url` on the self-hosted tracker is served by that tracker.
+func postTrackerIssueComment(apiBase, token string, action postActionGithubComment, body string) error {
+	endpoint := strings.TrimSpace(commentTargetEndpoint(action, apiBase))
 	if endpoint == "" {
 		return fmt.Errorf("no github target endpoint could be derived from the post action")
 	}
@@ -265,16 +275,14 @@ func postGithubIssueComment(token string, action postActionGithubComment, body s
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
+	applyTrackerRequestHeaders(req, token, true)
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("github api returned status %d posting issue comment", resp.StatusCode)
+		return fmt.Errorf("tracker api returned status %d posting issue comment", resp.StatusCode)
 	}
 	return nil
 }
@@ -313,16 +321,14 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
+	applyTrackerRequestHeaders(req, token, true)
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("github api returned status %d posting the plan comment", resp.StatusCode)
+		return fmt.Errorf("tracker api returned status %d posting the plan comment", resp.StatusCode)
 	}
 	return nil
 }
@@ -412,12 +418,13 @@ func runPlanAutoImplement(db *gorm.DB, queueClient *asynq.Client, queueInspector
 	if strings.TrimSpace(action.Bot) == "" {
 		return fmt.Errorf("plan_auto_implement action has no bot configured")
 	}
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	apiBase := trackerAPIBaseOfPlanAction(action)
+	token := trackerPostToken(apiBase)
 	var commentErr error
 	if token == "" {
-		commentErr = fmt.Errorf("%s is not configured; skipping plan comment post action", postGithubTokenEnv)
+		commentErr = trackerTokenMissingError(apiBase)
 	} else {
-		commentErr = postPlanAutoImplementCommentTo("", token, action, replyText)
+		commentErr = postPlanAutoImplementCommentTo(apiBase, token, action, replyText)
 	}
 	dispatchErr := dispatchPlanImplementation(db, queueClient, queueInspector, chat, action, replyText, commentErr == nil)
 	if dispatchErr != nil {
@@ -545,17 +552,22 @@ func planImplementationGitHubAPIBase() string {
 }
 
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
-// the existing post token.
+// the existing post token. The tracker is derived from the action's own issue
+// reference (ci#1207), so a ticket on the self-hosted tracker is resolved there.
 func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (string, error) {
-	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	apiBase := trackerAPIBaseOfPlanAction(action)
+	token := trackerPostToken(apiBase)
 	if token == "" {
-		return "", fmt.Errorf("%s is not configured", postGithubTokenEnv)
+		return "", trackerTokenMissingError(apiBase)
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
-	return fetchIssueTitleTo(planImplementationGitHubAPIBase(), token, repo, action.Number)
+	if repo == "" && action.Issue != nil {
+		repo = githublinks.RepoSlug(*action.Issue)
+	}
+	return fetchIssueTitleTo(apiBase, token, repo, action.Number)
 }
 
-// fetchIssueTitleTo GETs an issue's title from the GitHub API. The apiBase
+// fetchIssueTitleTo GETs an issue's title from the tracker API. The apiBase
 // parameter lets tests point the lookup at a local server.
 func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) {
 	repo = strings.Trim(strings.TrimSpace(repo), "/")
@@ -571,15 +583,14 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	applyTrackerRequestHeaders(req, token, false)
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("github api returned status %d fetching the issue title", resp.StatusCode)
+		return "", fmt.Errorf("tracker api returned status %d fetching the issue title", resp.StatusCode)
 	}
 	payload := struct {
 		Title string `json:"title"`
@@ -589,7 +600,7 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	}
 	title := strings.TrimSpace(payload.Title)
 	if title == "" {
-		return "", fmt.Errorf("github returned an empty title for %s#%d", repo, number)
+		return "", fmt.Errorf("tracker returned an empty title for %s#%d", repo, number)
 	}
 	return title, nil
 }

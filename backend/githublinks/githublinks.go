@@ -75,6 +75,23 @@ func APIBase(rawURL string) string {
 	return apiScheme(parsed) + "://" + parsed.Host + forgejoAPIRoot
 }
 
+// IsGitHubAPIBase reports whether rawBase points at the public GitHub REST API
+// (api.github.com), which needs the vendor media type and the GitHub credential.
+// Every other base — the self-hosted Forgejo/Gitea instance included — is spoken
+// to with the plain JSON media type. A local override such as
+// `http://127.0.0.1:9/api/v1` (tests) is not GitHub either.
+func IsGitHubAPIBase(rawBase string) bool {
+	parsed, ok := parseURL(rawBase)
+	if !ok {
+		// An empty base means "the default tracker", which is GitHub.
+		return strings.TrimSpace(rawBase) == ""
+	}
+	if !isGitHubHost(parsed) {
+		return false
+	}
+	return true
+}
+
 // RepoSlug extracts the `owner/repo` slug from a tracker web or API issue URL.
 func RepoSlug(rawURL string) string {
 	ref, ok := parseIssueRef(rawURL)
