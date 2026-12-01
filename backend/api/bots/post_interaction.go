@@ -564,7 +564,7 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	}
 	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = gitforges.APIBaseFor(repo)
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/issues/%d", base, repo, number)
 	req, err := http.NewRequest(http.MethodGet, endpoint, nil)

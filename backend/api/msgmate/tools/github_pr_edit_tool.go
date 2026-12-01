@@ -31,12 +31,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/gitforges"
 )
 
 const (
-	// defaultGitHubAPIBase is the public GitHub REST API. The stub tests point
-	// the tool elsewhere through init["github_api_base"].
-	defaultGitHubAPIBase = "https://api.github.com"
 	// githubTrunkBranch is the branch this repo develops on; a retarget away
 	// from it needs allow_base_retarget.
 	githubTrunkBranch = "dev"
@@ -109,7 +108,10 @@ var GitHubPREditToolDef = ToolDefinition{
 		}
 		apiBase := strings.TrimSpace(githubStringFromInit(init, "github_api_base"))
 		if apiBase == "" {
-			apiBase = defaultGitHubAPIBase
+			// The configured forge decides the REST base, so the same tool
+			// edits pull requests on github.com and on a self-hosted
+			// git.msgmate.io (ci#1207).
+			apiBase = gitforges.APIBaseFor(in.Repo)
 		}
 		result, err := runGitHubPREdit(newAPIHTTPClient(), apiBase, token, in)
 		if err != nil {
