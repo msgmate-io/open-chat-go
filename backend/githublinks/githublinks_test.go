@@ -73,3 +73,21 @@ func TestHumanURL(t *testing.T) {
 		})
 	}
 }
+
+func TestHumanURLSelfHostedForge(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"forgejo issue api url becomes web url", "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207", "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207"},
+		{"forgejo comment api url becomes web url", "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/comments/4711", "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/comments/4711"},
+		{"forgejo v3 prefix is handled", "https://git.msgmate.io/api/v3/repos/acme/widgets/pulls/9", "https://git.msgmate.io/acme/widgets/pulls/9"},
+		{"forgejo human url is left untouched", "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207", "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207"},
+		{"forgejo api url without repo path is untouched", "https://git.msgmate.io/api/v1/version", "https://git.msgmate.io/api/v1/version"},
+		{"github api url still resolves", "https://api.github.com/repos/acme/widgets/issues/1", "https://github.com/acme/widgets/issues/1"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := HumanURL(c.in); got != c.want {
+				t.Fatalf("HumanURL(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
+	}
+}
