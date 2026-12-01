@@ -448,7 +448,10 @@ jobs:
     # SANDBOX_TEST_TIMEOUT; extra minutes cover startup/verification/upload.
     timeout-minutes: 30
     needs: [discover, backend-image, sandbox-image-ensure]
-    if: needs.discover.outputs.tests != '' && needs.discover.outputs.tests != '[]'
+    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
+    # (it fails the job with "'runs-on' key not defined"). Gate on the
+    # dependency results here; the discovered-test check runs in the guard step.
+    if: always() && needs.discover.result == 'success'
     strategy:
       fail-fast: false
       # The sandbox backend and the CI runner fleet share one provider key; the
@@ -493,7 +496,18 @@ jobs:
       SANDBOX_GH_PR_REPO: ${{ inputs.gh_pr_repo || inputs.source_repo || github.repository }}
       SANDBOX_GH_PR_NUMBER: ${{ inputs.gh_pr_number || inputs.pr_number }}
     steps:
+      - name: Evaluate job guard
+        id: guard
+        run: |
+          set -euo pipefail
+          if [ "${{ needs.discover.outputs.tests != '' && needs.discover.outputs.tests != '[]' }}" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "no discovered tests; remaining steps are skipped"
+          fi
       - name: Install CI prerequisites
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           missing=()
@@ -520,6 +534,7 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository
+        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.target_ref }}
@@ -531,6 +546,7 @@ jobs:
           fetch-depth: 0
 
       - name: Materialize integrations
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           git config --global url."https://x-access-token:${{ secrets.BOT_TOKEN || github.token }}@github.com/".insteadOf "https://github.com/"
@@ -538,11 +554,13 @@ jobs:
           "$BUILD_TOOLS" sync --frozen --profile full-ci
 
       - name: Login to GHCR for backend image pull
+        if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u "${{ github.actor }}" --password-stdin
 
       - name: Run sandbox test ${{ matrix.test }}
+        if: steps.guard.outputs.should_run == 'true'
         id: test
         # Independent wall-clock backstop below the 30-minute job cap. The
         # native coder is model-driven, so a single test can miss on variance
@@ -686,7 +704,7 @@ jobs:
           done
 
       - name: Upload sandbox test result
-        if: always() && inputs.upload_artifacts
+        if: always() && steps.guard.outputs.should_run == 'true' && inputs.upload_artifacts
         uses: actions/upload-artifact@v3
         with:
           name: sandbox-result-${{ matrix.test }}
