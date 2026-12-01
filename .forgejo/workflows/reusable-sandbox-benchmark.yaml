@@ -16,7 +16,12 @@
 #         post_results: true
 #         results_target: pr
 #         pr_number: "123"
-#       secrets: inherit
+#
+# Forgejo's `workflow_call` supports only `inputs` and `outputs` -- a `secrets:`
+# key (including `secrets: inherit`) on either side makes the WHOLE workflow
+# file fail to parse with "workflow_call only supports keys inputs and outputs".
+# Reusable workflows therefore receive the caller's secrets implicitly; never
+# add `secrets:` to the `on.workflow_call` block or to a `uses:` step.
 #
 # Manual runs use the thin `sandbox-benchmark.yaml` dispatcher.
 name: Reusable Sandbox Benchmark

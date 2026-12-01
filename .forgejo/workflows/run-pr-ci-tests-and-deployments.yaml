@@ -2226,7 +2226,6 @@ jobs:
       bot_user: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
       gh_pr_repo: ${{ github.repository }}
       gh_pr_number: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
-    secrets: inherit
 
   dispatch-private-sandbox-tests:
     name: Dispatch Private Sandbox Tests
