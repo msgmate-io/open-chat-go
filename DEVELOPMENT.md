@@ -52,6 +52,35 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+### The loop is forge-aware: tickets live on `git.msgmate.io` (ci#1207)
+
+The automatic development loop reads and writes its tickets on the Forgejo
+instance, so the backend must not assume the public GitHub REST API. One package
+decides which forge a target belongs to - `backend/forgehost`:
+
+| Setting | Meaning |
+| --- | --- |
+| `OPEN_CHAT_GIT_PROVIDER` | `github` (default) or `forgejo` |
+| `OPEN_CHAT_GIT_API_BASE` | API base, eg `https://git.msgmate.io/api/v1` |
+| `OPEN_CHAT_GIT_WEB_BASE` | human base, eg `https://git.msgmate.io` |
+
+With nothing configured it resolves to public GitHub, so an unchanged deployment
+behaves exactly as before. Per-repo and per-URL inference (`ForRepo`, `ForURL`)
+means an issue/PR URL on a known forge host picks that forge even when the
+process default is GitHub - that is what keeps `githublinks.HumanURL` and the
+`backend/api/bots` post actions (issue comments, plan comments, review
+submission) pointing at the tracker the ticket actually lives on. Error messages
+name the forge that was really called (`github api` / `forgejo api`).
+
+Because every agent needs to clone, push and comment, egress to the forge is part
+of the boundary contract: `sandboxpool.DefaultEgressTargets` carries a `forge`
+probe for `git.msgmate.io:443`, `sandboxsession.DefaultNetnsEgressHosts` lists
+the same host, and the shell probes agree
+(`development/scripts/sandbox-pool-egress-gate.sh`,
+`development/scripts/sandbox-workspace-netns.sh`). A sandbox that cannot reach
+the forge fails the gate instead of silently developing nothing. Only host names
+and ports are recorded here - never a token.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
