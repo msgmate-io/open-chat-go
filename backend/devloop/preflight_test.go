@@ -233,7 +233,6 @@ func TestLoopPreflightTicketReferenceForms(t *testing.T) {
 		"msgmate-io/open-chat-go-ci#1207",
 		"https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
 		"https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
-		"https://github.com/msgmate-io/open-chat-go-ci/issues/1207",
 	}
 	var want string
 	for _, form := range forms {
@@ -291,4 +290,55 @@ func TestLoopPreflightRejectsMalformedTicket(t *testing.T) {
 			t.Fatalf("ticket %q should be reported as an unusable reference", ticket)
 		}
 	}
+}
+
+// ci#1207: the tracker lives on git.msgmate.io while the code repository can
+// still be routed to github.com when the split-forge owner is not configured.
+// The ticket reference parses fine in that state, so the only symptom used to be
+// a nameless 404 on the write-back; the host check has to name it up front.
+func TestLoopPreflightTicketHostMismatch(t *testing.T) {
+	isolateForgeEnv(t)
+	t.Setenv(githublinks.EnvGitForgejoToken, "forgejo-credential-value")
+	t.Setenv(githublinks.EnvGitHubPostToken, "github-credential-value")
+
+	// Repository routed to the self-hosted forge, ticket handed in from github.com.
+	t.Setenv(githublinks.EnvGitProvider, "forgejo")
+	t.Setenv(githublinks.EnvGitWebBase, "https://git.msgmate.io")
+	report := LoopPreflight("open-chat/open-chat-go", "https://github.com/msgmate-io/open-chat-go-ci/issues/1207")
+	if report.TrackerLine == "" {
+		t.Fatal("a ticket on the other forge still resolves to a tracker line")
+	}
+	assertDefect(t, report, "ticket host matches forge")
+
+	// Repository routed to github.com, ticket handed in from the self-hosted forge.
+	t.Setenv(githublinks.EnvGitProvider, "")
+	t.Setenv(githublinks.EnvGitWebBase, "")
+	t.Setenv(githublinks.EnvGitForgejoOwners, "")
+	report = LoopPreflight("open-chat/open-chat-go", "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207")
+	assertDefect(t, report, "ticket host matches forge")
+	if report.TicketHost != "git.msgmate.io" {
+		t.Fatalf("ticket host = %q, want git.msgmate.io", report.TicketHost)
+	}
+
+	// The compact reference carries no host, so nothing can be compared: it must
+	// not be reported as a mismatch.
+	report = LoopPreflight("open-chat/open-chat-go", "msgmate-io/open-chat-go-ci#1207")
+	for _, defect := range report.Defects() {
+		if defect.Name == "ticket host matches forge" {
+			t.Fatalf("a hostless reference must not fail the host check: %+v", defect)
+		}
+	}
+}
+
+func assertDefect(t *testing.T, report PreflightReport, name string) {
+	t.Helper()
+	for _, defect := range report.Defects() {
+		if defect.Name == name {
+			if !strings.Contains(defect.Fix, githublinks.EnvGitProvider) {
+				t.Fatalf("fix = %q, want it to name %s", defect.Fix, githublinks.EnvGitProvider)
+			}
+			return
+		}
+	}
+	t.Fatalf("expected a %q defect, got %+v", name, report.Defects())
 }

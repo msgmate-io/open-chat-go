@@ -56,7 +56,10 @@ type PreflightReport struct {
 	AuthScheme       string
 	AcceptHeader     string
 
-	TrackerLine           string
+	TrackerLine string
+	// TicketHost is the host of the ticket reference when the dispatch carried a
+	// URL form; a compact `owner/repo#123` reference has no host to route by.
+	TicketHost            string
 	ContinuityInstruction bool
 	ForgePlaybook         bool
 	// TicketWriteBack reports whether the dispatch still tells the agent how to
@@ -148,7 +151,8 @@ func LoopPreflight(repo, ticket string) PreflightReport {
 	})
 
 	// Ticket continuity: the second half of ci#1207.
-	ref, hasRef := parseTicketRef(report.Ticket)
+	ref, hasRef, ticketHost := parseTicketRef(report.Ticket)
+	report.TicketHost = ticketHost
 	if ref.Valid() {
 		report.TrackerLine = ticketcontinuity.TrackerLine(ref)
 		instruction := ticketcontinuity.Instruction(ref)
@@ -184,6 +188,20 @@ func LoopPreflight(repo, ticket string) PreflightReport {
 		OK:     ticketOK,
 		Detail: detail,
 		Fix:    "use owner/repo#123 or an issue URL on either forge",
+	})
+
+	report.Checks = append(report.Checks, PreflightCheck{
+		Name: "ticket host matches forge",
+		// ci#1207: the tracker lives on git.msgmate.io while the repository may
+		// still be routed to github.com (no split-forge owner configured). The
+		// ticket reference then parses fine, every reachable check passes, and
+		// the loop only fails later as a nameless 404 on the write-back. Compare
+		// the two hosts here instead. Passes when nothing is routable: an
+		// unusable reference is reported by the ticket-reference check and a
+		// compact `owner/repo#123` reference carries no host.
+		OK:     !ticketOK || report.TicketHost == "" || ticketHostMatchesForge(report.TicketHost, report.WebBase),
+		Detail: ticketHostDetail(report.TicketHost, report.WebBase),
+		Fix:    "route the code repository to the forge that serves the ticket (set OPEN_CHAT_GIT_PROVIDER=forgejo, OPEN_CHAT_GIT_WEB_BASE and put the owner into OPEN_CHAT_GIT_FORGEJO_OWNERS), or dispatch a ticket on the forge the repository is routed to",
 	})
 
 	report.Checks = append(report.Checks, PreflightCheck{
@@ -348,27 +366,65 @@ func escapeCell(value string) string {
 }
 
 // parseTicketRef accepts the two forms a dispatch can carry: a full issue URL on
-// either forge, or the compact `owner/repo#123` reference.
-func parseTicketRef(ticket string) (ticketcontinuity.Ref, bool) {
+// either forge, or the compact `owner/repo#123` reference. The host of the URL
+// form is returned alongside the reference: it is what routes the ticket, so a
+// URL on a forge the repository is not routed to has to be visible.
+func parseTicketRef(ticket string) (ticketcontinuity.Ref, bool, string) {
 	raw := strings.TrimSpace(ticket)
 	if raw == "" {
-		return ticketcontinuity.Ref{}, false
+		return ticketcontinuity.Ref{}, false, ""
 	}
 	if strings.Contains(raw, "://") {
-		return ticketcontinuity.RefFromIssueURL(raw)
+		host := ""
+		if parsed, err := url.Parse(raw); err == nil {
+			host = strings.ToLower(parsed.Hostname())
+		}
+		ref, ok := ticketcontinuity.RefFromIssueURL(raw)
+		return ref, ok, host
 	}
 	slug, number, found := strings.Cut(raw, "#")
 	if !found {
-		return ticketcontinuity.Ref{}, false
+		return ticketcontinuity.Ref{}, false, ""
 	}
 	parsed, err := strconv.Atoi(strings.TrimSpace(number))
 	if err != nil || parsed <= 0 {
-		return ticketcontinuity.Ref{}, false
+		return ticketcontinuity.Ref{}, false, ""
 	}
 	owner, repo, found := strings.Cut(strings.Trim(strings.TrimSpace(slug), "/"), "/")
 	if !found || owner == "" || repo == "" {
-		return ticketcontinuity.Ref{}, false
+		return ticketcontinuity.Ref{}, false, ""
 	}
 	ref := ticketcontinuity.Ref{Owner: owner, Repo: repo, Number: parsed}
-	return ref, ref.Valid()
+	return ref, ref.Valid(), ""
+}
+
+// ticketHostMatchesForge reports whether the ticket URL host is the forge the
+// repository is routed to. It compares registrable hosts so a REST URL
+// (`git.msgmate.io/api/v1/repos/...`) and a browsable one (`git.msgmate.io/...`)
+// agree, and so `www.github.com` still matches `github.com`.
+func ticketHostMatchesForge(ticketHost, webBase string) bool {
+	forgeHost := ""
+	if parsed, err := url.Parse(strings.TrimSpace(webBase)); err == nil {
+		forgeHost = strings.ToLower(parsed.Hostname())
+	}
+	if ticketHost == "" || forgeHost == "" {
+		return false
+	}
+	return trimWWW(ticketHost) == trimWWW(forgeHost)
+}
+
+// ticketHostDetail renders both hosts (never a credential) for the report row.
+func ticketHostDetail(ticketHost, webBase string) string {
+	switch {
+	case ticketHost == "":
+		return fmt.Sprintf("ticket carries no host; repository forge %s", webBase)
+	case webBase == "":
+		return fmt.Sprintf("ticket on %s; repository is not routed to a forge", ticketHost)
+	default:
+		return fmt.Sprintf("ticket on %s, repository routed to %s", ticketHost, webBase)
+	}
+}
+
+func trimWWW(host string) string {
+	return strings.TrimPrefix(host, "www.")
 }

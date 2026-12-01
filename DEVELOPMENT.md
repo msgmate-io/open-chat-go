@@ -193,8 +193,15 @@ The report resolves, for the repository and the tracker ticket independently:
 the forge provider, the browsable base, the REST base, the `Authorization`
 scheme (`Bearer` on github.com, `token` on Forgejo), the `Accept` header, the
 tracker line, whether the dispatch prompt carries the continuity instruction and
-whether it carries the forge block. Without `--probe` it performs no network
-call (`--probe` is refused/offline-safe by reporting the transport error), and it
+whether it carries the forge block. The `ticket host matches forge` check
+compares the host of the ticket URL with the forge the repository is routed to:
+a tracker on `git.msgmate.io` plus a repository that still routes to
+`github.com` (the split forge is only active once the owner is listed in
+`OPEN_CHAT_GIT_FORGEJO_OWNERS`) parses perfectly and then fails as a nameless
+404 on the write-back, so it is reported as the routing mismatch it is. A compact
+`owner/repo#123` reference carries no host and is not compared. Without
+`--probe` it performs no network call (`--probe` is refused/offline-safe by
+reporting the transport error), and it
 never renders a credential value - only the *name* of the variable that is set,
 which `backend/devloop/preflight_test.go` asserts by grepping the rendered
 report for the secret.
