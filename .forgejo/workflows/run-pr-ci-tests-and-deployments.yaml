@@ -120,30 +120,25 @@ on:
       - main
 
 concurrency:
-  # Key pull-request runs by PR number *and* head SHA. A run that is parked
-  # waiting on a protected deployment environment is not cancelled by
-  # `cancel-in-progress` (GitHub does not cancel environment-gated runs), so a
-  # plain `pr-ci-<number>` group lets one stale, unapproved run block every
-  # later run for the same PR. Scoping to the head SHA lets a fresh push start
-  # immediately; the per-environment `pr-deploy-<number>` job concurrency still
-  # serialises/cancels the actual deploys.
+  # Key pull-request runs by PR number ALONE so a new push cancels every
+  # in-flight run of the same pull request (ci#1207).
   #
-  # The same reasoning applies to the post-merge flow: a stalled merged-deploy
-  # run guarded by a protected environment cannot be cancelled with
-  # `cancel-in-progress`, so keying merged runs only by `base.ref` let one stale
-  # merge block every later merge (`merged-deploy-main` starvation). Keying them
-  # by the merge commit lets a fresh merge start immediately;
-  # `cancel-superseded-merged-deployment` then cancels the stale run and the
-  # per-environment dispatch job concurrency serialises the actual deploys.
-  # ci#1080: a `push` run carries no `pull_request` payload, so it needs its own
-  # group key; without this arm every push to `dev` would collapse into the
-  # shape-invalid `pr-ci--` group and cancel the run that implements the hop.
-  # ci#1173: the arm is keyed by the pushed ref name, so a push to `main` gets
-  # its own `main-push-<after>` group and cannot cross-cancel the `dev-push-<after>`
-  # group. `dev` keeps the exact key it had before (`dev-push-<after>`), and a
-  # `main` push can never land in the `merged-deploy-*` group either: that group
-  # is only reachable from a `pull_request` payload, which a push run does not
-  # carry.
+  # This used to be keyed by `pr-<number>-<head.sha>` to work around GitHub not
+  # cancelling environment-gated runs: a stale run parked on a protected
+  # deployment would otherwise block every later run. On Forgejo that
+  # workaround backfires badly -- a new commit lands in a brand-new group, so
+  # nothing old is ever cancelled and every push adds a full parallel run.
+  # Observed: one commit produced 8 runs at 0s (push + pull_request arms of
+  # every workflow), and PR #4 accumulated 80 pending checks.
+  #
+  # The starvation risk it protected against is handled by cancelling the stale
+  # run explicitly (`cancel-superseded-merged-deployment`, and the
+  # `pr-deploy-<number>` per-environment job concurrency), which serialises the
+  # actual deploys without letting a dead run hold the group forever.
+  #
+  # The same reasoning applies to the post-merge flow: keying merged runs only
+  # by `base.ref` let one stale merge block every later merge, so they stay
+  # keyed by the merge commit.
   group: >-
     ${{ github.event_name == 'workflow_dispatch'
         && format('manual-deploy-{0}', github.run_id)
@@ -151,7 +146,7 @@ concurrency:
         && format('{0}-push-{1}', github.ref_name, github.event.after)
         || github.event.action == 'closed'
         && format('merged-deploy-{0}-{1}', github.event.pull_request.base.ref, github.event.pull_request.merge_commit_sha)
-        || format('pr-ci-{0}-{1}', github.event.pull_request.number, github.event.pull_request.head.sha) }}
+        || format('pr-ci-{0}', github.event.pull_request.number) }}
   cancel-in-progress: true
 
 permissions:
