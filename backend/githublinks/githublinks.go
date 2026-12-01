@@ -19,6 +19,14 @@ const (
 	forgejoAPIRoot = "/api/v1"
 	// reposSegment prefixes the repo resource on both REST APIs.
 	reposSegment = "repos"
+
+	// SelfHostedHost is the self-hosted Forgejo instance that carries the
+	// open-chat-go-ci tracker (ci#1207). It is exported so the sandbox egress
+	// allow-lists, the post-action credential resolution and the docs agree on
+	// one host name instead of repeating a literal.
+	SelfHostedHost = "git.msgmate.io"
+	// SelfHostedAPIBase is the REST base of that instance.
+	SelfHostedAPIBase = "https://" + SelfHostedHost + forgejoAPIRoot
 )
 
 // HumanURL converts a REST API URL into the equivalent human-browsable web URL,

@@ -40,6 +40,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/githublinks"
 )
 
 // Deployment levers. All of them are optional.
@@ -103,11 +105,15 @@ const (
 
 // DefaultNetnsEgressHosts are the endpoints the credential flow of ci#497 and
 // `gh` need, probed from *inside* the namespace by the verification script so a
-// namespace that lost its egress is never mistaken for a working boundary.
+// namespace that lost its egress is never mistaken for a working boundary. The
+// self-hosted Forgejo instance of the open-chat-go-ci tracker is part of that
+// set as well (ci#1207): the automatic development loop has to reach it from
+// inside the workspace namespace.
 var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",
+	githublinks.SelfHostedHost,
 }
 
 // Sentinel errors callers can match with errors.Is.
