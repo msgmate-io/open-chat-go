@@ -137,6 +137,76 @@ func Missing(root string) []string {
 	return misses
 }
 
+// LoopWorkflow is the workflow that keeps the loop tooling honest on every pull
+// request against `dev`.
+const LoopWorkflow = ".forgejo/workflows/dev-loop-pr-hygiene.yaml"
+
+// LoopContractJob is the job inside LoopWorkflow that runs the Go half of the
+// loop contract (the forge routing, the preflight and the continuity rules).
+const LoopContractJob = "loop-contract"
+
+// LoopContractPackages are the Go packages that implement the automatic
+// development loop. Each one must stay in the job's `go test` call and in the
+// workflow's `paths:` filter: a package dropped from the test call is unchecked,
+// and a package dropped from the filter means a change to it no longer even runs
+// the job - both leave a broken loop looking green.
+var LoopContractPackages = []string{
+	"backend/devloop",
+	"backend/devloopdoc",
+	"backend/ticketcontinuity",
+	"backend/githublinks",
+	"backend/scripts/devloop_preflight",
+}
+
+// LoopContractNeeds are the literal fragments the loop-contract job must carry
+// beyond the package list.
+//
+//   - the targeted test call, so the job cannot degrade into a no-op;
+//   - the preflight CLI in `--check` mode, which is the operator entry point for
+//     "does this deployment config still serve the tracker?";
+//   - the split-forge routing variables the preflight reads, so the check keeps
+//     running against a wired forge instead of the github.com default; and
+//   - the negative case, because a preflight that only ever passes cannot catch
+//     the nameless-404 write-back failure the ticket was about.
+var LoopContractNeeds = []string{
+	"go test ./devloop/...",
+	"scripts/devloop_preflight",
+	"--check",
+	"OPEN_CHAT_GIT_FORGEJO_OWNERS",
+	"if go run ./scripts/devloop_preflight",
+}
+
+// MissingLoopWorkflow reports what the PR-hygiene workflow no longer wires for
+// the Go half of the loop contract. An empty result means a pull request that
+// touches the loop's packages is tested by PR CI instead of only by the heavy
+// promotion gate.
+func MissingLoopWorkflow(root string) []string {
+	body, err := os.ReadFile(filepath.Join(root, LoopWorkflow))
+	if err != nil {
+		return []string{LoopWorkflow + " is unreadable (" + err.Error() +
+			"); nothing runs the loop contract before the promotion gate"}
+	}
+	text := string(body)
+	var misses []string
+	if !strings.Contains(text, LoopContractJob) {
+		misses = append(misses, LoopWorkflow+" no longer defines the "+LoopContractJob+
+			" job, so the Go half of the loop contract is unchecked until the promotion PR")
+	}
+	for _, pkg := range LoopContractPackages {
+		if !strings.Contains(text, pkg) {
+			misses = append(misses, LoopWorkflow+" no longer names "+pkg+
+				", so the "+LoopContractJob+" job stops covering it")
+		}
+	}
+	for _, needle := range LoopContractNeeds {
+		if !strings.Contains(text, needle) {
+			misses = append(misses, LoopWorkflow+" no longer runs "+quote(needle)+
+				" in the "+LoopContractJob+" job")
+		}
+	}
+	return misses
+}
+
 // quote renders a needle for a message without adding escape noise.
 func quote(needle string) string {
 	return "\"" + needle + "\""

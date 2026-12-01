@@ -16,6 +16,16 @@
 # Both are hermetic: the tests stub `gh` and the forge REST reader, so this job
 # needs no GitHub token, no network and no repository history. Path-filtered, so
 # it only runs on PRs that touch the dev-loop tooling.
+#
+# ci#1207 follow-up: the *Go* half of the loop contract (backend/devloop's
+# preflight, backend/ticketcontinuity's one-PR-per-ticket rules, the
+# backend/githublinks forge routing and the dispatch-prompt guard in
+# backend/devloopdoc) was only ever checked by the full backend suite, i.e. by the
+# heavy promotion gate - so a change that broke the routing or the continuity
+# instruction could reach `dev` without any job naming the loop. The `loop
+# contract` job runs exactly those packages plus the preflight CLI in `--check`
+# mode against a synthetic split-forge environment, so the automatic development
+# loop cannot regress silently.
 name: Dev loop PR hygiene
 
 on:
@@ -25,10 +35,18 @@ on:
       - development/scripts/ticket_pr_dedupe.py
       - development/scripts/forgejo_pr.py
       - development/scripts/forgejo_pr_list.py
+      - development/scripts/devloop_ticket_ref.py
       - development/scripts/tests/test_devloop_pr_preflight.sh
       - development/scripts/tests/test_ticket_pr_dedupe.py
       - development/scripts/tests/test_forgejo_pr.py
       - development/scripts/tests/test_forgejo_pr_list.py
+      - development/scripts/tests/test_devloop_ticket_ref.py
+      - backend/devloop/**
+      - backend/devloopdoc/**
+      - backend/ticketcontinuity/**
+      - backend/githublinks/**
+      - backend/scripts/devloop_preflight/**
+      - backend/api/bots/post_interaction.go
       - .forgejo/workflows/dev-loop-pr-hygiene.yaml
   workflow_dispatch:
 
@@ -84,3 +102,86 @@ jobs:
         run: |
           set -euo pipefail
           bash development/scripts/tests/test_devloop_pr_preflight.sh
+
+      - name: ticket reference resolver tests (no network)
+        run: |
+          set -euo pipefail
+          python3 development/scripts/tests/test_devloop_ticket_ref.py
+
+  loop-contract:
+    name: automatic development loop contract (Go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: gofmt
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l backend/devloop backend/devloopdoc \
+            backend/ticketcontinuity backend/githublinks \
+            backend/scripts/devloop_preflight)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed on:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      # The unit tests of the loop contract: forge routing (backend/githublinks),
+      # the dispatch-prompt forge block and preflight checks (backend/devloop),
+      # the one-PR-per-ticket continuity rules (backend/ticketcontinuity) and the
+      # documentation guard (backend/devloopdoc). All hermetic - no forge is
+      # contacted, no token is needed.
+      - name: loop contract unit tests
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          go test ./devloop/... ./devloopdoc/... ./ticketcontinuity/... \
+            ./githublinks/... ./scripts/devloop_preflight/...
+
+      # The preflight CLI is what an operator runs after a deployment config
+      # change, so a green unit suite is not enough: it must exit 0 on a
+      # correctly wired split forge (code repo and ticket both on git.msgmate.io)
+      # and non-zero when the routing cannot serve the ticket. The synthetic
+      # values below are shape-only: no real host credential is used, and the
+      # report never renders a value anyway.
+      - name: preflight CLI passes on a wired split forge
+        env:
+          OPEN_CHAT_GIT_PROVIDER: forgejo
+          OPEN_CHAT_GIT_WEB_BASE: https://git.msgmate.io
+          OPEN_CHAT_GIT_FORGEJO_OWNERS: msgmate-io
+          OPEN_CHAT_GIT_FORGEJO_TOKEN: shape-only-not-a-credential
+        run: |
+          set -euo pipefail
+          cd backend
+          go run ./scripts/devloop_preflight \
+            --repo msgmate-io/open-chat-go \
+            --ticket https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207 \
+            --check
+
+      - name: preflight CLI fails when the ticket host is not served
+        env:
+          # github.com routing with a git.msgmate.io tracker: the exact shape that
+          # pushed branches and then died on a nameless 404 during write-back.
+          OPEN_CHAT_GIT_PROVIDER: github
+          OPEN_CHAT_GIT_WEB_BASE: ""
+          OPEN_CHAT_GIT_API_BASE: ""
+          OPEN_CHAT_GIT_FORGEJO_OWNERS: ""
+          GH_TOKEN: shape-only-not-a-credential
+        run: |
+          set -euo pipefail
+          cd backend
+          if go run ./scripts/devloop_preflight \
+              --repo msgmate-io/open-chat-go \
+              --ticket https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207 \
+              --check > /tmp/preflight.log 2>&1; then
+            echo "preflight passed although the ticket host is not served"
+            cat /tmp/preflight.log
+            exit 1
+          fi
+          grep -q 'FAIL' /tmp/preflight.log

@@ -500,6 +500,31 @@ the guard reports `reason=forgejo-pr-list-failed`, so the deployment must export
 dedupe guard to see that fleet. The token is only ever sent in the request
 header and never printed; the tests assert both.
 
+Neither guard above is a *Go* test, and the Go half of the loop contract used to
+be checked only by the full backend suite, i.e. by the heavy promotion gate: a
+change could break the forge routing, the preflight checks or the continuity
+instruction and still reach `dev` without any lightweight job naming the loop.
+The `loop-contract` job of the same workflow now runs, for exactly the packages
+that implement the loop - `backend/devloop`, `backend/devloopdoc`,
+`backend/ticketcontinuity`, `backend/githublinks` and the
+`backend/scripts/devloop_preflight` CLI - the targeted unit suite, `gofmt`, and
+the preflight itself in both directions: it must exit 0 for a correctly wired
+split forge (code repository and tracker both on `git.msgmate.io`) and
+**non-zero** when the ticket host is not served, which is the shape that used to
+push a branch and then die on a nameless 404 during write-back. Reproduce it
+locally with
+
+```bash
+cd backend
+OPEN_CHAT_GIT_PROVIDER=forgejo OPEN_CHAT_GIT_WEB_BASE=https://git.msgmate.io \
+OPEN_CHAT_GIT_FORGEJO_OWNERS=msgmate-io \
+  go run ./scripts/devloop_preflight --repo msgmate-io/open-chat-go \
+  --ticket https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207 --check
+```
+
+so the loop can be re-validated after every deployment config change without
+waiting for the promotion PR.
+
 Those two loop facts are prose-only, so nothing fails to compile when they rot:
 a docs edit that stops naming the Forgejo host, or that moves the tracker line
 into a sentence, silently breaks the loop instead of a test. `backend/devloopdoc`

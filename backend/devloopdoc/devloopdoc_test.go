@@ -203,3 +203,82 @@ func TestMarkersCoverTheTrackerHostAndClosingLine(t *testing.T) {
 		t.Fatalf("markers must cover the tracker host, the anchored closing line and the ticket write-back: %+v", markers)
 	}
 }
+
+func TestMissingLoopWorkflowIsEmptyForTheRepositoryWorkflow(t *testing.T) {
+	// ci#1207: the loop contract must be checked on every pull request that
+	// touches it, not only by the heavy promotion gate. This is the regression
+	// guard for the job that does it.
+	root := filepath.Join("..", "..")
+	if _, err := os.Stat(filepath.Join(root, LoopWorkflow)); err != nil {
+		t.Skipf("repository root not available: %v", err)
+	}
+	if misses := MissingLoopWorkflow(root); len(misses) > 0 {
+		t.Fatalf("the automatic development loop contract wiring regressed:\n%s", strings.Join(misses, "\n"))
+	}
+}
+
+func TestMissingLoopWorkflowReportsDroppedPackageAndStep(t *testing.T) {
+	root := t.TempDir()
+	workflow := filepath.Join(root, ".forgejo", "workflows")
+	if err := os.MkdirAll(workflow, 0o755); err != nil {
+		t.Fatalf("seed workflow dir: %v", err)
+	}
+	// A workflow that keeps the job name but lost the preflight package and the
+	// negative preflight case: exactly the drift that leaves a broken loop
+	// looking green.
+	var body strings.Builder
+	body.WriteString("jobs:\n  loop-contract:\n    steps:\n")
+	for _, pkg := range LoopContractPackages {
+		if pkg == "backend/scripts/devloop_preflight" {
+			continue
+		}
+		body.WriteString("      # " + pkg + "\n")
+	}
+	body.WriteString("      - run: go test ./devloop/... ./devloopdoc/... ./ticketcontinuity/... ./githublinks/...\n")
+	body.WriteString("      - run: go run ./scripts/devloop_preflight --check\n")
+	body.WriteString("        env:\n          OPEN_CHAT_GIT_FORGEJO_OWNERS: msgmate-io\n")
+	if err := os.WriteFile(filepath.Join(workflow, "dev-loop-pr-hygiene.yaml"), []byte(body.String()), 0o644); err != nil {
+		t.Fatalf("seed workflow: %v", err)
+	}
+
+	misses := MissingLoopWorkflow(root)
+	joined := strings.Join(misses, "\n")
+	if !strings.Contains(joined, "backend/scripts/devloop_preflight") {
+		t.Fatalf("expected a miss naming the dropped preflight package, got: %s", joined)
+	}
+	if !strings.Contains(joined, "if go run ./scripts/devloop_preflight") {
+		t.Fatalf("expected a miss naming the dropped negative preflight case, got: %s", joined)
+	}
+	if len(misses) != 2 {
+		t.Fatalf("expected exactly 2 misses, got %d: %v", len(misses), misses)
+	}
+}
+
+func TestMissingLoopWorkflowReportsMissingJob(t *testing.T) {
+	root := t.TempDir()
+	workflow := filepath.Join(root, ".forgejo", "workflows")
+	if err := os.MkdirAll(workflow, 0o755); err != nil {
+		t.Fatalf("seed workflow dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workflow, "dev-loop-pr-hygiene.yaml"), []byte("jobs:\n  preflight:\n"), 0o644); err != nil {
+		t.Fatalf("seed workflow: %v", err)
+	}
+
+	misses := MissingLoopWorkflow(root)
+	if len(misses) == 0 {
+		t.Fatal("expected misses for a workflow without the loop-contract job")
+	}
+	if !strings.Contains(misses[0], "loop-contract") {
+		t.Fatalf("expected the first miss to name the job, got: %s", misses[0])
+	}
+}
+
+func TestMissingLoopWorkflowReportsUnreadableWorkflow(t *testing.T) {
+	misses := MissingLoopWorkflow(t.TempDir())
+	if len(misses) != 1 {
+		t.Fatalf("expected exactly one miss, got %d: %v", len(misses), misses)
+	}
+	if !strings.Contains(misses[0], "unreadable") {
+		t.Fatalf("expected an unreadable-file miss, got: %s", misses[0])
+	}
+}
