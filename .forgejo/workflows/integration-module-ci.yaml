@@ -204,4 +204,3 @@ jobs:
       workspace_path: ${{ inputs.workspace_path }}
       profile: ${{ inputs.profile }}
       run_tests: ${{ inputs.run_tests }}
-    secrets: inherit

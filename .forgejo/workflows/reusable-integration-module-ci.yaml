@@ -16,7 +16,10 @@
 #       with:
 #         # manifest path used by the workspace, e.g.
 #         workspace_path: clients/integrations/msgmate_coder_integration
-#       secrets: inherit
+#
+# Forgejo's `workflow_call` supports only `inputs` and `outputs`; a `secrets:`
+# key (including `secrets: inherit`) on the reusable or the caller side makes
+# the whole workflow file unparseable. Secrets are available implicitly.
 #
 # It materializes the public `core-only` profile workspace, drops the calling
 # (PR) checkout at `workspace_path` and runs gofmt/vet/build/test there with
