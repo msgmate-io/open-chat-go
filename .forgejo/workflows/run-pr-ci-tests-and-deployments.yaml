@@ -139,11 +139,20 @@ concurrency:
   # The same reasoning applies to the post-merge flow: keying merged runs only
   # by `base.ref` let one stale merge block every later merge, so they stay
   # keyed by the merge commit.
+  # The `push` arm exists so the `dev` -> `main` hop and the `main` deploy are
+  # driven by branch state, not by who merged (ci#1080/#1173) -- removing it
+  # would regress that. It is keyed by ref NAME, not `event.after`: a
+  # SHA-keyed group puts every push in a brand-new group, so the previous push
+  # run is never cancelled and each commit stacks a full parallel run on top of
+  # its `pull_request` twin (ci#1207: one commit produced 8 runs at 0s).
+  # Keying by ref means the newest push supersedes the older push run; the
+  # `pull_request` arm is a separate group so the PR gate is never cancelled by
+  # a push run that carries no PR payload.
   group: >-
     ${{ github.event_name == 'workflow_dispatch'
         && format('manual-deploy-{0}', github.run_id)
         || github.event_name == 'push'
-        && format('{0}-push-{1}', github.ref_name, github.event.after)
+        && format('{0}-push', github.ref_name)
         || github.event.action == 'closed'
         && format('merged-deploy-{0}-{1}', github.event.pull_request.base.ref, github.event.pull_request.merge_commit_sha)
         || format('pr-ci-{0}', github.event.pull_request.number) }}
