@@ -104,10 +104,14 @@ const (
 // DefaultNetnsEgressHosts are the endpoints the credential flow of ci#497 and
 // `gh` need, probed from *inside* the namespace by the verification script so a
 // namespace that lost its egress is never mistaken for a working boundary.
+// The self-hosted Forgejo (git.msgmate.io) is included because the automatic
+// development loop tracks its tickets and pushes its branches there
+// (open-chat-go-ci#1207); a namespace that cannot reach it cannot develop.
 var DefaultNetnsEgressHosts = []string{
 	"github.com",
 	"api.github.com",
 	"uploads.github.com",
+	"git.msgmate.io",
 }
 
 // Sentinel errors callers can match with errors.Is.

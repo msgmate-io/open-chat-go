@@ -104,6 +104,10 @@ var DefaultEgressTargets = []Target{
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+	// The self-hosted Forgejo that hosts the open-chat-go-ci tracker and the CI
+	// deployment: a pool that cannot reach it cannot run the development loop
+	// (open-chat-go-ci#1207).
+	{Name: "forgejo", Kind: KindTCP, Host: "git.msgmate.io", Port: 443},
 }
 
 // Sentinel errors callers can match with errors.Is.
