@@ -8,6 +8,12 @@ on:
     branches: [main, dev, production]
   workflow_dispatch:
 
+concurrency:
+  # One mirror per branch at a time; a newer push supersedes the in-flight
+  # mirror of the same branch instead of queueing another push of the same ref.
+  group: mirror-${{ github.ref_name }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
