@@ -350,7 +350,7 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if base == "" {
-		base = gitforges.GitHubAPIBase
+		base = gitforges.APIBaseFor(repo)
 	}
 	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, action.Number)
 }
@@ -532,14 +532,16 @@ func titleCarriesWipMarker(title, marker string) bool {
 	return strings.Contains(strings.ToLower(title), strings.ToLower(marker))
 }
 
-// planImplementationGitHubAPIBase is the GitHub API host used to resolve an
+// planImplementationGitHubAPIBase is the REST API host used to resolve an
 // issue title; OPEN_CHAT_GITHUB_API_BASE overrides it (tests point it at a local
-// server).
+// server). Without an override the configured git forge is used, so the
+// self-hosted git.msgmate.io deployment resolves its issues through
+// {host}/api/v1 (ci#1207).
 func planImplementationGitHubAPIBase() string {
 	if base := strings.TrimRight(strings.TrimSpace(os.Getenv(planImplementationGitHubAPIBaseEnv)), "/"); base != "" {
 		return base
 	}
-	return "https://api.github.com"
+	return gitforges.APIBaseFor("")
 }
 
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with

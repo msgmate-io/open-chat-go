@@ -67,6 +67,9 @@ const (
 	// apiPathSegment is where Forgejo/Gitea mount their GitHub-compatible REST
 	// API.
 	apiPathSegment = "/api/v1"
+	// reposPathSegment is the repository collection of the REST layout shared by
+	// GitHub, Forgejo and Gitea.
+	reposPathSegment = "/repos/"
 	// ForgejoAPIBase is the REST base of the default self-hosted forge.
 	ForgejoAPIBase = "https://" + DefaultHost + apiPathSegment
 	// ForgejoWebBase is the browsable base of the default self-hosted forge.
@@ -145,6 +148,60 @@ func RewriteWebPullURL(rawURL string) (string, bool) {
 // ok=false means "not a self-hosted forge issue URL, keep it as it is".
 func RewriteWebIssueURL(rawURL string) (string, bool) {
 	return rewriteWebURL(envGetter(), rawURL, "issues")
+}
+
+// RewriteAPIToWebURL converts a forge REST API URL into the browsable URL of
+// the same object, so links relayed into chat messages stay clickable:
+//
+//	https://api.github.com/repos/{o}/{r}/issues/{n}          => https://github.com/{o}/{r}/issues/{n}
+//	https://git.msgmate.io/api/v1/repos/{o}/{r}/issues/{n}   => https://git.msgmate.io/{o}/{r}/issues/{n}
+//
+// ok=false means "not a forge API URL of a known forge, keep it unchanged".
+func RewriteAPIToWebURL(rawURL string) (string, bool) {
+	return rewriteAPIToWebURL(envGetter(), rawURL)
+}
+
+// rewriteAPIToWebURL is the testable core of RewriteAPIToWebURL.
+func rewriteAPIToWebURL(get func(string) string, rawURL string) (string, bool) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed == nil || parsed.Hostname() == "" {
+		return "", false
+	}
+	path := parsed.EscapedPath()
+	if hostMatches(parsed.Hostname(), GitHubAPIBase) {
+		if rest, ok := trimReposPrefix(path, ""); ok {
+			return GitHubWebBase + "/" + rest, true
+		}
+		return "", false
+	}
+	forge := resolveWith(get, parsed.Hostname())
+	if !forge.IsSelfHosted() || !hostMatches(parsed.Hostname(), forge.APIBase) {
+		return "", false
+	}
+	if rest, ok := trimReposPrefix(path, apiPathSegment); ok {
+		return forge.WebBase + "/" + rest, true
+	}
+	return "", false
+}
+
+// trimReposPrefix strips an optional API prefix plus "/repos/" from path and
+// reports whether path carried that structure with something left over.
+func trimReposPrefix(path, apiPrefix string) (string, bool) {
+	trimmed := path
+	if apiPrefix != "" {
+		if !strings.HasPrefix(trimmed, apiPrefix+"/") {
+			return "", false
+		}
+		trimmed = strings.TrimPrefix(trimmed, apiPrefix)
+	}
+	if !strings.HasPrefix(trimmed, reposPathSegment) {
+		return "", false
+	}
+	rest := strings.Trim(strings.TrimPrefix(trimmed, reposPathSegment), "/")
+	if rest == "" {
+		return "", false
+	}
+	return rest, true
 }
 
 // rewriteWebURL is the testable core of RewriteWebIssueURL/RewriteWebPullURL.

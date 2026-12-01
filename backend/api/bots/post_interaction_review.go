@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
+
+	"backend/gitforges"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -127,26 +130,29 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 }
 
 // reviewsEndpoint renders the review collection endpoint of one pull request.
+// Without an explicit API base the configured forge is used, so a self-hosted
+// git.msgmate.io deployment posts to {host}/api/v1/repos/... (ci#1207).
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = gitforges.APIBaseFor(repo)
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL: an API URL is used as-is, a web URL is rebased onto the API host
+// of the forge that owns it (GitHub or a self-hosted Forgejo/Gitea).
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if isForgeAPIURL(trimmed) {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	repo := repoFromPullURL(trimmed)
 	if base == "" || repo == "" {
 		if base == "" {
-			base = "https://api.github.com"
+			base = gitforges.APIBaseForURL(trimmed)
 		}
 		if repo == "" {
 			return ""
@@ -155,18 +161,43 @@ func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// isForgeAPIURL reports whether rawURL already is a forge REST URL (public
+// GitHub or the configured self-hosted forge).
+func isForgeAPIURL(rawURL string) bool {
+	_, ok := gitforges.RewriteAPIToWebURL(rawURL)
+	if ok {
+		return true
+	}
+	for _, marker := range []string{"/repos/", "/pulls/"} {
+		if strings.Contains(rawURL, gitforges.GitHubAPIBase+marker) ||
+			strings.Contains(rawURL, gitforges.ForgejoAPIBase+marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// repoFromPullURL extracts owner/repo from a browsable pull request URL of any
+// known forge (github.com, git.msgmate.io, ...). The host only has to own a
+// `/{owner}/{repo}/{pull,pulls}/{n}` path, so the helper keeps working when the
+// deployment develops against a self-hosted forge (ci#1207).
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
-		return ""
+	trimmed := strings.TrimSpace(rawURL)
+	parsed, err := url.Parse(trimmed)
+	if err == nil && parsed != nil && parsed.Hostname() != "" {
+		parts := strings.Split(strings.Trim(parsed.EscapedPath(), "/"), "/")
+		if len(parts) >= 3 && (parts[2] == "pull" || parts[2] == "pulls") {
+			return parts[0] + "/" + parts[1]
+		}
 	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
-		return ""
+	// Fall back to a bare marker scan so scheme-less legacy values keep working.
+	if idx := strings.Index(trimmed, gitforges.GitHubWebBase+"/"); idx >= 0 {
+		parts := strings.Split(strings.Trim(trimmed[idx+len(gitforges.GitHubWebBase)+1:], "/"), "/")
+		if len(parts) >= 2 {
+			return parts[0] + "/" + parts[1]
+		}
 	}
-	return parts[0] + "/" + parts[1]
+	return ""
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL

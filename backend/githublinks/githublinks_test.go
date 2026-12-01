@@ -73,3 +73,53 @@ func TestHumanURL(t *testing.T) {
 		})
 	}
 }
+
+// TestHumanURLSelfHostedForge covers the self-hosted git.msgmate.io
+// deployment of ci#1207: the REST API of Forgejo/Gitea lives under /api/v1, so
+// relayed links must be rebased onto the browsable host without that prefix.
+func TestHumanURLSelfHostedForge(t *testing.T) {
+	t.Setenv("OPEN_CHAT_GIT_FORGE", "forgejo")
+	t.Setenv("OPEN_CHAT_GIT_HOST", "git.msgmate.io")
+	t.Setenv("OPEN_CHAT_GIT_API_BASE", "")
+
+	cases := []struct{ name, in, want string }{
+		{
+			name: "forgejo issue api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forgejo pull api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/pulls/42",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/pulls/42",
+		},
+		{
+			name: "forgejo web url is left untouched",
+			in:   "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "github api url is still rebased",
+			in:   "https://api.github.com/repos/msgmate-io/open-chat-go/issues/1",
+			want: "https://github.com/msgmate-io/open-chat-go/issues/1",
+		},
+		{
+			name: "api v1 url of another host is rebased onto its own web base",
+			in:   "https://example.com/api/v1/repos/acme/widgets/issues/7",
+			want: "https://example.com/acme/widgets/issues/7",
+		},
+		{
+			name: "non forge path of another host is left untouched",
+			in:   "https://example.com/dashboard?tab=issues",
+			want: "https://example.com/dashboard?tab=issues",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := HumanURL(tc.in); got != tc.want {
+				t.Fatalf("HumanURL(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}

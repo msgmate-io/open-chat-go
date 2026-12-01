@@ -52,6 +52,33 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+### One git forge, resolved once (ci#1207)
+
+Application code must not hardcode `api.github.com`. `backend/gitforges` is the
+single place that knows which forge a repository lives on, so the same image
+develops against the public mirror and against `git.msgmate.io`:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `OPEN_CHAT_GIT_FORGE` | `github`, `forgejo` or `gitea` | `github` |
+| `OPEN_CHAT_GIT_HOST` | browsable host of the self-hosted forge | `github.com` |
+| `OPEN_CHAT_GIT_API_BASE` | explicit REST base, overriding the derived one | derived |
+
+With `OPEN_CHAT_GIT_FORGE=forgejo` and `OPEN_CHAT_GIT_HOST=git.msgmate.io` the
+REST base becomes `https://git.msgmate.io/api/v1` (Forgejo/Gitea mount the
+GitHub-compatible API under `/api/v1`) and browsable
+`/{owner}/{repo}/{issues,pulls}/{n}` URLs are rebased onto
+`{api}/repos/{owner}/{repo}/...`. Public GitHub deployments keep the previous
+behaviour because every helper falls back to `api.github.com` / `github.com`.
+An explicit `OPEN_CHAT_GITHUB_API_BASE` still wins, which is how the bot
+handlers are pointed at a local test server.
+
+Helpful commands:
+
+```bash
+cd backend && go test ./gitforges/ ./githublinks/ ./githubpr/
+```
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
