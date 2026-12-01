@@ -1,4 +1,4 @@
-package main
+package backend
 
 import (
 	"backend/cmd"
@@ -1022,7 +1022,7 @@ func applyOpenChatConfigBootstrap(args []string) error {
 //	@name							session_id
 //	@description					Session cookie obtained from login endpoint
 
-func main() {
+func Main() {
 	if len(os.Args) == 1 {
 		os.Args = append(os.Args, "--help")
 	}

@@ -241,10 +241,10 @@ fi
 # Build with ldflags
 if [ -n "$LDFLAGS" ]; then
     echo "Building with ldflags: $LDFLAGS"
-    go build $TRIMPATH_FLAG -buildvcs=false -ldflags "$LDFLAGS" -o backend .
+    go build $TRIMPATH_FLAG -buildvcs=false -ldflags "$LDFLAGS" -o backend ./cmd/server/...
 else
     echo "Building backend (no custom ldflags)"
-    go build $TRIMPATH_FLAG -buildvcs=false -o backend .
+    go build $TRIMPATH_FLAG -buildvcs=false -o backend ./cmd/server/...
 fi
 
 echo "Full build complete!"
