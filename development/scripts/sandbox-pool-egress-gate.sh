@@ -8,7 +8,9 @@
 #
 #   * cluster DNS resolution (CoreDNS of the namespace);
 #   * TCP egress to the GitHub endpoints the credential flow of ci#497 and `gh`
-#     need (github.com, api.github.com, uploads.github.com).
+#     need (github.com, api.github.com, uploads.github.com) and to the
+#     self-hosted forge that hosts the development tracker (git.msgmate.io,
+#     ci#1207).
 #
 # It prints a JSON report to stdout (always, also on failure) that the pool
 # start path / operator can feed back into the backend gate via the ingestion

@@ -25,9 +25,6 @@ const (
 	forgeAPIPathPrefix = "/api/v1"
 	// forgeReposPath is the REST path below the API prefix.
 	forgeReposPath = "/repos/"
-
-	// ForgejoHost is the self-hosted forge the development tracker lives on.
-	ForgejoHost = "git.msgmate.io"
 )
 
 // HumanURL converts a git-host REST API URL into the equivalent
