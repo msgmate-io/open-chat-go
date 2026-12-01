@@ -79,6 +79,25 @@ Helpful commands:
 cd backend && go test ./gitforges/ ./githublinks/ ./githubpr/
 ```
 
+#### The automatic development loop on the self-hosted tracker
+
+`msgmate-io/open-chat-go-ci#1207` is the umbrella for "the whole loop works on
+`git.msgmate.io` too". The loop is four REST calls against one base -
+`GET {api}/repos/{owner}/{repo}/issues/{n}` (read the ticket),
+`POST {api}/repos/{owner}/{repo}/issues/{n}/comments` (report progress),
+`GET {api}/repos/{owner}/{repo}/pulls/{n}` and
+`POST {api}/repos/{owner}/{repo}/pulls/{n}/reviews` (verify the PR) - so
+pointing `OPEN_CHAT_GIT_FORGE`/`OPEN_CHAT_GIT_HOST` at the self-hosted forge is
+what switches the entire loop, git remotes, typed tools and PR reviews together.
+`backend/gitforges/development_loop_test.go` pins that checklist (bases per
+deployment configuration, the GitHub-host escape hatch, the rebase of browsable
+self-hosted links, and that no package outside `backend/gitforges` hardcodes
+`api.github.com`). Run it after touching a typed tool:
+
+```bash
+cd backend && go test ./gitforges/ ./githublinks/ ./githubpr/
+```
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so

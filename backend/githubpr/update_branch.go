@@ -31,8 +31,10 @@ const (
 	// UpdateBranchToolName is the typed tool name, next to the existing
 	// github_pr_* typed tools.
 	UpdateBranchToolName = "github_pr_update_branch"
-	// DefaultBaseURL is the public GitHub REST API base.
-	DefaultBaseURL = "https://api.github.com"
+	// DefaultBaseURL is the REST base a client without an explicit BaseURL
+	// falls back to on a stock deployment (see Client.baseURL, which resolves
+	// the configured forge so a self-hosted git.msgmate.io is followed, ci#1207).
+	DefaultBaseURL = gitforges.GitHubAPIBase
 
 	defaultTimeout   = 30 * time.Second
 	maxErrorBodySize = 1 << 16
