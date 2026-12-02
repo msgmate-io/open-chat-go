@@ -166,6 +166,22 @@ class NeutralizeRewritesTest(unittest.TestCase):
         )
         self.assertNotIn("git@git.msgmate.io", self._global_rewrites())
 
+    def test_authenticated_rewrite_is_not_removed(self) -> None:
+        # ci#1207 regression: an ``oauth2:<token>@host`` rule IS the credential.
+        # Removing it deletes the only working rewrite and the clone then falls
+        # through to the unauthenticated SSH rules.
+        with self._cfg.open("a", encoding="utf-8") as handle:
+            handle.write(
+                '[url "https://oauth2:SECRET@git.msgmate.io/"]\n'
+                "\tinsteadOf = https://git.msgmate.io/\n"
+            )
+        credentials._neutralize_rewrites(
+            ["https://git.msgmate.io"], log=lambda _msg: None
+        )
+        remaining = self._global_rewrites()
+        self.assertIn("oauth2:SECRET@git.msgmate.io", remaining)
+        self.assertNotIn("git@git.msgmate.io", remaining)
+
 
 if __name__ == "__main__":
     unittest.main()
