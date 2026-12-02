@@ -182,6 +182,26 @@ class NeutralizeRewritesTest(unittest.TestCase):
         self.assertIn("oauth2:SECRET@git.msgmate.io", remaining)
         self.assertNotIn("git@git.msgmate.io", remaining)
 
+    def test_checkout_extraheader_is_removed(self) -> None:
+        # ci#1207: actions/checkout sets a GLOBAL
+        # ``http.https://<host>/.extraheader AUTHORIZATION: basic <token>``
+        # which replays the checkout token as basic auth; Forgejo answers 403
+        # "User permission denied" even when the rewrite is correct.
+        subprocess.run(
+            ["git", "config", "--global", "http.https://git.msgmate.io/.extraheader",
+             "AUTHORIZATION: basic Zm9vOmJhcg=="],
+            check=True,
+        )
+        credentials._neutralize_rewrites(
+            ["https://git.msgmate.io"], log=lambda _msg: None
+        )
+        got = subprocess.run(
+            ["git", "config", "--global", "--get",
+             "http.https://git.msgmate.io/.extraheader"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(got.returncode, 0, got.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
