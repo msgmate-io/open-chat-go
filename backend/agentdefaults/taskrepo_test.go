@@ -303,3 +303,40 @@ func TestReconcileTaskRepoKeepsConfiguredHost(t *testing.T) {
 		})
 	}
 }
+
+// ci#1207: this project develops itself against the self-hosted tracker
+// git.msgmate.io, so a bare `owner/name` repository reference must expand onto
+// the configured forge instead of being hardcoded onto public github.com - the
+// pinned checkout then points at a repository that only exists on github.com.
+func TestRepoPrefixFollowsConfiguredForge(t *testing.T) {
+	t.Setenv("OPEN_CHAT_GIT_PROVIDER", "forgejo")
+	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", "https://git.msgmate.io")
+	t.Setenv("OPEN_CHAT_GIT_API_BASE", "https://git.msgmate.io/api/v1")
+
+	cases := []struct {
+		reference string
+		want      string
+	}{
+		{"msgmate-io/open-chat-go", "https://git.msgmate.io/"},
+		{"https://github.com/msgmate-io/msgmate-coder-mcp", "https://github.com/"},
+		{"git@git.msgmate.io:msgmate-io/open-chat-go.git", "git@git.msgmate.io:"},
+	}
+	for _, tc := range cases {
+		if got := RepoPrefix(tc.reference); got != tc.want {
+			t.Fatalf("RepoPrefix(%q) = %q, want %q", tc.reference, got, tc.want)
+		}
+	}
+}
+
+// ci#1207: an entirely unconfigured deployment keeps the historical public
+// github.com default, so the forge-aware default is not a behaviour change for
+// existing installations.
+func TestRepoPrefixDefaultsToGitHubWhenUnconfigured(t *testing.T) {
+	t.Setenv("OPEN_CHAT_GIT_PROVIDER", "")
+	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", "")
+	t.Setenv("OPEN_CHAT_GIT_API_BASE", "")
+
+	if got, want := RepoPrefix("msgmate-io/open-chat-go"), "https://github.com/"; got != want {
+		t.Fatalf("RepoPrefix(bare slug) = %q, want %q", got, want)
+	}
+}
