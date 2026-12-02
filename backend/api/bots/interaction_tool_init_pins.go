@@ -4,9 +4,11 @@ import (
 	"backend/api/msgmate"
 	"backend/coordination"
 	"backend/database"
+	"backend/githublinks"
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -132,7 +134,17 @@ func repoAndNumberFromPostActions(config map[string]interface{}) (string, string
 
 // repoAndNumberFromIssueURL splits an issue/pull URL into its repo slug and
 // number.
+//
+// The pin has to survive the move of the loop's tickets to the Forgejo tracker
+// at git.msgmate.io (ci#1207): a web URL (`https://git.msgmate.io/{o}/{r}/issues/{n}`)
+// and the Forgejo REST shape (`.../api/v1/repos/{o}/{r}/issues/{n}`) carry the
+// slug and number at different path offsets, so the parsing is delegated to the
+// forge-aware helper instead of assuming github.com's layout. An unrecognised
+// URL still yields no pin, which keeps the tool grant fail-closed.
 func repoAndNumberFromIssueURL(raw string) (string, string) {
+	if ref, ok := githublinks.ParseIssueURL(raw); ok {
+		return normalizeToolInitPinRepo(ref.Slug), normalizeToolInitPinNumber(strconv.Itoa(ref.Number))
+	}
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Host == "" {
 		return "", ""
