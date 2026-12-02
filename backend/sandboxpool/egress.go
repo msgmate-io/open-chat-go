@@ -44,6 +44,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"backend/forgehost"
 )
 
 // Probe kinds. A dns probe resolves a name, a tcp probe dials host:port.
@@ -96,15 +98,28 @@ const ProbeScriptPath = "development/scripts/sandbox-pool-egress-gate.sh"
 
 // DefaultEgressTargets are the endpoints a pooled sandbox must reach to behave
 // like a dedicated pod: cluster DNS (which the kubelet/CoreDNS of the pool
-// namespace answers) plus the GitHub and GitHub API endpoints the credential
-// flow of ci#497 and `gh` need (github.com for git, api.github.com for the API,
+// namespace answers) plus the git forge endpoints the credential flow of ci#497
+// and `gh` need (github.com for git, api.github.com for the API,
 // uploads.github.com for release/asset uploads).
-var DefaultEgressTargets = []Target{
-	{Name: "cluster-dns", Kind: KindDNS, Host: "kubernetes.default.svc.cluster.local"},
-	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
-	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
-	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
-}
+//
+// The automatic development loop of ci#1207 lives on a self-hosted forge, so the
+// forge host resolved by package forgehost is probed as well: a pooled sandbox
+// that cannot reach git.msgmate.io can neither clone the tracker repository nor
+// post the trigger/plan comments the development loop depends on. When the
+// configured forge is public GitHub the extra target collapses onto the hosts
+// already listed above and is skipped.
+var DefaultEgressTargets = func() []Target {
+	targets := []Target{
+		{Name: "cluster-dns", Kind: KindDNS, Host: "kubernetes.default.svc.cluster.local"},
+		{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
+		{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
+		{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+	}
+	if host := forgehost.Host(); host != "" {
+		targets = append(targets, Target{Name: "forge", Kind: KindTCP, Host: host, Port: 443})
+	}
+	return targets
+}()
 
 // Sentinel errors callers can match with errors.Is.
 var (

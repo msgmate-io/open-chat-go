@@ -40,6 +40,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/forgehost"
 )
 
 // Deployment levers. All of them are optional.
@@ -104,11 +106,22 @@ const (
 // DefaultNetnsEgressHosts are the endpoints the credential flow of ci#497 and
 // `gh` need, probed from *inside* the namespace by the verification script so a
 // namespace that lost its egress is never mistaken for a working boundary.
-var DefaultNetnsEgressHosts = []string{
-	"github.com",
-	"api.github.com",
-	"uploads.github.com",
-}
+//
+// The configured git forge (git.msgmate.io's Forgejo for the automatic
+// development loop of ci#1207, public GitHub by default) is appended as well, so
+// a namespace that cannot reach the tracker host fails the check instead of
+// silently breaking the loop.
+var DefaultNetnsEgressHosts = func() []string {
+	hosts := []string{
+		"github.com",
+		"api.github.com",
+		"uploads.github.com",
+	}
+	if host := forgehost.Host(); host != "" {
+		hosts = append(hosts, host)
+	}
+	return hosts
+}()
 
 // Sentinel errors callers can match with errors.Is.
 var (
