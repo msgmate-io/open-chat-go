@@ -52,6 +52,18 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+Because the loop's tickets and pull requests live on that forge, the sandbox
+egress gates treat it as a first-class endpoint: `backend/sandboxpool`
+(`DefaultEgressTargets`), `backend/sandboxsession` (`DefaultNetnsEgressHosts`)
+and the two `development/scripts/sandbox-{pool-egress-gate,workspace-netns}.sh`
+gates always probe `git.msgmate.io` on 443 - even without `OPEN_CHAT_GIT_*`
+configuration - so a sandbox that lost its route to the forge fails the gate
+instead of silently reporting healthy. One resolver
+(`backend/forgehost`) decides provider, API base and auth header per target, so
+GitHub and Forgejo tickets are driven by the same code path; override the forge
+with `OPEN_CHAT_GIT_WEB_BASE` / `OPEN_CHAT_GIT_API_BASE` (probe host:
+`SANDBOX_FORGE_HOST`). No gate reads or prints a token.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
