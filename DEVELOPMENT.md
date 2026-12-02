@@ -539,3 +539,49 @@ Diagnostics checklist for a recurrence:
   Broken pipe`, so `sandbox_turn_stall_class` correctly stays empty for it. That is
   a SIGPIPE/`pipefail` bug in the harness helper, which lives in
   `open-chat-go-ci` - do not chase it here as a model regression.
+
+## The `PR Gate` check on pull requests into `dev` (ci#1212)
+
+CI lives in `.forgejo/workflows`, so the authoritative suites run on the forge and
+a forge PR does not need anything from GitHub. Pull requests **into `dev` that are
+hosted on github.com** are a different case: after the migration GitHub produced no
+checks at all for them, so their check rollup was empty, and an empty rollup was
+being read as "nothing is red, therefore green". It is not. An empty rollup is
+*unevaluable*.
+
+`dev` branch protection therefore requires one check, and only one, by name:
+
+| Setting | Value |
+| --- | --- |
+| Required status check on `dev` | `PR Gate` |
+| Produced by | `.github/workflows/pr-gate.yaml` (job `name: PR Gate`) |
+| Constant in code | `devloop.GateCheckName` (`backend/devloop/mergesignal.go`) |
+
+Those three spellings are one contract: renaming the job without renaming the
+constant and the branch-protection entry silently re-opens ci#1212.
+
+What `PR Gate` evaluates for a `dev` PR:
+
+1. **The ci#813 tracker-link rule** — the body must contain a line that is
+   *exactly* `Closes msgmate-io/open-chat-go-ci#<n>`. The match is anchored: a
+   bullet, a bold marker, a backtick span, trailing prose or a full stop makes
+   the PR unlinked and the gate rejects it.
+2. **`gofmt`** on the Go files the diff touches (pre-existing drift elsewhere in
+   `backend` is reported as a warning, not blamed on the PR).
+3. **`go build ./backend/...` and targeted `go test`** for the touched packages,
+   *when* the runner can materialise the workspace. The backend module imports the
+   private integration modules from `git.msgmate.io`; when those are unreachable
+   the Go arms report `NOT EVALUATED` instead of inventing a passing compile.
+
+`PR Gate` is deliberately thin. The heavy suites (`deploy`, `sandbox-test`,
+`build`, `e2e`, `test-core-only`, `ai-test-mock`, `ai-test-real`) stay on the
+forge and on the automatic `[Dev promotion]` PR — do not grow them here.
+
+Rules for reading the gate:
+
+- **An absent `PR Gate` is "not yet", never green.** Waiting on a rollup that does
+  not exist is how three PRs became "mergeable with an empty rollup" (ci#1212).
+- `not applicable` is not `green` either: on the forge-hosted repository the
+  github.com rollup is a mirror artefact and carries no evidence at all.
+- Retro-trigger an existing PR with the manual dispatch:
+  `gh workflow run pr-gate.yaml --repo msgmate-io/open-chat-go -f pr=<number>`.
