@@ -345,3 +345,30 @@ db.Clauses(clause.OnConflict{
 reference implementations; follow them whenever you add a uniqueness-checked
 ensure path, and cover it with a test that soft-deletes the row and then re-runs
 the ensure path (`backend/database/tombstone_revive_test.go`).
+
+## Merge evidence: an absent `PR Gate` is "not yet", never green (ci#1212)
+
+CI runs in `.forgejo/workflows`, so a PR's forge run is the authoritative suite.
+For a pull request **into `dev` hosted on github.com** the merge evidence is a
+single required check named exactly `PR Gate` (`.github/workflows/pr-gate.yaml`,
+`devloop.GateCheckName`).
+
+- **GREEN** means `PR Gate` is present **and** passing. Nothing else is green.
+- **A rollup with no `PR Gate` in it is "not yet".** Do not report such a PR as
+  green, do not call it "mergeable with an empty rollup", and do not merge on
+  `mergeable: MERGEABLE` alone — that field says nothing about checks. Say what is
+  true: the gate has not reported, so the PR is waiting.
+- An empty or absent rollup is **unevaluable**, and `not applicable` (the GitHub
+  rollup of a forge-hosted mirror) is **not** green either.
+- Waiting is cheap; a wrong green is not. ci#1212 existed because three PRs were
+  declared mergeable while no check had run at all.
+
+To make a gate report on an existing PR, dispatch it instead of waiting for an
+event that will never fire:
+
+```bash
+gh workflow run pr-gate.yaml --repo msgmate-io/open-chat-go -f pr=<number>
+```
+
+The authoritative copy of this file is in the private `open-chat-go-ci` repository;
+this public copy has to stay consistent with it.
