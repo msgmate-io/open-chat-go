@@ -34,7 +34,8 @@
 #   --sibling-port P  a port bound by another slot in the same pod; the boundary
 #                     is only healthy when it is NOT reachable from the namespace
 #   --egress-host H   an endpoint that must be reachable (repeatable, default:
-#                     github.com api.github.com) - resolved *and* dialed on 443
+#                     github.com api.github.com and the CI forge, see
+#                     SANDBOX_FORGE_HOST) - resolved *and* dialed on 443
 #   --print-only      never exit non-zero (the report is still printed)
 #   --dry-run         print the plan/commands without touching the host; also
 #                     enabled by SANDBOX_WORKSPACE_NETNS_DRY_RUN=1
@@ -45,6 +46,9 @@
 #   SANDBOX_WORKSPACE_NETNS_NETNS_BIN  `ip` binary (default ip)
 #   SANDBOX_WORKSPACE_NETNS_SLIRP_BIN  sidecar binary (default slirp4netns)
 #   SANDBOX_WORKSPACE_NETNS_RESOLV_DIR per-namespace resolv.conf dir (/etc/netns)
+#   SANDBOX_FORGE_HOST                 the git forge the development loop drives
+#                                      (default git.msgmate.io); only ever probed,
+#                                      never given a credential here
 #
 # Exit codes: 0 = ok, 1 = the boundary/egress gate failed, 2 = usage error.
 set -uo pipefail
@@ -265,7 +269,7 @@ fi
 # verify: the acceptance criteria of ci#612, probed from inside the namespace.
 NS="$(namespace_name)"
 if [ -z "$EGRESS_HOSTS" ]; then
-  EGRESS_HOSTS=",github.com,api.github.com"
+  EGRESS_HOSTS=",github.com,api.github.com,${SANDBOX_FORGE_HOST:-git.msgmate.io}"
 fi
 
 entries=""

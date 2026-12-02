@@ -96,6 +96,11 @@ const (
 // is named here so the admin surface and the pool start path agree on one path.
 const ProbeScriptPath = "development/scripts/sandbox-pool-egress-gate.sh"
 
+// ForgeTargetName is the probe name of the CI forge in a pool report. The host
+// itself comes from package forgehost so the deployment can point the pool at a
+// different forge without a code change (ci#1207).
+const ForgeTargetName = "forge"
+
 // DefaultEgressTargets are the endpoints a pooled sandbox must reach to behave
 // like a dedicated pod: cluster DNS (which the kubelet/CoreDNS of the pool
 // namespace answers) plus the git forge endpoints the credential flow of ci#497
@@ -115,10 +120,21 @@ var DefaultEgressTargets = func() []Target {
 		{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 		{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
 	}
-	if host := forgehost.Host(); host != "" {
-		targets = append(targets, Target{Name: "forge", Kind: KindTCP, Host: host, Port: 443})
+	// The CI forge of the automatic development loop is probed even when the
+	// deployment carries no explicit OPEN_CHAT_GIT_* configuration: the loop's
+	// tickets and pull requests live on git.msgmate.io, so a pool that cannot
+	// reach the forge cannot develop anything. A configured self-hosted forge
+	// wins over the default host, and no host is listed twice.
+	host := forgehost.Host()
+	if host == "" {
+		host = forgehost.DefaultForgeHost
 	}
-	return targets
+	for _, target := range targets {
+		if strings.EqualFold(target.Host, host) {
+			return targets
+		}
+	}
+	return append(targets, Target{Name: ForgeTargetName, Kind: KindTCP, Host: host, Port: 443})
 }()
 
 // Sentinel errors callers can match with errors.Is.

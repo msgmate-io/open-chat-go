@@ -107,20 +107,28 @@ const (
 // `gh` need, probed from *inside* the namespace by the verification script so a
 // namespace that lost its egress is never mistaken for a working boundary.
 //
-// The configured git forge (git.msgmate.io's Forgejo for the automatic
-// development loop of ci#1207, public GitHub by default) is appended as well, so
-// a namespace that cannot reach the tracker host fails the check instead of
-// silently breaking the loop.
+// The CI forge is probed from inside the namespace even without an explicit
+// OPEN_CHAT_GIT_* configuration, because the automatic development loop of
+// ci#1207 keeps its tickets and pull requests there: a namespace that cannot
+// reach the forge silently develops nothing, so it has to fail the check. A
+// configured self-hosted forge wins over the default host, and GitHub's own
+// hosts are never listed twice.
 var DefaultNetnsEgressHosts = func() []string {
 	hosts := []string{
 		"github.com",
 		"api.github.com",
 		"uploads.github.com",
 	}
-	if host := forgehost.Host(); host != "" {
-		hosts = append(hosts, host)
+	host := forgehost.Host()
+	if host == "" {
+		host = forgehost.DefaultForgeHost
 	}
-	return hosts
+	for _, existing := range hosts {
+		if strings.EqualFold(existing, host) {
+			return hosts
+		}
+	}
+	return append(hosts, host)
 }()
 
 // Sentinel errors callers can match with errors.Is.
