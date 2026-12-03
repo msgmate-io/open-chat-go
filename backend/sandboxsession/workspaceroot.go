@@ -93,8 +93,10 @@ type WorkspaceRootPlan struct {
 	// Commands materialise the root. They are idempotent, so running them on an
 	// already provisioned workspace changes nothing.
 	Commands [][]string
-	// VerifyCommands assert the root exists. A non-zero exit means the root is
-	// absent, which fails the provision closed.
+	// VerifyCommands assert the post-provision state of the root: that it exists,
+	// and - for a temp root - that its git remote is the expected one (unbound
+	// for a repo-less workspace, the requested repository otherwise, ci#1219). A
+	// non-zero exit fails the provision closed.
 	VerifyCommands [][]string
 }
 
@@ -135,6 +137,7 @@ func NewWorkspaceRootPlan(spec WorkspaceRootSpec) (WorkspaceRootPlan, error) {
 	// the same root stays a no-op for a healthy workspace.
 	if spec.Temp {
 		plan.Commands = append(plan.Commands, tempRootGitCommand(root, spec.Repo))
+		plan.VerifyCommands = append(plan.VerifyCommands, tempRootRemoteVerifyCommand(root, spec.Repo))
 	}
 	return plan, nil
 }
@@ -143,10 +146,25 @@ func NewWorkspaceRootPlan(spec WorkspaceRootSpec) (WorkspaceRootPlan, error) {
 // root into a usable checkout (ci#1192): clone the repo when the request names
 // one and the root does not hold a checkout yet, otherwise initialise an empty
 // repository.
+//
+// ci#1219: the repo-less branch is not just `git init` any more. A repo-less
+// workspace has no authorised destination, so it must be *unbound*: a stale
+// `origin` replayed onto the root (a stored `git_repo` pin, an integration
+// default, an adopted root) used to survive the init and made the sandbox
+// silently operate on - and push to - a repository nobody asked for. The init
+// therefore drops every pre-existing remote, and tempRootRemoteVerifyCommand
+// asserts the post-condition.
 func tempRootGitCommand(root, repo string) []string {
 	repo = strings.TrimSpace(repo)
 	if repo == "" {
-		return []string{"git", "-C", root, "init", "--quiet"}
+		// Every remote is dropped, not just `origin`: a repo-less root has no
+		// authorised upstream at all, so leaving e.g. an `upstream` behind would
+		// keep the same "operates on a repository nobody asked for" hazard.
+		return []string{
+			"sh", "-c", `git -C "$1" init --quiet || exit 1
+for remote in $(git -C "$1" remote); do git -C "$1" remote remove "$remote" || exit 1; done`,
+			"sh", root,
+		}
 	}
 	// Cloning into a non-empty directory fails with
 	// `destination path ... already exists`, which is not a provisioning error
@@ -155,6 +173,43 @@ func tempRootGitCommand(root, repo string) []string {
 		"sh", "-c", `test -e "$1/.git" || git clone --quiet -- "$2" "$1"`, "sh", root, repo,
 	}
 }
+
+// tempRootRemoteVerifyCommand is the post-provision assertion for a temp root's
+// git remote (ci#1219). A repo-less root must carry NO remote at all, so a push
+// fails with `fatal: No configured push destination` instead of reaching a
+// repository the request never named. A repo-backed root must be bound to the
+// requested repository: the root's `origin` and the request are both reduced to
+// their `owner/name` slug - the same normalisation agentdefaults.RepoSlug
+// applies - so a root that was already a checkout of something else (where the
+// guarded clone is a no-op) fails the provision closed instead of masquerading
+// as the requested repository.
+func tempRootRemoteVerifyCommand(root, repo string) []string {
+	repo = strings.TrimSpace(repo)
+	if repo == "" {
+		return []string{"sh", "-c", `test -z "$(git -C "$1" remote)"`, "sh", root}
+	}
+	return []string{"sh", "-c", tempRootRemoteSlugScript, "sh", root, repo}
+}
+
+// tempRootRemoteSlugScript asserts that the origin of the root ($1) reduces to
+// the same lower-case `owner/name` slug as the requested repository ($2): drop
+// the scheme and host, drop a trailing `.git`, lower-case, accepting both the
+// URL form and the scp-like `git@host:owner/name.git` form. An unparseable slug
+// on either side fails the provision rather than silently accepting any origin.
+const tempRootRemoteSlugScript = `set -e
+repo_slug() {
+	url=$1
+	case "$url" in
+	*://*) url=${url#*://}; url=${url#*/} ;;
+	*:*) case "${url%%:*}" in */*) ;; *) url=${url#*:} ;; esac ;;
+	esac
+	url=${url%.git}
+	printf '%s' "$url" | tr '[:upper:]' '[:lower:]'
+}
+origin=$(git -C "$1" remote get-url origin) || exit 1
+want=$(repo_slug "$2")
+test -n "$want" || exit 1
+test "$(repo_slug "$origin")" = "$want"`
 
 // PlanWorkspaceRoot builds the materialisation plan for a provisioned pool
 // workspace: the root is the container path the sandbox advertises (for the

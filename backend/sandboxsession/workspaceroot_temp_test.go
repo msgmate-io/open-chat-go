@@ -3,7 +3,9 @@ package sandboxsession
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -11,20 +13,71 @@ const tempRootTestRoot = "/workspace/coder-11111111-2222-3333-4444-555555555555"
 
 // A repo-less temp workspace always materialises the root and initialises an
 // empty repository, and the git step is idempotent by construction.
+//
+// ci#1219: the repo-less workspace must end up UNBOUND. The git step therefore
+// also drops any `origin` replayed onto the root, and the verify step asserts
+// that no remote is left, so the workspace cannot masquerade as - or push to -
+// a repository the request never named.
 func TestTempWorkspaceRootPlanRepoLessInitialisesRepo(t *testing.T) {
 	plan, err := NewWorkspaceRootPlan(TempWorkspaceRootSpec("ws-temp", tempRootTestRoot, ""))
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
-	want := [][]string{
-		{"mkdir", "-p", "--", tempRootTestRoot},
-		{"git", "-C", tempRootTestRoot, "init", "--quiet"},
+	argv := plan.Argv()
+	if len(argv) != 2 {
+		t.Fatalf("argv = %#v, want root materialisation plus one git step", argv)
 	}
-	if !reflect.DeepEqual(plan.Argv(), want) {
-		t.Fatalf("argv = %#v, want %#v", plan.Argv(), want)
+	if want := []string{"mkdir", "-p", "--", tempRootTestRoot}; !reflect.DeepEqual(argv[0], want) {
+		t.Fatalf("root step = %#v, want %#v", argv[0], want)
 	}
-	if want := [][]string{{"test", "-d", tempRootTestRoot}}; !reflect.DeepEqual(plan.VerifyArgv(), want) {
-		t.Fatalf("verify argv = %#v, want %#v", plan.VerifyArgv(), want)
+	gitStep := argv[1]
+	if gitStep[0] != "sh" || gitStep[1] != "-c" || gitStep[len(gitStep)-1] != tempRootTestRoot {
+		t.Fatalf("git step = %#v, want an sh -c over the root", gitStep)
+	}
+	script := gitStep[2]
+	for _, want := range []string{"git -C \"$1\" init --quiet", "git -C \"$1\" remote remove"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("repo-less git step %q does not do %q", script, want)
+		}
+	}
+	verify := plan.VerifyArgv()
+	if len(verify) != 2 {
+		t.Fatalf("verify argv = %#v, want existence plus remote assertion", verify)
+	}
+	if want := []string{"test", "-d", tempRootTestRoot}; !reflect.DeepEqual(verify[0], want) {
+		t.Fatalf("verify argv[0] = %#v, want %#v", verify[0], want)
+	}
+	if remote := verify[1]; remote[0] != "sh" || !strings.Contains(remote[2], "remote") {
+		t.Fatalf("repo-less verify step = %#v, want a no-remote assertion", remote)
+	}
+}
+
+// A repo-backed temp workspace asserts that the origin it ends up with reduces
+// to the requested `owner/name` slug, so a root that already held a checkout of
+// a different repository fails the provision closed instead of silently
+// standing in for the requested one (ci#1219).
+func TestTempWorkspaceRootPlanRepoBackedAssertsOriginSlug(t *testing.T) {
+	const repo = "git@github.com:msgmate-io/open-chat-go.git"
+	plan, err := NewWorkspaceRootPlan(TempWorkspaceRootSpec("ws-temp", tempRootTestRoot, repo))
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	verify := plan.VerifyArgv()
+	if len(verify) != 2 {
+		t.Fatalf("verify argv = %#v, want existence plus remote assertion", verify)
+	}
+	remote := verify[1]
+	if remote[0] != "sh" || len(remote) != 6 {
+		t.Fatalf("remote assertion = %#v, want an sh -c script over root and repo", remote)
+	}
+	if remote[5] != repo {
+		t.Fatalf("remote assertion compares against %q, want the requested repository %q", remote[5], repo)
+	}
+	if !strings.Contains(remote[2], "remote get-url origin") {
+		t.Fatalf("remote assertion %q does not read the origin", remote[2])
+	}
+	if !strings.Contains(remote[2], "tr '[:upper:]' '[:lower:]'") {
+		t.Fatalf("remote assertion %q does not normalise the slug", remote[2])
 	}
 }
 
@@ -78,13 +131,14 @@ func TestEnsureTempWorkspaceRootIsIdempotent(t *testing.T) {
 			t.Fatalf("provision %d: observation = %#v", i, observation)
 		}
 	}
-	// mkdir + git init + verify, twice: the second pass replays exactly the same
+	// mkdir + git init + the two verify steps (existence and the ci#1219
+	// no-remote assertion), twice: the second pass replays exactly the same
 	// argv, which is what makes double provisioning a no-op.
-	if len(runs) != 6 {
-		t.Fatalf("runner calls = %d, want 6", len(runs))
+	if len(runs) != 8 {
+		t.Fatalf("runner calls = %d, want 8", len(runs))
 	}
-	if !reflect.DeepEqual(runs[:3], runs[3:]) {
-		t.Fatalf("second provision replayed %#v, want %#v", runs[3:], runs[:3])
+	if !reflect.DeepEqual(runs[:4], runs[4:]) {
+		t.Fatalf("second provision replayed %#v, want %#v", runs[4:], runs[:4])
 	}
 }
 
@@ -112,6 +166,96 @@ func TestEnsureTempWorkspaceRootFailsClosed(t *testing.T) {
 	}
 	if err := RequireMaterialisedWorkspaceRoot(tempRootTestRoot, observation); !errors.Is(err, ErrWorkspaceRootProvisioning) {
 		t.Fatalf("turn-start guard = %v, want ErrWorkspaceRootProvisioning", err)
+	}
+}
+
+// The repo-less plan really leaves the root unbound: running its temporary git
+// step against a directory that already carries a foreign `origin` (the ci#1219
+// failure mode - a stored `git_repo` pin or an integration default replayed onto
+// the temp root) removes that remote, and the verify step accepts the result.
+// This executes the planner's own argv with the real git binary.
+func TestTempWorkspaceRootPlanRepoLessUnbindsExistingOrigin(t *testing.T) {
+	t.Parallel()
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skipf("git not available: %v", err)
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skipf("sh not available: %v", err)
+	}
+	root := t.TempDir()
+	if out, err := exec.Command(gitBin, "-C", root, "init", "--quiet").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	if out, err := exec.Command(gitBin, "-C", root, "remote", "add", "origin",
+		"https://github.com/msgmate-io/native-coder-fixture.git").CombinedOutput(); err != nil {
+		t.Fatalf("git remote add: %v: %s", err, out)
+	}
+	if out, err := exec.Command(gitBin, "-C", root, "remote", "add", "upstream",
+		"https://github.com/msgmate-io/open-chat-go.git").CombinedOutput(); err != nil {
+		t.Fatalf("git remote add upstream: %v: %s", err, out)
+	}
+
+	plan, err := NewWorkspaceRootPlan(TempWorkspaceRootSpec("ws-temp", root, ""))
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	argv := plan.Argv()
+	if len(argv) != 2 {
+		t.Fatalf("argv = %#v, want root materialisation plus one git step", argv)
+	}
+	if out, err := exec.Command(argv[1][0], argv[1][1:]...).CombinedOutput(); err != nil {
+		t.Fatalf("repo-less git step: %v: %s", err, out)
+	}
+	if out, err := exec.Command(gitBin, "-C", root, "remote").CombinedOutput(); err != nil {
+		t.Fatalf("git remote: %v: %s", err, out)
+	} else if remotes := strings.TrimSpace(string(out)); remotes != "" {
+		t.Fatalf("repo-less root remotes = %q, want none (a foreign origin must not survive)", remotes)
+	}
+	for _, verify := range plan.VerifyArgv() {
+		if out, err := exec.Command(verify[0], verify[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("verify %#v failed on the unbound root: %v: %s", verify, err, out)
+		}
+	}
+}
+
+// The repo-backed verify step is a real post-condition: it accepts an origin
+// that reduces to the requested slug and rejects any other repository, so a
+// root that already held a foreign checkout fails the provision closed instead
+// of standing in for the requested repository (ci#1219).
+func TestTempWorkspaceRootPlanRepoBackedVerifyRejectsForeignOrigin(t *testing.T) {
+	t.Parallel()
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skipf("git not available: %v", err)
+	}
+	root := t.TempDir()
+	if out, err := exec.Command(gitBin, "-C", root, "init", "--quiet").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	if out, err := exec.Command(gitBin, "-C", root, "remote", "add", "origin",
+		"https://github.com/msgmate-io/native-coder-fixture.git").CombinedOutput(); err != nil {
+		t.Fatalf("git remote add: %v: %s", err, out)
+	}
+
+	plan, err := NewWorkspaceRootPlan(TempWorkspaceRootSpec("ws-temp", root, "git@github.com:msgmate-io/open-chat-go.git"))
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	verify := plan.VerifyArgv()
+	if len(verify) != 2 {
+		t.Fatalf("verify argv = %#v, want existence plus remote assertion", verify)
+	}
+	if out, err := exec.Command(verify[1][0], verify[1][1:]...).CombinedOutput(); err == nil {
+		t.Fatalf("remote assertion accepted a foreign origin %q", strings.TrimSpace(string(out)))
+	}
+
+	if out, err := exec.Command(gitBin, "-C", root, "remote", "set-url", "origin",
+		"https://github.com/MSGMATE-io/open-chat-go.git").CombinedOutput(); err != nil {
+		t.Fatalf("git remote set-url: %v: %s", err, out)
+	}
+	if out, err := exec.Command(verify[1][0], verify[1][1:]...).CombinedOutput(); err != nil {
+		t.Fatalf("remote assertion rejected the requested repository: %v: %s", err, out)
 	}
 }
 
