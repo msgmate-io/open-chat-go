@@ -373,6 +373,35 @@ gh workflow run pr-gate.yaml --repo msgmate-io/open-chat-go -f pr=<number>
 The authoritative copy of this file is in the private `open-chat-go-ci` repository;
 this public copy has to stay consistent with it.
 
+### Forge-hosted repositories: read the forge's merge state, not a GitHub rollup
+
+`devloop.MergeSignal.ReadRollup` answers `RollupMirrorNotApplicable` for a
+repository hosted on `git.msgmate.io`, because github.com only mirrors the
+branches. That is correct and it means the GitHub rollup can never decide a
+forge merge. The forge counterpart is `devloop.MergeSignal.ReadForgeState`
+(`ForgeMergeState`: the forge's `mergeable` verdict plus the checks attached to
+the head commit) and it applies the same rule:
+
+- forge refuses the merge (conflict, draft, wrong base) → `RollupForgeBlocked`;
+- mergeable but **no checks attached** → `RollupUnevaluable`, never green;
+- any `pending`/`running`/empty conclusion → `RollupUnevaluable`;
+- every check `success`/`skipped`/`neutral` → `RollupGreen`.
+
+`ReadForgeState` on a github.com-hosted signal answers `RollupUnevaluable`: a
+forge reading is not authority for a repository whose gate is GitHub's. This is
+what lets the automatic development loop for open-chat-go-ci tickets (whose
+issues and PRs live on the forge) read a green PR at all — before it existed,
+every forge PR read as unevaluable and the loop could open a PR but never merge
+one (ci#1207).
+
+The base URL and the `Authorization` spelling are **not** re-derived here: they
+come from `backend/forgehost` (`forgehost.Default()`, `Forge.APIBase`,
+`Forge.AuthHeader`), the single forge resolver the loop uses everywhere else.
+`devloop` only adds the two reads and the interpretation, so there is exactly one
+place that decides which host a request goes to and how it is authenticated. The
+token is only ever set as a request header; it is never logged, never put in a URL
+and never echoed in an error.
+
 ## Forge dev loop: run the preflight before you trust the forge (ci#1207)
 
 When a run is pointed at the forge at `git.msgmate.io` instead of github.com, the
