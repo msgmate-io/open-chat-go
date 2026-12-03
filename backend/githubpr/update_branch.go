@@ -23,6 +23,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"backend/githublinks"
 )
 
 const (
@@ -30,7 +32,7 @@ const (
 	// github_pr_* typed tools.
 	UpdateBranchToolName = "github_pr_update_branch"
 	// DefaultBaseURL is the public GitHub REST API base.
-	DefaultBaseURL = "https://api.github.com"
+	DefaultBaseURL = githublinks.GitHubAPIBase
 
 	defaultTimeout   = 30 * time.Second
 	maxErrorBodySize = 1 << 16
@@ -146,12 +148,25 @@ var UpdateBranchToolSpec = ToolSpec{
 // TokenFromEnv resolves the GitHub token the same way the rest of the backend
 // does, so the route needs no new secret plumbing.
 func TokenFromEnv() string {
+	return tokenFromEnvFor("")
+}
+
+// tokenFromEnvFor prefers the credential that belongs to the target (URL or
+// slug): the forge token for a forge target, then the GitHub env vars. The
+// reason for the split is that the ci tracker sits on the forge while the code
+// branches sit on github.com (ci#1207).
+func tokenFromEnvFor(target string) string {
+	if githublinks.IsForgeRepo(target) || githublinks.IsForgeEndpoint(target) {
+		if token := strings.TrimSpace(os.Getenv(githublinks.ForgeTokenEnv)); token != "" {
+			return token
+		}
+	}
 	for _, key := range []string{"OPEN_CHAT_GITHUB_POST_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"} {
 		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
 			return value
 		}
 	}
-	return ""
+	return strings.TrimSpace(os.Getenv(githublinks.ForgeTokenEnv))
 }
 
 // RepoFromEnv returns the configured default repository (owner/name).
@@ -182,22 +197,34 @@ func (c *Client) RunUpdateBranchTool(ctx context.Context, raw []byte) (*UpdateBr
 	return c.UpdateBranch(ctx, req)
 }
 
-func (c *Client) baseURL() string {
+// baseURLFor resolves the REST root for one target repository: an explicit
+// Client.BaseURL wins, then the forge for a forge-hosted repo, then GitHub. A
+// Forgejo repository must never be addressed through api.github.com, because
+// open-chat-go-ci exists only on the forge (ci#1207).
+func (c *Client) baseURLFor(repo string) string {
 	if c != nil {
 		if base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/"); base != "" {
 			return base
 		}
 	}
-	return DefaultBaseURL
+	return githublinks.ForgejoOrGitHubForRepo(repo)
 }
 
-func (c *Client) token() string {
+func (c *Client) baseURL() string {
+	return c.baseURLFor(c.defaultRepo())
+}
+
+func (c *Client) tokenFor(repo string) string {
 	if c != nil {
 		if token := strings.TrimSpace(c.Token); token != "" {
 			return token
 		}
 	}
-	return TokenFromEnv()
+	return tokenFromEnvFor(repo)
+}
+
+func (c *Client) token() string {
+	return c.tokenFor(c.defaultRepo())
 }
 
 func (c *Client) defaultRepo() string {
@@ -216,22 +243,29 @@ func (c *Client) httpClient() *http.Client {
 	return &http.Client{Timeout: defaultTimeout}
 }
 
-func (c *Client) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+func (c *Client) do(ctx context.Context, repo, method, path string, body []byte) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL()+path, reader)
+	endpoint := c.baseURLFor(repo) + path
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
 	if err != nil {
 		return nil, fmt.Errorf("building github request: %w", err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if githublinks.IsForgeEndpoint(endpoint) {
+		// Forgejo speaks the same JSON shape but wants the `token` scheme and
+		// none of the GitHub media-type headers (ci#1207).
+		req.Header.Set("Accept", "application/json")
+	} else {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if token := c.token(); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if token := c.tokenFor(repo); token != "" {
+		req.Header.Set("Authorization", githublinks.AuthorizationHeader(token, endpoint))
 	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
@@ -309,7 +343,7 @@ func (c *Client) UpdateBranch(ctx context.Context, req UpdateBranchRequest) (*Up
 		return nil, fmt.Errorf("encoding %s body: %w", UpdateBranchToolName, err)
 	}
 
-	resp, err := c.do(ctx, http.MethodPut, fmt.Sprintf("/repos/%s/pulls/%d/update-branch", repo, req.Number), body)
+	resp, err := c.do(ctx, repo, http.MethodPut, fmt.Sprintf("/repos/%s/pulls/%d/update-branch", repo, req.Number), body)
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +413,7 @@ func (c *Client) PullSnapshot(ctx context.Context, repo string, number int) (*Pu
 	if number <= 0 {
 		return nil, fmt.Errorf("pull request number must be positive")
 	}
-	resp, err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/pulls/%d", repo, number), nil)
+	resp, err := c.do(ctx, repo, http.MethodGet, fmt.Sprintf("/repos/%s/pulls/%d", repo, number), nil)
 	if err != nil {
 		return nil, err
 	}
