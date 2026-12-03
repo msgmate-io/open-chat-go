@@ -223,9 +223,9 @@ if command -v tea >/dev/null 2>&1; then
 else
   note "missing_cli: tea"
   note "WARN tea is not installed in this sandbox; a Forgejo ticket cannot be"
-  note "     driven from the shell here. Either use the forge REST API"
-  note "     (\$OPEN_CHAT_FORGE_API_BASE, default https://git.msgmate.io/api/v1)"
-  note "     or report 'missing_cli: tea' instead of falling back to gh, which"
+  note "     driven from the shell here. Use development/scripts/forge_pr_create.sh"
+  note "     (forge REST API, OPEN_CHAT_FORGE_API_BASE default"
+  note "     https://git.msgmate.io/api/v1) instead of falling back to gh, which"
   note "     only understands github.com and would address the mirror."
 fi
 

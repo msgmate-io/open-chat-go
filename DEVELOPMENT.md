@@ -72,6 +72,34 @@ instead of driving `gh` at a host that cannot answer. `ParseTrackerIssue`
 accepts the forge and the historical github.com ticket URL alike, so a dispatch
 pinned with an old link still resolves to the same repo/number pair.
 
+#### Opening the pull request without the forge CLI (ci#1207)
+
+The resolver names the forge CLI, but a coding sandbox has neither `tea` nor
+`gh` (the readiness probe reports `missing_cli: tea`), and the typed GitHub
+tools only speak to `api.github.com` - so the loop used to stop one hop before
+the pull request. `development/scripts/forge_pr_create.sh` is that hop over the
+forge REST API:
+
+```bash
+OPEN_CHAT_FORGE_TOKEN=… development/scripts/forge_pr_create.sh \
+  --repo msgmate-io/open-chat-go --base dev --head work/<slug> \
+  --title 'ci#<n>: …' --body-file pr.md --closes msgmate-io/open-chat-go-ci#<n>
+# prints FORGE_PR_URL https://git.msgmate.io/msgmate-io/open-chat-go/pulls/<id>
+```
+
+- `--closes` is mandatory and the body must carry that `Closes …` line on its
+  own line, so a request is never sent that the ci#813 gate would call unlinked.
+- creating is idempotent: an open pull request whose `head.ref` already matches
+  is reused and reported, so a retried dispatch never opens a duplicate.
+- the token travels only in the `Authorization` header; it is never echoed, put
+  in a URL or written to the output, and the script refuses to send an anonymous
+  write when it is unset.
+- `FORGE_PR_DRY_RUN=1` renders the request (URL + redacted payload) without
+  touching the network, and `OPEN_CHAT_FORGE_API_BASE` defaults to
+  `https://git.msgmate.io/api/v1`.
+
+Its contract is pinned by `development/scripts/tests/test_forge_pr_create.sh`.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so

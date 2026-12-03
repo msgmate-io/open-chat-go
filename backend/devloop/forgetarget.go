@@ -27,8 +27,11 @@ const (
 	// ForgeRepoURLEnv names the repository remote the loop works on. A dispatch
 	// (or a test) can point the loop at another checkout without touching code.
 	ForgeRepoURLEnv = "FORGE_REPO_URL"
+	// DefaultForgeRepo is the `owner/name` of DefaultForgeRepoURL, as the forge
+	// API and the pull request helper spell it.
+	DefaultForgeRepo = "open-chat/open-chat-go"
 	// DefaultForgeRepoURL is the development repository on the forge.
-	DefaultForgeRepoURL = "https://git.msgmate.io/open-chat/open-chat-go.git"
+	DefaultForgeRepoURL = "https://git.msgmate.io/" + DefaultForgeRepo + ".git"
 )
 
 // ForgeTarget is the resolved forge an agent has to act on.
@@ -151,6 +154,7 @@ func (t ForgeTarget) PromptNotes() string {
 	if t.Host == ForgejoHost {
 		b.WriteString("- Forge: " + t.Host + " (authoritative: it runs .forgejo/workflows; github.com only mirrors the branches)\n")
 		b.WriteString("- Open the pull request against `dev` ON THE FORGE; `gh pr create` would address the mirror.\n")
+		b.WriteString("- A coding sandbox has no `tea` (readiness probe: `missing_cli: tea`), so open the pull request with `development/scripts/forge_pr_create.sh --repo " + DefaultForgeRepo + " --base dev --head <branch> --body-file <file> --closes " + TrackerRepo + "#<n>` (add `FORGE_PR_DRY_RUN=1` to render it offline).\n")
 	} else {
 		b.WriteString("- Forge: " + t.Host + " (authoritative: it runs the pull request checks)\n")
 		b.WriteString("- Open the pull request against `dev` on " + t.Host + ".\n")

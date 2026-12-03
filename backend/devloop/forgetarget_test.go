@@ -130,6 +130,11 @@ func TestPromptNotesNameTheForgeAndTracker(t *testing.T) {
 		git_ForgejoNote(),
 		"msgmate-io/open-chat-go-ci",
 		"Closes msgmate-io/open-chat-go-ci#<n>",
+		// ci#1207: a sandbox has no `tea`, so the notes must name the REST
+		// helper that actually opens the pull request, with the repo spelled
+		// the way the forge API expects it.
+		"development/scripts/forge_pr_create.sh --repo open-chat/open-chat-go",
+		"missing_cli: tea",
 	} {
 		if !strings.Contains(notes, want) {
 			t.Fatalf("prompt notes miss %q:\n%s", want, notes)
