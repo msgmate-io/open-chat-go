@@ -158,6 +158,8 @@ func (r RollupReading) Explain() string {
 		return "not yet: checks ran but " + GateCheckName + " is absent, which is unevaluable — never green"
 	case RollupMirrorNotApplicable:
 		return "not applicable: this host only mirrors the branches; read the forge instead"
+	case RollupForgeBlocked:
+		return "blocked: the forge itself will not merge this pull request (conflict, draft or wrong base)"
 	default:
 		return string(r)
 	}
