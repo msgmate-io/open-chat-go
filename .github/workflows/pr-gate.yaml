@@ -123,6 +123,13 @@ jobs:
       # Fail-safe: if the lookup cannot be resolved (404, network, missing token,
       # rate limit) the helper keeps the format-only ci#813 verdict instead of
       # turning a GitHub API hiccup into a CI blocker.
+      #
+      # Note: msgmate-io/open-chat-go-ci is private, so this step can only
+      # resolve the issue when `secrets.BOT_TOKEN` is granted to this repo. With
+      # the default `github.token` the lookup 404s and the step degrades to
+      # format-only (it warns in the log). The authoritative enforcement of the
+      # rule is the forge-side ci#813 merge gate, which already runs with
+      # BOT_TOKEN and now blocks `tracker` as well as `umbrella`.
       - name: ci#1224 tracker-label rule
         env:
           BASE_REF: ${{ steps.pr.outputs.base_ref }}
