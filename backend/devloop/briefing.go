@@ -111,11 +111,9 @@ func DefaultBriefing() string {
 	return DefaultTarget().AgentBriefing()
 }
 
-// Trunk names, in one place, so the briefing and the pull request helper cannot
-// drift apart.
-const (
-	// IntegrationTrunk is the integration trunk every feature PR targets.
-	IntegrationTrunk = "dev"
-	// ProductionTrunk is only ever advanced by the automatic promotion PR.
-	ProductionTrunk = "main"
-)
+// ProductionTrunk is only ever advanced by the automatic promotion PR. The
+// integration trunk is named once next to the merge rule that enforces it
+// (IntegrationTrunk in forge_state.go) and the briefing reads it from there, so
+// the briefing, the pull request helper and the merge verdict cannot drift
+// apart.
+const ProductionTrunk = "main"
