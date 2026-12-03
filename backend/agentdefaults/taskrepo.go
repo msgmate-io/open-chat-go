@@ -3,6 +3,8 @@ package agentdefaults
 import (
 	"fmt"
 	"strings"
+
+	"backend/forgehost"
 )
 
 // Task-repo reconciliation (ci#687, surfaced by the native-coder self-check
@@ -126,22 +128,37 @@ func pinnedWorkspaceRepo(config map[string]interface{}) string {
 // RepoPrefix returns the URL prefix (scheme+host, or the scp-like `git@host:`)
 // a repository reference was written with, so a rewritten pin keeps the host it
 // was configured with instead of being forced onto github.com. A bare
-// `owner/name` slug has no host, and defaults to https://github.com/.
+// `owner/name` slug carries no host and falls back to the configured forge
+// (see defaultRepoPrefix).
 func RepoPrefix(reference string) string {
 	trimmed := strings.TrimSpace(reference)
 	if trimmed == "" {
-		return "https://github.com/"
+		return defaultRepoPrefix()
 	}
 	if idx := strings.Index(trimmed, "://"); idx >= 0 {
 		rest := trimmed[idx+3:]
 		slash := strings.Index(rest, "/")
 		if slash < 0 {
-			return "https://github.com/"
+			return defaultRepoPrefix()
 		}
 		return trimmed[:idx+3] + rest[:slash] + "/"
 	}
 	if colon := strings.Index(trimmed, ":"); colon >= 0 && !strings.Contains(trimmed[:colon], "/") {
 		return trimmed[:colon+1]
+	}
+	return defaultRepoPrefix()
+}
+
+// defaultRepoPrefix returns the https base a bare `owner/name` repository
+// reference is expanded onto (ci#1207). This project develops itself against the
+// self-hosted tracker git.msgmate.io, so pinning a bare slug must not silently
+// force the sandbox onto public github.com: the resolved forge web base
+// (OPEN_CHAT_GIT_PROVIDER / OPEN_CHAT_GIT_WEB_BASE / OPEN_CHAT_GIT_API_BASE, see
+// the forgehost package) wins, and github.com is only the last-resort default of
+// an entirely unconfigured deployment.
+func defaultRepoPrefix() string {
+	if web := strings.TrimRight(strings.TrimSpace(forgehost.Default().WebBase), "/"); web != "" {
+		return web + "/"
 	}
 	return "https://github.com/"
 }

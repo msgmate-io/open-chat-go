@@ -27,12 +27,17 @@ Production builds copy Storybook into `frontend/storybook/` and register it via 
 
 Other Storybook files (`iframe.html`, JS, MSW worker) are served by the generic static-file fallback. Open **`/storybook/`** after `full_build.sh`.
 
-### GitHub Pages
+### Hosted Storybook
 
-On every push to `main` (including merges), `.github/workflows/deploy-storybook-github-pages.yaml` builds and publishes Storybook to GitHub Pages.
+There is **no** GitHub Pages publish workflow in this repository any more: the tree
+carries no `.github/` directory at all (the GitHub workflows were removed when CI
+moved to Forgejo), so `.github/workflows/deploy-storybook-github-pages.yaml` does
+not exist. `https://msgmate-io.github.io/open-chat-go/` still serves the design
+system, but it is frozen at the last build the removed workflow published.
 
-- Enable **Settings → Pages → Build and deployment → Source: GitHub Actions** once per repository.
-- Published URL: `https://<org>.github.io/open-chat-go/` (project site for this repo).
+CI of record lives in `.forgejo/workflows/` (see ci#1212). If a continuously
+published Storybook is wanted, add a Forgejo Actions workflow there instead of
+restoring a GitHub Actions file.
 
 ## Layout
 

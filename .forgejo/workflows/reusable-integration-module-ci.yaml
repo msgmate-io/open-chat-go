@@ -6,7 +6,7 @@
 # compiles the module, which is how the ci#514 PR train landed a non-compiling
 # `main` (undefined: toolNameEnv). This workflow is that safety net.
 #
-# Caller (`.github/workflows/ci.yaml` in an integration repo):
+# Caller (the integration repo's own CI workflow, e.g. `.forgejo/workflows/ci.yaml`):
 #
 #   name: CI
 #   on: [pull_request, push]

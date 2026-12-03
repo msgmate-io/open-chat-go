@@ -14,6 +14,12 @@ inputs:
   token:
     description: GitHub token used for private clones
     required: true
+  forgejo_token:
+    description: >-
+      Token for the self-hosted Forgejo instance (git.msgmate.io) that hosts the
+      migrated private repositories. ci#1207.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -22,12 +28,20 @@ runs:
       shell: bash
       env:
         PROFILE_TOKEN: ${{ inputs.token }}
+        PROFILE_FORGEJO_TOKEN: ${{ inputs.forgejo_token }}
         SERVER_URL: ${{ github.server_url }}
       run: |
         set -euo pipefail
         host="${SERVER_URL#https://}"
         if [ "$host" = "github.com" ]; then
           git config --global url."https://x-access-token:${PROFILE_TOKEN}@github.com/".insteadOf "https://github.com/"
+          # ci#1207: after the Forgejo migration the private integration locks point at
+          # https://git.msgmate.io/..., so the same token is installed for that host.
+          if [ -n "${PROFILE_FORGEJO_TOKEN:-}" ]; then
+            git config --global url."https://oauth2:${PROFILE_FORGEJO_TOKEN}@git.msgmate.io/".insteadOf "https://git.msgmate.io/"
+          else
+            echo "::warning::No Forgejo token passed to profile-setup; private clones from git.msgmate.io will fail (ci#1207)."
+          fi
         else
           git config --global url."https://oauth2:${PROFILE_TOKEN}@${host}/".insteadOf "${SERVER_URL}/"
         fi

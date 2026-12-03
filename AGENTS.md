@@ -75,7 +75,7 @@ a wasted CI cycle, so treat a miss as a failed run, not a nit.
 | Base branch | `dev` |
 | State | **not a draft** |
 | Labels | `test` for a feature/bugfix/docs/chore PR; `test`,`e2e` for `chore/consolidate-*` |
-| Tracker line | a line of its own: `Closes msgmate-io/open-chat-go-ci#<n>` |
+| Tracker line | a line of its own: `Closes msgmate-io/open-chat-go-ci#<n>` — the **leaf** issue the PR implements, never a `tracker`/`umbrella` issue (ci#1224) |
 | Verification | truthful: say what actually ran, locally or not at all |
 
 ### Never open a feature PR as a draft
@@ -345,3 +345,60 @@ db.Clauses(clause.OnConflict{
 reference implementations; follow them whenever you add a uniqueness-checked
 ensure path, and cover it with a test that soft-deletes the row and then re-runs
 the ensure path (`backend/database/tombstone_revive_test.go`).
+
+## Merge evidence: an absent `PR Gate` is "not yet", never green (ci#1212)
+
+CI runs in `.forgejo/workflows`, so a PR's forge run is the authoritative suite.
+For a pull request **into `dev` hosted on github.com** the merge evidence is a
+single required check named exactly `PR Gate` (`.github/workflows/pr-gate.yaml`,
+`devloop.GateCheckName`).
+
+- **GREEN** means `PR Gate` is present **and** passing. Nothing else is green.
+- **A rollup with no `PR Gate` in it is "not yet".** Do not report such a PR as
+  green, do not call it "mergeable with an empty rollup", and do not merge on
+  `mergeable: MERGEABLE` alone — that field says nothing about checks. Say what is
+  true: the gate has not reported, so the PR is waiting.
+- An empty or absent rollup is **unevaluable**, and `not applicable` (the GitHub
+  rollup of a forge-hosted mirror) is **not** green either.
+- Waiting is cheap; a wrong green is not. ci#1212 existed because three PRs were
+  declared mergeable while no check had run at all.
+
+To make a gate report on an existing PR, dispatch it instead of waiting for an
+event that will never fire:
+
+```bash
+gh workflow run pr-gate.yaml --repo msgmate-io/open-chat-go -f pr=<number>
+```
+
+The authoritative copy of this file is in the private `open-chat-go-ci` repository;
+this public copy has to stay consistent with it.
+
+## Forge dev loop: run the preflight before you trust the forge (ci#1207)
+
+When a run is pointed at the forge at `git.msgmate.io` instead of github.com, the
+tracker has to exist there as well as the code. It does not always. Run this
+first, and stop if it is not green:
+
+```bash
+python3 development/scripts/forge_loop_doctor.py          # or --json
+```
+
+- Exit `0` means the forge API answers, the code repo is there, and the tracker's
+  repository **and** issue API are readable — the loop can read and close tickets.
+- Exit `1` lists the BLOCKERs. The tracker and the code repo do not have to share a
+  namespace: the tickets live in `msgmate-io/open-chat-go-ci` (private) while the
+  code is mirrored in `open-chat/open-chat-go` (public). Point the doctor at each
+  with `FORGE_OWNER` (code), `CI_OWNER` (tracker, default `msgmate-io`), `CI_REPO`,
+  `CODE_REPO` and `FORGE_BASE_URL`.
+- A tracker that is only a *private* repository answers the anonymous API with
+  HTTP 404, exactly like a missing one. The doctor separates the two: without a
+  token a 404 is reported as "not visible anonymously, set `FORGE_TOKEN`", not as
+  "the repository does not exist". Supply `FORGE_TOKEN` (never echoed, never
+  printed) when the run must read private tracker tickets.
+- If the tracker repository really is absent from the forge, an agent can clone
+  code but cannot read or close a single ticket. Report that as the blocker; do
+  **not** silently work from a mirror that no longer feeds the loop, and do not
+  treat a code-only forge as a working dev loop.
+- The doctor reads nothing but public API metadata (plus an optional token); it
+  never prints one. Behaviour is pinned by `development/scripts/tests/test_forge_loop_doctor.py`
+  (hermetic, no network).

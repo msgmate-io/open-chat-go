@@ -74,8 +74,9 @@ import (
 // and the canonical bot routes (ci#824).
 
 // AgentDispatchRequest is the dispatch body. It carries the task plus the
-// workflow-equivalent options so an agent can reproduce what the GitHub
-// trigger-open-chat-coding-interaction workflow does.
+// workflow-equivalent options that the retired
+// trigger-open-chat-coding-interaction workflow used to expose; the hive-mind
+// agent lifecycle tools are the only dispatch route now (ci#1211).
 type AgentDispatchRequest struct {
 	Bot                  string   `json:"bot"`
 	Message              string   `json:"message"`

@@ -13,6 +13,7 @@ import (
 	"backend/api/msgmate"
 	"backend/chatstate"
 	"backend/database"
+	"backend/forgehost"
 	"backend/githublinks"
 	"backend/logging"
 
@@ -253,9 +254,9 @@ func postGithubInteractionComment(action postActionGithubComment, replyText stri
 
 // postGithubIssueComment POSTs a comment body to the action's target.
 func postGithubIssueComment(token string, action postActionGithubComment, body string) error {
-	endpoint := strings.TrimSpace(commentTargetEndpoint(action, "https://api.github.com"))
+	endpoint := strings.TrimSpace(commentTargetEndpoint(action, forgehost.Default().APIBase))
 	if endpoint == "" {
-		return fmt.Errorf("no github target endpoint could be derived from the post action")
+		return fmt.Errorf("no %s target endpoint could be derived from the post action", forgehost.Default().Name())
 	}
 	payload, err := json.Marshal(map[string]string{"body": body})
 	if err != nil {
@@ -265,8 +266,7 @@ func postGithubIssueComment(token string, action postActionGithubComment, body s
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	applyForgeHeaders(req, endpoint, token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -303,7 +303,7 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 	body := composePostCommentBody(comment, replyText, postActionPlanImplementHeader)
 	endpoint := strings.TrimSpace(commentTargetEndpoint(comment, apiBase))
 	if endpoint == "" {
-		return fmt.Errorf("no github target endpoint could be derived from the plan post action")
+		return fmt.Errorf("no forge target endpoint could be derived from the plan post action")
 	}
 	payload, err := json.Marshal(map[string]string{"body": body})
 	if err != nil {
@@ -313,8 +313,7 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	applyForgeHeaders(req, endpoint, token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -322,14 +321,15 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("github api returned status %d posting the plan comment", resp.StatusCode)
+		return fmt.Errorf("forge api returned status %d posting the plan comment", resp.StatusCode)
 	}
 	return nil
 }
 
-// commentTargetEndpoint derives the comment collection endpoint of a github
-// comment action. An explicit `issue_url` wins; otherwise repo+number is used.
-// A non-empty apiBase overrides the public GitHub API host (used by tests).
+// commentTargetEndpoint derives the comment collection endpoint of a tracker
+// comment action. An explicit `issue_url` wins; otherwise repo+number is used
+// against the given API base (the forge resolved by forgehost, or an explicit
+// override in tests).
 func commentTargetEndpoint(action postActionGithubComment, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	issue := ""
@@ -337,6 +337,11 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 		issue = strings.TrimSpace(*action.Issue)
 	}
 	if issue != "" {
+		// An issue reference may be the web URL of either forge; map it onto the
+		// canonical REST endpoint when it is recognisable.
+		if endpoint, ok := forgehost.IssueAPIURL(issue); ok {
+			return endpoint + "/comments"
+		}
 		return strings.TrimSuffix(issue, "/") + "/comments"
 	}
 	if strings.TrimSpace(action.Repo) == "" || action.Number == 0 {
@@ -344,9 +349,28 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = forgehost.Default().APIBase
 	}
 	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, action.Number)
+}
+
+// applyForgeHeaders sets the Authorization and Accept headers a request for the
+// forge behind endpoint needs. GitHub wants "Bearer" + the vendor media type,
+// Forgejo/Gitea want "token" + plain JSON, so a request to git.msgmate.io is
+// authenticated and parsed correctly (ci#1207). Requests that do not point at a
+// forge keep the historical GitHub spelling.
+func applyForgeHeaders(req *http.Request, endpoint, token string) {
+	if req == nil {
+		return
+	}
+	forge, ok := forgehost.ForURL(endpoint)
+	if !ok {
+		forge = forgehost.Default()
+	}
+	if auth := forge.AuthHeader(token); auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	req.Header.Set("Accept", forge.AcceptHeader())
 }
 
 // postActionsAlreadyRan reports whether the interaction's post-actions were
@@ -526,14 +550,15 @@ func titleCarriesWipMarker(title, marker string) bool {
 	return strings.Contains(strings.ToLower(title), strings.ToLower(marker))
 }
 
-// planImplementationGitHubAPIBase is the GitHub API host used to resolve an
+// planImplementationGitHubAPIBase is the forge API host used to resolve an
 // issue title; OPEN_CHAT_GITHUB_API_BASE overrides it (tests point it at a local
-// server).
+// server), otherwise the configured forge (git.msgmate.io's Forgejo or public
+// GitHub) is used.
 func planImplementationGitHubAPIBase() string {
 	if base := strings.TrimRight(strings.TrimSpace(os.Getenv(planImplementationGitHubAPIBaseEnv)), "/"); base != "" {
 		return base
 	}
-	return "https://api.github.com"
+	return forgehost.Default().APIBase
 }
 
 // fetchPlanImplementationIssueTitle resolves the triggering issue's title with
@@ -547,7 +572,7 @@ func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (stri
 	return fetchIssueTitleTo(planImplementationGitHubAPIBase(), token, repo, action.Number)
 }
 
-// fetchIssueTitleTo GETs an issue's title from the GitHub API. The apiBase
+// fetchIssueTitleTo GETs an issue's title from the forge API. The apiBase
 // parameter lets tests point the lookup at a local server.
 func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) {
 	repo = strings.Trim(strings.TrimSpace(repo), "/")
@@ -556,22 +581,21 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	}
 	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = forgehost.Default().APIBase
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/issues/%d", base, repo, number)
 	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	applyForgeHeaders(req, endpoint, token)
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return "", fmt.Errorf("github api returned status %d fetching the issue title", resp.StatusCode)
+		return "", fmt.Errorf("forge api returned status %d fetching the issue title", resp.StatusCode)
 	}
 	payload := struct {
 		Title string `json:"title"`
@@ -581,7 +605,7 @@ func fetchIssueTitleTo(apiBase, token, repo string, number int) (string, error) 
 	}
 	title := strings.TrimSpace(payload.Title)
 	if title == "" {
-		return "", fmt.Errorf("github returned an empty title for %s#%d", repo, number)
+		return "", fmt.Errorf("forge returned an empty title for %s#%d", repo, number)
 	}
 	return title, nil
 }
