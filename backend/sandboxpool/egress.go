@@ -99,11 +99,16 @@ const ProbeScriptPath = "development/scripts/sandbox-pool-egress-gate.sh"
 // namespace answers) plus the GitHub and GitHub API endpoints the credential
 // flow of ci#497 and `gh` need (github.com for git, api.github.com for the API,
 // uploads.github.com for release/asset uploads).
+//
+// git.msgmate.io is the authoritative Forgejo instance (ci#1207): the private ci
+// repository, its issue tracker and the automatic development loop's PRs live
+// only there, so a pooled sandbox that cannot reach it cannot work.
 var DefaultEgressTargets = []Target{
 	{Name: "cluster-dns", Kind: KindDNS, Host: "kubernetes.default.svc.cluster.local"},
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+	{Name: "git-msgmate", Kind: KindTCP, Host: "git.msgmate.io", Port: 443},
 }
 
 // Sentinel errors callers can match with errors.Is.
