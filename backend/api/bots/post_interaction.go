@@ -13,6 +13,7 @@ import (
 	"backend/api/msgmate"
 	"backend/chatstate"
 	"backend/database"
+	"backend/devloop"
 	"backend/forgehost"
 	"backend/githublinks"
 	"backend/logging"
@@ -634,10 +635,11 @@ func interactionHumanOwner(db *gorm.DB, chatUUID string) (*database.User, error)
 // for an explicit human approval.
 func buildPlanImplementationPrompt(action postActionPlanAutoImplement, replyText string, requireConfirmation bool) string {
 	var b strings.Builder
-	b.WriteString("You are a coding agent implementing a GitHub issue plan produced by a planning agent.\n")
+	b.WriteString("You are a coding agent implementing a tracker ticket plan produced by a planning agent.\n")
 	b.WriteString("Your durable playbook is part of your agent definition (system_prompt); follow it.\n")
-	b.WriteString("Implement the plan fully on a separate PR with ALL applicable CI labels, then\n")
-	b.WriteString("post a follow-up comment in the issue thread summarizing what you did.\n\n")
+	b.WriteString("Implement the plan fully on a separate PR against the integration trunk with the\n")
+	b.WriteString("labels that trunk's CI expects, then post a follow-up comment in the ticket\n")
+	b.WriteString("thread summarizing what you did.\n\n")
 	b.WriteString("Approval state (ci#1028):\n")
 	if requireConfirmation {
 		b.WriteString("- This dispatch is gated: it needs an explicit human approval message before\n")
@@ -659,6 +661,14 @@ func buildPlanImplementationPrompt(action postActionPlanAutoImplement, replyText
 	}
 	if action.Issue != nil && strings.TrimSpace(*action.Issue) != "" {
 		fmt.Fprintf(&b, "- Issue/PR URL: %s\n", githublinks.HumanURL(*action.Issue))
+	}
+	// The forge facts (ci#1207): which host is authoritative, where the tracker
+	// lives, how to open the pull request without a `tea` binary and how to read
+	// merge evidence. Empty for a repository the loop does not drive, in which
+	// case the prompt simply carries no forge claims.
+	if briefing := devloop.BriefingForRepoSlug(action.Repo); briefing != "" {
+		b.WriteString("\n")
+		b.WriteString(briefing)
 	}
 	b.WriteString("\nPlan (verbatim):\n```\n")
 	b.WriteString(strings.TrimSpace(replyText))
