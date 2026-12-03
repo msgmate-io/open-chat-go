@@ -63,6 +63,28 @@ func TestHumanURL(t *testing.T) {
 			in:   "   ",
 			want: "",
 		},
+		// ci#1207: the authoritative repositories live on the msgmate forge, so a
+		// forge REST URL relayed to a human must become the forge web URL.
+		{
+			name: "forge issue api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forge pull api url becomes web url",
+			in:   "https://git.msgmate.io/api/v1/repos/msgmate-io/open-chat-go/pulls/42",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go/pulls/42",
+		},
+		{
+			name: "forge web url is left untouched",
+			in:   "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+			want: "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207",
+		},
+		{
+			name: "forge api url outside the repos path is left untouched",
+			in:   "https://git.msgmate.io/api/v1/user",
+			want: "https://git.msgmate.io/api/v1/user",
+		},
 	}
 
 	for _, tc := range cases {

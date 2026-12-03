@@ -106,6 +106,11 @@ func decodePostActionPullRequestReview(raw map[string]interface{}) (postActionPu
 // apiBase overrides the public GitHub API host (used by tests).
 func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	if base == "" && action.Pull != nil {
+		// ci#1207: a pull URL on the forge makes the forge the review target even
+		// when the action also names repo+number.
+		base = apiBaseFromURL(strings.TrimSpace(*action.Pull))
+	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if repo != "" && !strings.Contains(repo, "/") && strings.TrimSpace(action.Org) != "" {
 		// The dispatch pins a separate `org` field next to a bare repo name;
@@ -130,43 +135,48 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = defaultAPIBase()
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
 // request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// ci#1207: the host of the pull URL decides the API base, so a forge pull
+// request (https://git.msgmate.io/o/r/pulls/7) is reviewed on the forge rather
+// than on github.com.
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if isAPIURL(trimmed) {
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	if base == "" {
+		base = apiBaseFromURL(trimmed)
+	}
+	if base == "" {
+		base = defaultAPIBase()
+	}
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// repoFromPullURL extracts owner/repo from a pull request web URL on GitHub or
+// on the forge.
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
-		return ""
+	for _, marker := range []string{"github.com/", forgejoHost + "/"} {
+		if idx := strings.Index(rawURL, marker); idx >= 0 {
+			parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
+			if len(parts) >= 2 {
+				return parts[0] + "/" + parts[1]
+			}
+			return ""
+		}
 	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[0] + "/" + parts[1]
+	return ""
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL
@@ -203,6 +213,10 @@ func pullNumber(raw *string) int {
 // runPullRequestReview submits the finished interaction as a pull request review.
 func runPullRequestReview(action postActionPullRequestReview, replyText string) error {
 	token := strings.TrimSpace(os.Getenv(postGithubTokenEnv))
+	if token == "" {
+		// ci#1207: a forge-only deployment configures OPEN_CHAT_FORGE_TOKEN.
+		token = strings.TrimSpace(os.Getenv(forgeTokenEnv))
+	}
 	if token == "" {
 		return fmt.Errorf("%s is not configured; skipping pull request review post action", postGithubTokenEnv)
 	}
@@ -242,9 +256,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Content-Type", "application/json")
+	setAPIAuthHeaders(req, tokenForEndpoint(endpoint, token), endpoint)
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
 		return err
