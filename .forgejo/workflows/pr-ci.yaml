@@ -54,7 +54,15 @@ jobs:
           apt-get install -y -qq python3-venv python3-pip redis-server
           python3 -m venv .venv
           .venv/bin/pip install --quiet --upgrade pip
-          .venv/bin/pip install --quiet ./development/build-tools
+          # ci#1207: a fresh venv has no setuptools/PyYAML, so a bare
+          # `pip install ./development/build-tools` fetches both from
+          # files.pythonhosted.org. Egress to PyPI is unreliable on the runners
+          # (ReadTimeoutError -> Max retries exceeded), so install the build and
+          # runtime requirements explicitly and build the local package with
+          # --no-build-isolation --no-deps to keep the step deterministic.
+          .venv/bin/pip install --quiet "setuptools>=68" "PyYAML>=6.0"
+          .venv/bin/pip install --quiet --no-build-isolation --no-deps \
+            ./development/build-tools
           .venv/bin/openchat-integrations --help >/dev/null
 
       - name: Materialize core-only workspace
