@@ -227,6 +227,15 @@ else
   note "     (forge REST API, OPEN_CHAT_FORGE_API_BASE default"
   note "     https://git.msgmate.io/api/v1) instead of falling back to gh, which"
   note "     only understands github.com and would address the mirror."
+  # ci#1222: only report absence, never a hard failure (no readiness probe in
+  # this script fails the loop on a merely missing binary), but say whether the
+  # credential-free REST path is configured, so "no tea here" is not read as
+  # "no forge access at all".
+  if [ -n "${OPEN_CHAT_FORGE_API_BASE:-}" ] || [ -n "${OPEN_CHAT_FORGE_TOKEN:-}" ]; then
+    note "note OPEN_CHAT_FORGE_API_BASE is set: the forge REST path is usable"
+  else
+    note "note neither tea nor OPEN_CHAT_FORGE_API_BASE is set: no forge client here"
+  fi
 fi
 
 # ci#1038: a report is only trustworthy if it carries command output instead of a
