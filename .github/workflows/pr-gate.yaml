@@ -10,8 +10,9 @@ name: PR Gate
 # checks for a PR into `dev`:
 #
 #   `PR Gate`      — the ci#813 tracker-link rule (one bare anchored line, no
-#                    wrapping) and gofmt cleanliness of the Go files the diff
-#                    touches.
+#                    wrapping), the ci#1224 tracker-label rule (the linked issue
+#                    must not be a `tracker`/`umbrella` issue) and gofmt
+#                    cleanliness of the Go files the diff touches.
 #   `PR Gate / go` — the compiler arm: `go build ./...` must not fail for any
 #                    reason other than an unreachable private integration
 #                    module, the largest private-free package subset is built
@@ -111,6 +112,50 @@ jobs:
         with:
           ref: ${{ steps.pr.outputs.head_sha }}
           fetch-depth: 0
+
+      # ci#1224: the ci#813 rule above validates only the *format* of the
+      # standalone `Closes` line, so a feature PR could name an umbrella tracker
+      # and mark a whole multi-PR effort complete on merge (all five ci#1207
+      # candidates carried `Closes msgmate-io/open-chat-go-ci#1207`). Resolve the
+      # referenced issue and refuse a `tracker`/`umbrella` one. A tracker is
+      # closed by its own consolidation/final PR, never by a feature PR.
+      #
+      # Fail-safe: if the lookup cannot be resolved (404, network, missing token,
+      # rate limit) the helper keeps the format-only ci#813 verdict instead of
+      # turning a GitHub API hiccup into a CI blocker.
+      #
+      # Note: msgmate-io/open-chat-go-ci is private, so this step can only
+      # resolve the issue when `secrets.BOT_TOKEN` is granted to this repo. With
+      # the default `github.token` the lookup 404s and the step degrades to
+      # format-only (it warns in the log). The authoritative enforcement of the
+      # rule is the forge-side ci#813 merge gate, which already runs with
+      # BOT_TOKEN and now blocks `tracker` as well as `umbrella`.
+      - name: ci#1224 tracker-label rule
+        env:
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+          PR_GATE_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$BASE_REF" != "dev" ]; then
+            echo "base is '$BASE_REF', not 'dev' — the ci#1224 rule only applies to PRs into dev"
+            exit 0
+          fi
+          # The helper lives in the PR head, so a branch started before ci#1224
+          # does not carry it yet: fall back to the base branch's copy, and to
+          # the format-only verdict if neither is available.
+          helper=development/scripts/pr-gate-tracker-link.sh
+          if [ ! -f "$helper" ]; then
+            curl -fsSL \
+              -H "Authorization: Bearer ${PR_GATE_TOKEN}" \
+              -H "Accept: application/vnd.github.raw" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/${helper}?ref=${BASE_REF}" \
+              > "$helper" || {
+                echo "::warning title=PR Gate::ci#1224 helper not found in the PR head or on '$BASE_REF'; keeping the format-only ci#813 verdict"
+                exit 0
+              }
+          fi
+          bash "$helper" /tmp/pr-body.txt
 
       - name: Changed Go files
         id: changed
