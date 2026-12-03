@@ -117,6 +117,65 @@ func (t ForgeTarget) ClosesLine(number string) string {
 	return "Closes " + TrackerRepo + "#" + number
 }
 
+// HasClosesLine reports whether a pull request body carries the derived gate
+// line exactly: on its own line, with no bullet, bold marker, backtick span,
+// trailing text or other repository. It mirrors the `grep -Ex` match of
+// development/scripts/pr-gate-tracker-link.sh, so "accepted here" and "accepted
+// by the ci#813 gate" cannot drift apart.
+func (t ForgeTarget) HasClosesLine(body, number string) bool {
+	line := t.ClosesLine(number)
+	if line == "" {
+		return false
+	}
+	for _, got := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if got == line {
+			return true
+		}
+	}
+	return false
+}
+
+// PRBodyWithCloses derives the gate line from the ticket number instead of
+// trusting hand-written prose, and appends it to a composed pull request body.
+// Every hand-written variant of the line (bulleted, bolded, backticked, with
+// trailing text, or naming another repository) is dropped first, so the body
+// ends up with exactly one anchored `Closes <tracker>#<n>` line. An unusable
+// ticket number leaves the body untouched.
+func (t ForgeTarget) PRBodyWithCloses(body, number string) string {
+	line := t.ClosesLine(number)
+	if line == "" {
+		return body
+	}
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	kept := make([]string, 0, len(lines)+1)
+	for _, l := range lines {
+		if namesClosesLine(l) {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	for len(kept) > 0 && strings.TrimSpace(kept[len(kept)-1]) == "" {
+		kept = kept[:len(kept)-1]
+	}
+	if len(kept) > 0 {
+		kept = append(kept, "")
+	}
+	kept = append(kept, line)
+	return strings.Join(kept, "\n") + "\n"
+}
+
+// namesClosesLine reports whether a body line spells a `Closes …` line in any
+// hand-written form: as a bullet, wrapped in bold or backticks, with trailing
+// text, or naming a repository other than the tracker.
+func namesClosesLine(line string) bool {
+	trimmed := strings.TrimLeft(line, " \t>*#_`-")
+	trimmed = strings.TrimSpace(trimmed)
+	if !strings.HasPrefix(trimmed, "Closes ") {
+		return false
+	}
+	return strings.Contains(trimmed, "#") || strings.Contains(trimmed, "/")
+}
+
 // PRCreateCommand is the argv that opens a pull request against the integration
 // trunk on this host. Returning argv keeps callers from shell-mangling it, and
 // the forge form names the login explicitly so a dispatch cannot fall back to
