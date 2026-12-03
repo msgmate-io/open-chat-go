@@ -93,6 +93,12 @@ note "touched packages: $(wc -l < "$WORK/touched-pkgs.txt")"
 go list -e -f '{{.ImportPath}}{{range .Imports}} {{.}}{{end}}' ./... \
   > "$WORK/imports.txt" 2> "$WORK/imports.err" || true
 
+# Packages that hold non-test Go files. `go build` refuses test-only packages
+# ("no non-test Go files in ..."), which is not a compile failure — those are
+# `go test`ed instead when the diff touches them.
+go list -e -f '{{if or .GoFiles .CgoFiles}}{{.ImportPath}}{{end}}' ./... 2>/dev/null \
+  | grep -E '^backend' | sort -u > "$WORK/compilable.txt" || true
+
 python3 - "$WORK" "$PRIVATE_SIG" <<'PY'
 import re
 import sys
@@ -123,6 +129,12 @@ while changed:
 
 buildable = sorted(set(imports) - blocked)
 (work / "buildable.txt").write_text("\n".join(buildable) + ("\n" if buildable else ""))
+
+# Same subset, but only packages that actually hold non-test Go files: those are
+# what `go build` can be handed without it rejecting test-only dirs.
+compilable = set(p for p in (work / "compilable.txt").read_text().split() if p)
+build_now = [p for p in buildable if p in compilable]
+(work / "build-now.txt").write_text("\n".join(build_now) + ("\n" if build_now else ""))
 (work / "blocked.txt").write_text("\n".join(sorted(blocked)) + "\n")
 
 touched = [p for p in (work / "touched-pkgs.txt").read_text().split() if p]
@@ -140,7 +152,7 @@ PY
 # ---------------------------------------------------------------------------
 # 3. build the verifiable subset for real
 # ---------------------------------------------------------------------------
-mapfile -t BUILDABLE < "$WORK/buildable.txt"
+mapfile -t BUILDABLE < "$WORK/build-now.txt"
 if [ "${#BUILDABLE[@]}" -eq 0 ]; then
   fail "no package in the backend module can be built without the private integration modules — nothing was verified"
 else
