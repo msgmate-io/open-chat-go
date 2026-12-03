@@ -5,7 +5,25 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"backend/forgehost"
 )
+
+// testForgeClient points a client at a local server that speaks the two Forgejo
+// endpoints. The forge is resolved by backend/forgehost, so the test only has to
+// supply the resolved Forge - it does not re-implement base URL or header rules.
+func testForgeClient(t *testing.T, srv *httptest.Server, token string) *ForgeClient {
+	t.Helper()
+	return &ForgeClient{
+		Forge: forgehost.Forge{
+			Provider: forgehost.ProviderForgejo,
+			APIBase:  srv.URL + "/api/v1/",
+			WebBase:  srv.URL,
+		},
+		Token: token,
+		HTTP:  srv.Client(),
+	}
+}
 
 // ci#1207: the loop has to be able to read the merge state of a PR that lives on
 // the forge. This test drives the whole fetch path against a local server that
@@ -35,7 +53,7 @@ func TestForgeClientFetchesMergeState(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := &ForgeClient{BaseURL: srv.URL + "/api/v1/", Token: "test-token", HTTP: srv.Client()}
+	client := testForgeClient(t, srv, "test-token")
 	state, err := client.FetchForgeMergeState("msgmate-io", "open-chat-go", 7)
 	if err != nil {
 		t.Fatalf("FetchForgeMergeState: %v", err)
@@ -68,7 +86,7 @@ func TestForgeClientErrorIsUnevaluable(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := &ForgeClient{BaseURL: srv.URL, HTTP: srv.Client()}
+	client := testForgeClient(t, srv, "test-token")
 	sig := SignalFor("https://git.msgmate.io/open-chat/open-chat-go.git")
 	reading, err := client.FetchForgeReading(sig, "msgmate-io", "open-chat-go", 7)
 	if err == nil {
@@ -90,7 +108,7 @@ func TestForgeClientMissingHeadIsError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := &ForgeClient{BaseURL: srv.URL, HTTP: srv.Client()}
+	client := testForgeClient(t, srv, "")
 	if _, err := client.FetchForgeMergeState("msgmate-io", "open-chat-go", 7); err == nil {
 		t.Fatal("a pull without a head sha must be an error")
 	}
@@ -108,7 +126,7 @@ func TestForgeClientMissingMergeableIsBlocked(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := &ForgeClient{BaseURL: srv.URL, HTTP: srv.Client()}
+	client := testForgeClient(t, srv, "")
 	state, err := client.FetchForgeMergeState("msgmate-io", "open-chat-go", 7)
 	if err != nil {
 		t.Fatalf("FetchForgeMergeState: %v", err)
@@ -119,36 +137,59 @@ func TestForgeClientMissingMergeableIsBlocked(t *testing.T) {
 	}
 }
 
-// The client is configurable and defaults to the public forge API base.
+// The client takes its forge and token from the shared resolver: with no
+// OPEN_CHAT_GIT_* configuration the loop reads the forge that hosts its own
+// repository, and the token comes from forgehost.EnvToken.
 func TestForgeClientFromEnv(t *testing.T) {
-	t.Setenv(ForgeAPIBaseEnv, "")
-	t.Setenv(ForgeTokenEnv, "")
+	for _, key := range []string{forgehost.EnvProvider, forgehost.EnvAPIBase, forgehost.EnvWebBase, forgehost.EnvToken, ForgeTokenEnvAlias} {
+		t.Setenv(key, "")
+	}
 	client := NewForgeClientFromEnv()
-	if client.BaseURL != DefaultForgeAPIBase {
-		t.Fatalf("BaseURL = %q, want %q", client.BaseURL, DefaultForgeAPIBase)
+	if client.Forge.APIBase != "https://git.msgmate.io/api/v1" {
+		t.Fatalf("APIBase = %q, want the forge that hosts %q", client.Forge.APIBase, DefaultForgeRepoURL)
+	}
+	if !client.Forge.IsForgejo() {
+		t.Fatalf("provider = %q, want a Forgejo forge", client.Forge.Provider)
 	}
 	if client.Token != "" {
 		t.Fatal("an unset token must stay empty")
 	}
 
-	t.Setenv(ForgeAPIBaseEnv, "https://forge.example/api/v1/")
-	t.Setenv(ForgeTokenEnv, "abc")
+	t.Setenv(forgehost.EnvAPIBase, "https://forge.example/api/v1/")
+	t.Setenv(forgehost.EnvWebBase, "https://forge.example")
+	t.Setenv(forgehost.EnvToken, "abc")
 	client = NewForgeClientFromEnv()
-	if client.BaseURL != "https://forge.example/api/v1" {
-		t.Fatalf("BaseURL = %q, want the env override without a trailing slash", client.BaseURL)
+	if client.Forge.APIBase != "https://forge.example/api/v1" {
+		t.Fatalf("APIBase = %q, want the configured forge base without a trailing slash", client.Forge.APIBase)
 	}
 	if client.Token != "abc" {
 		t.Fatal("the token from the env must be used")
 	}
+
+	// The deployment scripts set the alias; it is read when the shared variable
+	// is unset, and the shared variable wins when both are present.
+	t.Setenv(forgehost.EnvToken, "")
+	t.Setenv(ForgeTokenEnvAlias, "alias-token")
+	if got := NewForgeClientFromEnv().Token; got != "alias-token" {
+		t.Fatalf("token = %q, want the alias value", got)
+	}
+	t.Setenv(forgehost.EnvToken, "shared-token")
+	if got := NewForgeClientFromEnv().Token; got != "shared-token" {
+		t.Fatalf("token = %q, want the shared variable to win", got)
+	}
 }
 
-// Invalid coordinates are rejected before any request is made.
+// An unresolvable forge is an error, not a guess: the client fails closed rather
+// than inventing an API base.
 func TestForgeClientRejectsBadCoordinates(t *testing.T) {
-	client := &ForgeClient{BaseURL: "http://127.0.0.1:1"}
+	client := &ForgeClient{Forge: forgehost.Forge{Provider: forgehost.ProviderForgejo, APIBase: "http://127.0.0.1:1"}}
 	if _, err := client.FetchForgeMergeState("", "open-chat-go", 7); err == nil {
 		t.Fatal("a missing owner must be an error")
 	}
 	if _, err := client.FetchForgeMergeState("msgmate-io", "open-chat-go", 0); err == nil {
 		t.Fatal("a non-positive pull number must be an error")
+	}
+	if _, err := (&ForgeClient{}).FetchForgeMergeState("msgmate-io", "open-chat-go", 7); err == nil {
+		t.Fatal("a client without a resolved forge must be an error")
 	}
 }

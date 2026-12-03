@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"backend/forgehost"
 )
 
 // fakeConn is a no-op net.Conn, so a dialer can "succeed" without a network.
@@ -106,7 +108,7 @@ func TestProbePassesForHealthyPool(t *testing.T) {
 			t.Fatalf("healthy probe %s carried a remediation: %q", target.Target, target.Remediation)
 		}
 	}
-	for _, want := range []string{"dns:kubernetes.default.svc.cluster.local", "tcp:github.com:443", "tcp:api.github.com:443", "tcp:uploads.github.com:443"} {
+	for _, want := range []string{"dns:kubernetes.default.svc.cluster.local", "tcp:github.com:443", "tcp:api.github.com:443", "tcp:uploads.github.com:443", "tcp:" + forgehost.DefaultForgeHost + ":443"} {
 		if !seen[want] {
 			t.Fatalf("default targets should include %s, got %v", want, seen)
 		}

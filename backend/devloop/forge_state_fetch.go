@@ -4,12 +4,20 @@
 // that actually asks git.msgmate.io, so the automatic development loop can
 // evaluate a pull request that lives on the forge at all. Two GETs are enough:
 //
-//	GET {base}/repos/{owner}/{repo}/pulls/{n}                 -> mergeable, draft, base.ref, head.sha
-//	GET {base}/repos/{owner}/{repo}/commits/{sha}/statuses     -> [{status, context}, ...]
+//	GET {api}/repos/{owner}/{repo}/pulls/{n}                 -> mergeable, draft, base.ref, head.sha
+//	GET {api}/repos/{owner}/{repo}/commits/{sha}/statuses     -> [{status, context}, ...]
+//
+// Which host is asked, and how the request is authenticated, is *not* decided
+// here: that is `backend/forgehost`, the single forge resolver the loop uses
+// everywhere else (ci#1207). This file only adds the two reads, so there is
+// exactly one place that knows the API base (`forgehost.Forge.APIBase`), the
+// Accept media type (`Forge.AcceptHeader`) and the Authorization spelling
+// (`Forge.AuthHeader`) of a forge.
 //
 // Nothing here retries, caches or polls: the caller decides when to look, and a
 // failure is returned as an error so an unreachable forge reads as "no evidence"
-// instead of as a green light.
+// instead of as a green light. The token is only ever set as a request header:
+// it is never put in a URL, never logged and never echoed in an error.
 package devloop
 
 import (
@@ -19,46 +27,81 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"backend/forgehost"
 )
 
-const (
-	// ForgeAPIBaseEnv overrides the forge REST API base (a self-hosted
-	// deployment can pin its own instance; tests point it at a local server).
-	ForgeAPIBaseEnv = "OPEN_CHAT_FORGE_API_BASE"
-	// ForgeTokenEnv carries the forge token. It is only ever sent in the
-	// Authorization header, never logged and never part of an error.
-	ForgeTokenEnv = "OPEN_CHAT_FORGE_TOKEN"
-	// DefaultForgeAPIBase is the forge that hosts open-chat-go-ci.
-	DefaultForgeAPIBase = "https://git.msgmate.io/api/v1"
-	// ForgePRRepoOwner/ForgePRRepoName name the repository the development
-	// loop opens pull requests against on the forge.
-	ForgePRRepoOwner = "open-chat"
-	ForgePRRepoName  = "open-chat-go"
-)
-
-// ForgeClient reads merge state from a Forgejo-compatible forge.
+// ForgeClient reads merge state from the forge resolved by `backend/forgehost`.
 type ForgeClient struct {
-	// BaseURL is the versioned API base, eg https://git.msgmate.io/api/v1.
-	BaseURL string
-	// Token is sent as "Authorization: token <token>" when non-empty.
+	// Forge is the resolved forge. Its APIBase is the REST base, its provider
+	// selects the Accept and Authorization spellings.
+	Forge forgehost.Forge
+	// Token is forwarded as the forge's Authorization header when non-empty. It
+	// is never logged and never part of an error.
 	Token string
 	// HTTP is the client to use; nil means a 15s-timeout default.
 	HTTP *http.Client
 }
 
-// NewForgeClientFromEnv builds a client from the environment, falling back to
-// the public forge API base. An unset token is allowed: a public repository can
-// be read anonymously, a private one will simply answer 404/401 and the caller
-// sees an error (never a green light).
+// NewForgeClientFromEnv builds a client for the forge the loop works on, with
+// the token from forgehost.EnvToken. An unset token is allowed: a public
+// repository can be read anonymously, a private one will simply answer 404/401
+// and the caller sees an error (never a green light).
+//
+// The forge is resolved by forgehost, i.e. an explicit OPEN_CHAT_GIT_*
+// configuration wins; without one it is the forge that hosts the loop's own
+// repository (DefaultForgeRepoURL, git.msgmate.io), not public GitHub. A
+// GitHub-shaped default would make the forge read point at the mirror host that
+// has no forge state at all.
 func NewForgeClientFromEnv() *ForgeClient {
-	base := strings.TrimSpace(os.Getenv(ForgeAPIBaseEnv))
-	if base == "" {
-		base = DefaultForgeAPIBase
-	}
 	return &ForgeClient{
-		BaseURL: strings.TrimRight(base, "/"),
-		Token:   strings.TrimSpace(os.Getenv(ForgeTokenEnv)),
+		Forge: ForgeForLoop(),
+		Token: forgeTokenFromEnv(),
 	}
+}
+
+// ForgeTokenEnvAlias is the token variable the deployment scripts and the server
+// already use (development/scripts/forge_pr_create.sh,
+// backend/integrationsettings). It is only a *name* alias: the value is handled
+// exactly like forgehost.EnvToken, and forgehost.EnvToken wins when both are set.
+const ForgeTokenEnvAlias = "OPEN_CHAT_FORGE_TOKEN"
+
+// forgeTokenFromEnv reads the forge token, preferring the shared resolver's
+// variable so the loop and the forge resolver cannot disagree about it.
+func forgeTokenFromEnv() string {
+	if token := strings.TrimSpace(os.Getenv(forgehost.EnvToken)); token != "" {
+		return token
+	}
+	return strings.TrimSpace(os.Getenv(ForgeTokenEnvAlias))
+}
+
+// ForgeForLoop resolves the forge the loop reads merge state from: the
+// configured forge (forgehost.Default, driven by the OPEN_CHAT_GIT_* variables)
+// when one is configured, else the forge that hosts DefaultForgeRepoURL.
+//
+// Both paths go through backend/forgehost, so this package never re-derives an
+// API base, an Accept media type or an Authorization spelling of its own.
+func ForgeForLoop() forgehost.Forge {
+	if forgeConfigured() {
+		return forgehost.Default()
+	}
+	if forge, ok := forgehost.ForURL(DefaultForgeRepoURL); ok {
+		return forge
+	}
+	// Nothing recognisable: keep forgehost's own default rather than inventing a
+	// base here. The caller still fails closed, because a reading is only ever
+	// green with evidence.
+	return forgehost.Default()
+}
+
+// forgeConfigured reports whether an explicit forge configuration is present.
+func forgeConfigured() bool {
+	for _, key := range []string{forgehost.EnvProvider, forgehost.EnvAPIBase, forgehost.EnvWebBase} {
+		if strings.TrimSpace(os.Getenv(key)) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 type forgePullPayload struct {
@@ -77,6 +120,11 @@ type forgeStatusPayload struct {
 	Context string `json:"context"`
 }
 
+// apiBase is the REST base of the resolved forge, without a trailing slash.
+func (c *ForgeClient) apiBase() string {
+	return strings.TrimRight(strings.TrimSpace(c.Forge.APIBase), "/")
+}
+
 // FetchForgeMergeState reads the evidence for one pull request. A missing
 // `mergeable` field is treated as "not mergeable" rather than as green: absent
 // evidence must never authorise a merge.
@@ -84,22 +132,24 @@ func (c *ForgeClient) FetchForgeMergeState(owner, repo string, number int) (Forg
 	if owner == "" || repo == "" || number <= 0 {
 		return ForgeMergeState{}, fmt.Errorf("devloop: forge merge state needs owner, repo and a positive pull number")
 	}
-	base := strings.TrimRight(c.BaseURL, "/")
-	if base == "" {
-		base = DefaultForgeAPIBase
+	slug := strings.Trim(owner, "/") + "/" + strings.Trim(repo, "/")
+	pullURL := c.Forge.PullsEndpoint(slug, number)
+	base := c.apiBase()
+	if pullURL == "" || base == "" {
+		// No resolved forge, no reading: fail closed instead of inventing a URL.
+		return ForgeMergeState{}, fmt.Errorf("devloop: no forge API base for %s", slug)
 	}
 
 	var pull forgePullPayload
-	pullURL := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", base, owner, repo, number)
 	if err := c.getJSON(pullURL, &pull); err != nil {
-		return ForgeMergeState{}, fmt.Errorf("devloop: read forge pull %s/%s#%d: %w", owner, repo, number, err)
+		return ForgeMergeState{}, fmt.Errorf("devloop: read forge pull %s#%d: %w", slug, number, err)
 	}
 	if pull.Head.SHA == "" {
-		return ForgeMergeState{}, fmt.Errorf("devloop: forge pull %s/%s#%d carries no head sha", owner, repo, number)
+		return ForgeMergeState{}, fmt.Errorf("devloop: forge pull %s#%d carries no head sha", slug, number)
 	}
 
 	var statuses []forgeStatusPayload
-	statusURL := fmt.Sprintf("%s/repos/%s/%s/commits/%s/statuses", base, owner, repo, pull.Head.SHA)
+	statusURL := base + "/repos/" + slug + "/commits/" + pull.Head.SHA + "/statuses"
 	if err := c.getJSON(statusURL, &statuses); err != nil {
 		return ForgeMergeState{}, fmt.Errorf("devloop: read forge statuses for %s: %w", pull.Head.SHA, err)
 	}
@@ -131,9 +181,10 @@ func (c *ForgeClient) getJSON(url string, out interface{}) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Accept", "application/json")
-	if c.Token != "" {
-		req.Header.Set("Authorization", "token "+c.Token)
+	req.Header.Set("Accept", c.Forge.AcceptHeader())
+	if header := c.Forge.AuthHeader(c.Token); header != "" {
+		// Only the header carries the token; it never reaches a URL or an error.
+		req.Header.Set("Authorization", header)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

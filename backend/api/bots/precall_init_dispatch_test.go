@@ -2,8 +2,8 @@ package bots
 
 import (
 	"backend/database"
-	"github.com/msgmate-io/open-chat-go-community-coder-integration/coder"
 	"encoding/json"
+	"github.com/msgmate-io/open-chat-go-community-coder-integration/coder"
 	"testing"
 
 	toolinterface "github.com/msgmate-io/go-tool-interface/toolinterface"
