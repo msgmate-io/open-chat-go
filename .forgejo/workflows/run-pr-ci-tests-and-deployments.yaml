@@ -6731,8 +6731,11 @@ jobs:
                 echo "::warning::Linked issue ci#${number} was not found; skipping."
                 continue
               }
-            if jq -e '.labels[]? | select(.name == "umbrella")' >/dev/null <<<"$issue"; then
-              echo "::warning::ci#${number} is an umbrella issue; not auto-closing."
+            # ci#1224: `tracker` is the current spelling of an umbrella issue;
+            # closing one from a feature PR would mark a whole multi-PR effort
+            # complete while its siblings are still open.
+            if jq -e '.labels[]? | select(.name == "umbrella" or .name == "tracker")' >/dev/null <<<"$issue"; then
+              echo "::warning::ci#${number} is an umbrella/tracker issue; not auto-closing."
               continue
             fi
             state="$(jq -r '.state' <<<"$issue")"

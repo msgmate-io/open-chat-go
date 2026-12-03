@@ -44,56 +44,73 @@ fi
 # Anchored and exact, identical to the ci#813 rule in .github/workflows/pr-gate.yaml:
 # the whole line must be the reference, nothing else.
 pattern='Closes msgmate-io/open-chat-go-ci#[0-9]+'
-line="$(grep -Ex "$pattern" "$body_file" | head -1 || true)"
-if [ -z "$line" ]; then
+lines="$(grep -Ex "$pattern" "$body_file" || true)"
+if [ -z "$lines" ]; then
   echo "no standalone 'Closes msgmate-io/open-chat-go-ci#<n>' line; the ci#813 format rule owns that verdict"
   exit 0
 fi
-number="${line##*#}"
 
 api_base="${PR_GATE_API_BASE:-https://api.github.com}"
 token="${PR_GATE_TOKEN:-${GH_TOKEN:-${GITHUB_TOKEN:-}}}"
 tracker_labels="${PR_GATE_TRACKER_LABELS:-tracker umbrella}"
-url="$api_base/repos/msgmate-io/open-chat-go-ci/issues/$number"
 
 auth=()
 if [ -n "$token" ]; then
   auth=(-H "Authorization: Bearer $token")
 fi
 
-issue_json="$(curl -fsSL --max-time 20 \
-  -H 'Accept: application/vnd.github+json' \
-  -H 'X-GitHub-Api-Version: 2022-11-28' \
-  ${auth[@]+"${auth[@]}"} \
-  "$url" 2>/dev/null)"
-rc=$?
+# Every standalone line is checked, not just the first: a body carrying both a
+# leaf and a tracker reference must not slip through on ordering. Numbers are
+# deduplicated so a repeated reference costs one lookup.
+checked=""
+verdict=0
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  number="${line##*#}"
+  case " $checked " in
+    *" $number "*) continue ;;
+  esac
+  checked="$checked $number"
 
-if [ "$rc" -ne 0 ] || [ -z "$issue_json" ]; then
-  echo "::warning title=PR Gate::could not resolve msgmate-io/open-chat-go-ci#${number} (lookup exit ${rc}); keeping the format-only ci#813 verdict (ci#1224)"
-  exit 0
-fi
+  url="$api_base/repos/msgmate-io/open-chat-go-ci/issues/$number"
+  issue_json="$(curl -fsSL --max-time 20 \
+    -H 'Accept: application/vnd.github+json' \
+    -H 'X-GitHub-Api-Version: 2022-11-28' \
+    ${auth[@]+"${auth[@]}"} \
+    "$url" 2>/dev/null)"
+  rc=$?
 
-# Prefer jq (present in CI); fall back to a narrow grep so the helper still works
-# in a bare sandbox. Both only ever read label names.
-labels=""
-if command -v jq >/dev/null 2>&1; then
-  labels="$(printf '%s' "$issue_json" | jq -r '(.labels // [])[] | if type == "object" then .name else . end' 2>/dev/null || true)"
-fi
-if [ -z "$labels" ]; then
-  labels="$(printf '%s' "$issue_json" \
-    | grep -o '"labels"[[:space:]]*:[[:space:]]*\[[^]]*\]' \
-    | grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]*"' \
-    | sed 's/.*"\([^"]*\)"$/\1/' || true)"
-fi
-
-for want in $tracker_labels; do
-  if printf '%s\n' "$labels" | grep -Fxiq "$want"; then
-    echo "::error title=PR Gate::the line '${line}' names msgmate-io/open-chat-go-ci#${number}, which is a '${want}' issue (ci#1224)"
-    echo "A tracker is closed by its own consolidation/final PR, never by a feature PR: linking it here would mark the whole multi-PR effort complete on merge while its sibling PRs are still open."
-    echo "Reference the leaf issue this PR implements instead - one standalone line, e.g. 'Closes msgmate-io/open-chat-go-ci#<leaf>'."
-    exit 1
+  if [ "$rc" -ne 0 ] || [ -z "$issue_json" ]; then
+    echo "::warning title=PR Gate::could not resolve msgmate-io/open-chat-go-ci#${number} (lookup exit ${rc}); keeping the format-only ci#813 verdict for that line (ci#1224)"
+    continue
   fi
-done
 
-echo "linked issue msgmate-io/open-chat-go-ci#${number} is not a tracker (labels: $(printf '%s' "$labels" | tr '\n' ',' | sed 's/,$//;s/^$/(none)/'))"
-exit 0
+  # Prefer jq (present in CI); fall back to a narrow grep so the helper still
+  # works in a bare sandbox. Both only ever read label names.
+  labels=""
+  if command -v jq >/dev/null 2>&1; then
+    labels="$(printf '%s' "$issue_json" | jq -r '(.labels // [])[] | if type == "object" then .name else . end' 2>/dev/null || true)"
+  fi
+  if [ -z "$labels" ]; then
+    labels="$(printf '%s' "$issue_json" \
+      | grep -o '"labels"[[:space:]]*:[[:space:]]*\[[^]]*\]' \
+      | grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]*"' \
+      | sed 's/.*"\([^"]*\)"$/\1/' || true)"
+  fi
+
+  for want in $tracker_labels; do
+    if printf '%s\n' "$labels" | grep -Fxiq "$want"; then
+      echo "::error title=PR Gate::the line '${line}' names msgmate-io/open-chat-go-ci#${number}, which is a '${want}' issue (ci#1224)"
+      echo "A tracker is closed by its own consolidation/final PR, never by a feature PR: linking it here would mark the whole multi-PR effort complete on merge while its sibling PRs are still open."
+      echo "Reference the leaf issue this PR implements instead - one standalone line, e.g. 'Closes msgmate-io/open-chat-go-ci#<leaf>'."
+      verdict=1
+      break 2
+    fi
+  done
+
+  echo "linked issue msgmate-io/open-chat-go-ci#${number} is not a tracker (labels: $(printf '%s' "$labels" | tr '\n' ',' | sed 's/,$//;s/^$/(none)/'))"
+done <<EOF
+$lines
+EOF
+
+exit "$verdict"
