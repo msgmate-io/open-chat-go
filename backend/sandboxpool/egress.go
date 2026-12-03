@@ -98,12 +98,16 @@ const ProbeScriptPath = "development/scripts/sandbox-pool-egress-gate.sh"
 // like a dedicated pod: cluster DNS (which the kubelet/CoreDNS of the pool
 // namespace answers) plus the GitHub and GitHub API endpoints the credential
 // flow of ci#497 and `gh` need (github.com for git, api.github.com for the API,
-// uploads.github.com for release/asset uploads).
+// uploads.github.com for release/asset uploads), and the Forgejo instance at
+// git.msgmate.io that is authoritative for the development loop (ci#1207): a
+// sandbox that cannot reach the forge cannot fetch a ticket, push a branch or
+// open a pull request there, which is exactly what a dispatched coder has to do.
 var DefaultEgressTargets = []Target{
 	{Name: "cluster-dns", Kind: KindDNS, Host: "kubernetes.default.svc.cluster.local"},
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+	{Name: "forgejo", Kind: KindTCP, Host: "git.msgmate.io", Port: 443},
 }
 
 // Sentinel errors callers can match with errors.Is.

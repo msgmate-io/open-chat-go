@@ -13,6 +13,7 @@ import (
 	"backend/api/msgmate"
 	"backend/chatstate"
 	"backend/database"
+	"backend/devloop"
 	"backend/githublinks"
 	"backend/logging"
 
@@ -635,6 +636,13 @@ func buildPlanImplementationPrompt(action postActionPlanAutoImplement, replyText
 	}
 	if action.Issue != nil && strings.TrimSpace(*action.Issue) != "" {
 		fmt.Fprintf(&b, "- Issue/PR URL: %s\n", githublinks.HumanURL(*action.Issue))
+	}
+	// The forge facts (ci#1207) come from the shared resolver so a dispatched
+	// agent is told which host is authoritative and which tracker line the merge
+	// gate expects, instead of inferring "GitHub" from the wording above.
+	if notes := devloop.DefaultTarget().PromptNotes(); notes != "" {
+		b.WriteString("\nForge target:\n")
+		b.WriteString(notes)
 	}
 	b.WriteString("\nPlan (verbatim):\n```\n")
 	b.WriteString(strings.TrimSpace(replyText))

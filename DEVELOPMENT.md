@@ -52,6 +52,26 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+### The forge target of a dispatch is resolved, not assumed (ci#1207)
+
+Because the loop runs on `git.msgmate.io` while github.com only mirrors the
+branches, "GitHub" is not a safe default for anything a dispatched agent does
+with a repository. `backend/devloop/forgetarget.go` is the single resolver: from
+one remote URL it derives the host, the forge CLI (`tea` on Forgejo, `gh` on
+github.com) and the merge signal (`mergesignal.go`), and it renders
+
+- the tracker ticket URL (`https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/<n>`),
+- the exact `Closes msgmate-io/open-chat-go-ci#<n>` line the ci#813 gate wants,
+- the `tea pr create --login git.msgmate.io --base dev …` argv, and
+- the short "Forge target:" block the implementation prompt appends, so a coder
+  is told which host is authoritative instead of inferring it from wording.
+
+The URL comes from `FORGE_REPO_URL` and defaults to the forge, so no dispatch has
+to pass it. An unknown host yields empty URLs and no CLI, which fails closed
+instead of driving `gh` at a host that cannot answer. `ParseTrackerIssue`
+accepts the forge and the historical github.com ticket URL alike, so a dispatch
+pinned with an old link still resolves to the same repo/number pair.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
