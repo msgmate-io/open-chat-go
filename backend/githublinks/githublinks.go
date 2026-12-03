@@ -151,6 +151,32 @@ func looksLikeItemPath(rest string) bool {
 	return segments[2] == "issues" || segments[2] == "pulls"
 }
 
+// RepoFromURL extracts "owner/repo" from a repository, issue or pull request
+// URL on a known forge, in either the human or the REST shape. It returns ""
+// for anything it cannot attribute to owner+repo on github.com or the forge.
+func RepoFromURL(raw string) string {
+	parsed, ok := parseHTTP(raw)
+	if !ok {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	rest := strings.Trim(parsed.EscapedPath(), "/")
+	switch host {
+	case gitHubAPIHost, ForgejoHost:
+		rest = strings.TrimPrefix(rest, strings.TrimPrefix(forgejoAPIPath, "/")+"/")
+		rest = strings.TrimPrefix(rest, strings.TrimPrefix(gitHubReposPath, "/"))
+	case gitHubWebHost:
+		// human shape: <owner>/<repo>[/...]
+	default:
+		return ""
+	}
+	segments := strings.Split(rest, "/")
+	if len(segments) < 2 || segments[0] == "" || segments[1] == "" {
+		return ""
+	}
+	return segments[0] + "/" + segments[1]
+}
+
 // parseHTTP parses an absolute http(s) URL, rejecting everything else (git
 // remotes, relative paths, empty strings).
 func parseHTTP(raw string) (*url.URL, bool) {

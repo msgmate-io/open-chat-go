@@ -34,7 +34,7 @@
 #   --sibling-port P  a port bound by another slot in the same pod; the boundary
 #                     is only healthy when it is NOT reachable from the namespace
 #   --egress-host H   an endpoint that must be reachable (repeatable, default:
-#                     github.com api.github.com) - resolved *and* dialed on 443
+#                     github.com api.github.com git.msgmate.io) - resolved *and* dialed on 443
 #   --print-only      never exit non-zero (the report is still printed)
 #   --dry-run         print the plan/commands without touching the host; also
 #                     enabled by SANDBOX_WORKSPACE_NETNS_DRY_RUN=1
@@ -265,7 +265,7 @@ fi
 # verify: the acceptance criteria of ci#612, probed from inside the namespace.
 NS="$(namespace_name)"
 if [ -z "$EGRESS_HOSTS" ]; then
-  EGRESS_HOSTS=",github.com,api.github.com"
+  EGRESS_HOSTS=",github.com,api.github.com,git.msgmate.io"
 fi
 
 entries=""

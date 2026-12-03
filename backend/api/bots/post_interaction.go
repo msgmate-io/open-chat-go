@@ -54,8 +54,9 @@ const (
 	// implementation dispatch, every other issue is dispatched autonomously once
 	// the plan has been posted.
 	planImplementationWIPTitleMarker = "[WIP]"
-	// planImplementationGitHubAPIBaseEnv overrides the GitHub API host used to
+	// planImplementationGitHubAPIBaseEnv overrides the forge API host used to
 	// resolve the triggering issue's title (tests point it at a local server).
+	// Without it the API base of the triggering issue URL wins (ci#1207).
 	planImplementationGitHubAPIBaseEnv = "OPEN_CHAT_GITHUB_API_BASE"
 
 	postActionDefaultReportHeader    = "<!-- open-chat-post-interaction -->\n## Open-Chat interaction report"
@@ -253,7 +254,11 @@ func postGithubInteractionComment(action postActionGithubComment, replyText stri
 
 // postGithubIssueComment POSTs a comment body to the action's target.
 func postGithubIssueComment(token string, action postActionGithubComment, body string) error {
-	endpoint := strings.TrimSpace(commentTargetEndpoint(action, "https://api.github.com"))
+	issueURL := ""
+	if action.Issue != nil {
+		issueURL = strings.TrimSpace(*action.Issue)
+	}
+	endpoint := strings.TrimSpace(commentTargetEndpoint(action, planImplementationGitHubAPIBase(issueURL)))
 	if endpoint == "" {
 		return fmt.Errorf("no github target endpoint could be derived from the post action")
 	}
@@ -327,9 +332,12 @@ func postPlanAutoImplementCommentTo(apiBase, token string, action postActionPlan
 	return nil
 }
 
-// commentTargetEndpoint derives the comment collection endpoint of a github
-// comment action. An explicit `issue_url` wins; otherwise repo+number is used.
-// A non-empty apiBase overrides the public GitHub API host (used by tests).
+// commentTargetEndpoint derives the comment collection endpoint of a forge
+// comment action. An explicit `issue_url` wins; it is understood in both the
+// human and the REST shape, on github.com and on git.msgmate.io (ci#1207).
+// Otherwise repo+number is used against a non-empty apiBase, or against the API
+// base of the action's own forge URL when one is known. It returns "" when no
+// target can be derived instead of guessing a host.
 func commentTargetEndpoint(action postActionGithubComment, apiBase string) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	issue := ""
@@ -337,14 +345,15 @@ func commentTargetEndpoint(action postActionGithubComment, apiBase string) strin
 		issue = strings.TrimSpace(*action.Issue)
 	}
 	if issue != "" {
-		return strings.TrimSuffix(issue, "/") + "/comments"
+		endpoint := githublinks.CommentEndpoint(issue)
+		return endpoint
 	}
 	if strings.TrimSpace(action.Repo) == "" || action.Number == 0 {
 		return ""
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, repo, action.Number)
 }
@@ -526,11 +535,17 @@ func titleCarriesWipMarker(title, marker string) bool {
 	return strings.Contains(strings.ToLower(title), strings.ToLower(marker))
 }
 
-// planImplementationGitHubAPIBase is the GitHub API host used to resolve an
+// planImplementationGitHubAPIBase is the forge API host used to resolve an
 // issue title; OPEN_CHAT_GITHUB_API_BASE overrides it (tests point it at a local
-// server).
-func planImplementationGitHubAPIBase() string {
+// server). Without an override the API base of the triggering issue URL wins, so
+// a tracker on git.msgmate.io is read from git.msgmate.io/api/v1 instead of
+// api.github.com (ci#1207). Only a reference without a recognisable host falls
+// back to the historical api.github.com default.
+func planImplementationGitHubAPIBase(issueURL string) string {
 	if base := strings.TrimRight(strings.TrimSpace(os.Getenv(planImplementationGitHubAPIBaseEnv)), "/"); base != "" {
+		return base
+	}
+	if base := githublinks.APIBase(issueURL); base != "" {
 		return base
 	}
 	return "https://api.github.com"
@@ -544,7 +559,11 @@ func fetchPlanImplementationIssueTitle(action postActionPlanAutoImplement) (stri
 		return "", fmt.Errorf("%s is not configured", postGithubTokenEnv)
 	}
 	repo := strings.Trim(strings.TrimSpace(action.Repo), "/")
-	return fetchIssueTitleTo(planImplementationGitHubAPIBase(), token, repo, action.Number)
+	issueURL := ""
+	if action.Issue != nil {
+		issueURL = strings.TrimSpace(*action.Issue)
+	}
+	return fetchIssueTitleTo(planImplementationGitHubAPIBase(issueURL), token, repo, action.Number)
 }
 
 // fetchIssueTitleTo GETs an issue's title from the GitHub API. The apiBase

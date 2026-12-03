@@ -216,7 +216,7 @@ func TestCI1028FetchIssueTitleToRejectsErrors(t *testing.T) {
 	if _, err := fetchPlanImplementationIssueTitle(postActionPlanAutoImplement{Repo: "o/n", Number: 1}); err == nil {
 		t.Fatal("a title lookup without the post token must fail")
 	}
-	if strings.TrimSpace(planImplementationGitHubAPIBase()) == "" {
+	if strings.TrimSpace(planImplementationGitHubAPIBase("")) == "" {
 		t.Fatal("the API base must always resolve")
 	}
 }

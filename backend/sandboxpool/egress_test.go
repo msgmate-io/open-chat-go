@@ -106,7 +106,7 @@ func TestProbePassesForHealthyPool(t *testing.T) {
 			t.Fatalf("healthy probe %s carried a remediation: %q", target.Target, target.Remediation)
 		}
 	}
-	for _, want := range []string{"dns:kubernetes.default.svc.cluster.local", "tcp:github.com:443", "tcp:api.github.com:443", "tcp:uploads.github.com:443"} {
+	for _, want := range []string{"dns:kubernetes.default.svc.cluster.local", "tcp:github.com:443", "tcp:api.github.com:443", "tcp:uploads.github.com:443", "tcp:git.msgmate.io:443"} {
 		if !seen[want] {
 			t.Fatalf("default targets should include %s, got %v", want, seen)
 		}

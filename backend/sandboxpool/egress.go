@@ -44,6 +44,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"backend/githublinks"
 )
 
 // Probe kinds. A dns probe resolves a name, a tcp probe dials host:port.
@@ -96,14 +98,17 @@ const ProbeScriptPath = "development/scripts/sandbox-pool-egress-gate.sh"
 
 // DefaultEgressTargets are the endpoints a pooled sandbox must reach to behave
 // like a dedicated pod: cluster DNS (which the kubelet/CoreDNS of the pool
-// namespace answers) plus the GitHub and GitHub API endpoints the credential
-// flow of ci#497 and `gh` need (github.com for git, api.github.com for the API,
-// uploads.github.com for release/asset uploads).
+// namespace answers) plus the endpoints the credential flow of ci#497 and `gh`
+// need (github.com for git, api.github.com for the API, uploads.github.com for
+// release/asset uploads) plus the forge that now hosts the authoritative tracker
+// and its git transport (ci#1207: git.msgmate.io serves both the human UI and
+// /api/v1, so one TCP target covers clone/push and issue/PR API calls).
 var DefaultEgressTargets = []Target{
 	{Name: "cluster-dns", Kind: KindDNS, Host: "kubernetes.default.svc.cluster.local"},
 	{Name: "github", Kind: KindTCP, Host: "github.com", Port: 443},
 	{Name: "github-api", Kind: KindTCP, Host: "api.github.com", Port: 443},
 	{Name: "github-uploads", Kind: KindTCP, Host: "uploads.github.com", Port: 443},
+	{Name: "forge", Kind: KindTCP, Host: githublinks.ForgejoHost, Port: 443},
 }
 
 // Sentinel errors callers can match with errors.Is.
