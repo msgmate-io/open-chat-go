@@ -102,12 +102,12 @@ func TestBriefingForRepoSlug(t *testing.T) {
 
 func TestSlugOf(t *testing.T) {
 	cases := map[string]string{
-		"":                                           "",
-		" msgmate-io/open-chat-go ":                  "msgmate-io/open-chat-go",
-		"msgmate-io/open-chat-go.git":                "msgmate-io/open-chat-go",
-		"https://git.msgmate.io/msgmate-io/open-chat-go.git":                       "msgmate-io/open-chat-go",
-		"https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207":            "msgmate-io/open-chat-go-ci",
-		"https://github.com/open-chat/open-chat-go/pulls/42":                       "open-chat/open-chat-go",
+		"":                            "",
+		" msgmate-io/open-chat-go ":   "msgmate-io/open-chat-go",
+		"msgmate-io/open-chat-go.git": "msgmate-io/open-chat-go",
+		"https://git.msgmate.io/msgmate-io/open-chat-go.git":            "msgmate-io/open-chat-go",
+		"https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1207": "msgmate-io/open-chat-go-ci",
+		"https://github.com/open-chat/open-chat-go/pulls/42":            "open-chat/open-chat-go",
 	}
 	for in, want := range cases {
 		if got := slugOf(in); got != want {
