@@ -75,7 +75,7 @@ a wasted CI cycle, so treat a miss as a failed run, not a nit.
 | Base branch | `dev` |
 | State | **not a draft** |
 | Labels | `test` for a feature/bugfix/docs/chore PR; `test`,`e2e` for `chore/consolidate-*` |
-| Tracker line | a line of its own: `Closes msgmate-io/open-chat-go-ci#<n>` |
+| Tracker line | a line of its own: `Closes msgmate-io/open-chat-go-ci#<n>` — the **leaf** issue the PR implements, never a `tracker`/`umbrella` issue (ci#1224) |
 | Verification | truthful: say what actually ran, locally or not at all |
 
 ### Never open a feature PR as a draft
