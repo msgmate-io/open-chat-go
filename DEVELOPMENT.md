@@ -566,7 +566,14 @@ What `PR Gate` evaluates for a `dev` PR:
    *exactly* `Closes msgmate-io/open-chat-go-ci#<n>`. The match is anchored: a
    bullet, a bold marker, a backtick span, trailing prose or a full stop makes
    the PR unlinked and the gate rejects it.
-2. **`gofmt`** on the Go files the diff touches (pre-existing drift elsewhere in
+2. **The ci#1224 tracker-label rule** — the issue that line names must not carry
+   the `tracker` (or legacy `umbrella`) label. A tracker is closed by its own
+   consolidation/final PR, never by a feature PR: linking one here would mark a
+   whole multi-PR effort complete on merge while its sibling PRs are still open.
+   The rule is fail-safe — if the issue cannot be resolved (404, network, missing
+   token, rate limit) the gate keeps the format-only ci#813 verdict rather than
+   turning an API hiccup into a CI blocker.
+3. **`gofmt`** on the Go files the diff touches (pre-existing drift elsewhere in
    `backend` is reported as a warning, not blamed on the PR).
 
 The compiler arm is a **second, separately named check**, `PR Gate / go`
