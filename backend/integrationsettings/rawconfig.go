@@ -225,13 +225,15 @@ func ValidateConfigDocument(root map[string]interface{}, defs []integrationinter
 
 	for key := range root {
 		switch key {
-		case "env", "integrations", "bootstrap", "anchors":
+		case "env", "integrations", "bootstrap", "anchors", "providers":
 		default:
-			errs = append(errs, fmt.Sprintf("unknown top-level key %q (allowed: env, integrations, bootstrap, anchors)", key))
+			errs = append(errs, fmt.Sprintf("unknown top-level key %q (allowed: env, integrations, bootstrap, anchors, providers)", key))
 		}
 	}
 
-	for _, section := range []string{"env", "integrations", "bootstrap"} {
+	// providers declares custom model providers (ci#1208); it is registered by
+	// the boot path and must be a name-keyed mapping.
+	for _, section := range []string{"env", "integrations", "bootstrap", "providers"} {
 		raw, ok := root[section]
 		if !ok || raw == nil {
 			continue

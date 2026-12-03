@@ -397,6 +397,54 @@ Private pins live in the deployment's private lockfile, never in
 `openchat-integrations sync --profile <profile>` after pushing integration
 changes.
 
+## Custom model providers
+
+Provider names used to be a fixed list with fixed environment variables
+(`OPENAI_API_KEY`/`OPENAI_HOST_URL`, …). `backend/modelprovider` is the single
+source of truth for provider metadata: it holds a builtin table for the
+pre-prepared providers (same env vars as before, so existing deployments keep
+working) and lets a deployment **register custom providers**, which are looked
+up first and may therefore also shadow a builtin name.
+
+Register providers from the environment as a `<PREFIX>_API_KEY` /
+`<PREFIX>_HOST_URL` pair that does not belong to a builtin prefix:
+
+```bash
+export CUSTOM1_API_KEY=...            # provider name `custom1`
+export CUSTOM1_HOST_URL=https://api.custom1.example/v1
+export CUSTOM2_API_KEY=...            # provider name `custom2`
+export CUSTOM2_HOST_URL=https://api.custom2.example/v1
+```
+
+or upfront in the config document (`open-chat.yaml`), which is registered at
+boot before any request is served and may carry explicit host and API key:
+
+```yaml
+providers:
+  custom1:
+    host: https://api.custom1.example/v1
+    api_key: $tvault:<ref>      # sealed reference, resolved in-process
+  custom2:
+    host_url: https://api.custom2.example/v1
+    api_key_env: CUSTOM2_API_KEY
+  custom3:
+    api_host_env: CUSTOM3_HOST_URL   # host sourced from the environment
+```
+
+Accepted fields per entry: `host` (alias `host_url`) or `api_host_env`
+(environment variable holding the host), and `api_key` or `api_key_env`. Model
+configs then select the provider by name in `configuration.backend`.
+
+Endpoint precedence for a provider: its `*_API_HOST`/`*_HOST_URL` environment
+variable wins over the model config's own endpoint, which wins over the
+registered default host. For custom providers the registered host is
+authoritative; providers that must be configured per deployment (`litellm`,
+`msgmate_cluster`, …) fail resolution instead of silently falling back to
+localai. API keys are read from the environment at request time and are never
+logged or persisted by the registry.
+
+Checks: `cd backend && go test ./modelprovider/`.
+
 ## Integration frontend pages
 
 Frontend pages for integrations are implemented inside each integration

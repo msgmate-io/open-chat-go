@@ -110,6 +110,7 @@ func TestValidateConfigDocument(t *testing.T) {
 		{"unknown integration", map[string]interface{}{"integrations": map[string]interface{}{"nope": map[string]interface{}{"x": "y"}}}, "unknown integration"},
 		{"unknown key", map[string]interface{}{"integrations": map[string]interface{}{"demo": map[string]interface{}{"nope": "y"}}}, "does not map to a declared runtime env var"},
 		{"env not mapping", map[string]interface{}{"env": "nope"}, "env must be a mapping"},
+		{"providers not mapping", map[string]interface{}{"providers": "nope"}, "providers must be a mapping"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
