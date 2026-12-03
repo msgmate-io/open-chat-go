@@ -60,6 +60,11 @@ var GitHubTypedWriteTools = []GitHubTypedWriteTool{
 	// the trunk moved (ci#1037); its own payload carries the re-read, and
 	// github_pr_view is the independent read-back the coverage pass expects.
 	{Tool: "github_pr_update_branch", ReadTool: "github_pr_view", Role: "Write", WriteHint: "updated"},
+	// github_pr_sweep_superseded_pulls closes superseded bot PRs, and only when
+	// a surviving PR covers their files and no comment holds them (ci#1215).
+	// Its payload names every PR it closed, so github_pr_view is the read-back
+	// that shows the state change.
+	{Tool: "github_pr_sweep_superseded_pulls", ReadTool: "github_pr_view", Role: "Write", WriteHint: "closed"},
 }
 
 // GitHubTypedWriteMap lets the metadata column resolve a typed tool name to
