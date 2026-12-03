@@ -31,12 +31,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/githublinks"
 )
 
 const (
 	// defaultGitHubAPIBase is the public GitHub REST API. The stub tests point
-	// the tool elsewhere through init["github_api_base"].
-	defaultGitHubAPIBase = "https://api.github.com"
+	// the tool elsewhere through init["github_api_base"], and a forge repo is
+	// routed to its own REST root (ci#1207).
+	defaultGitHubAPIBase = githublinks.GitHubAPIBase
 	// githubTrunkBranch is the branch this repo develops on; a retarget away
 	// from it needs allow_base_retarget.
 	githubTrunkBranch = "dev"
@@ -103,13 +106,20 @@ var GitHubPREditToolDef = ToolDefinition{
 			return "", fmt.Errorf("github_pr_edit expects a GitHubPREditInput payload")
 		}
 		token := githubTokenFromInit(init)
+		if token == "" && githublinks.IsForgeRepo(in.Repo) {
+			// The forge target needs the forge credential; the GitHub token is
+			// only the fallback for github.com repos (ci#1207).
+			token = strings.TrimSpace(os.Getenv(githublinks.ForgeTokenEnv))
+		}
 		if token == "" {
 			return "", fmt.Errorf("github_pr_edit needs a GitHub token: set %s in the tool init or export one of %s",
 				githubTokenInitKey, strings.Join(githubTokenEnvNames, ", "))
 		}
 		apiBase := strings.TrimSpace(githubStringFromInit(init, "github_api_base"))
 		if apiBase == "" {
-			apiBase = defaultGitHubAPIBase
+			// A ci PR lives on the forge, so an unset api base follows the
+			// repository instead of pinning api.github.com (ci#1207).
+			apiBase = githublinks.ForgejoOrGitHubForRepo(in.Repo)
 		}
 		result, err := runGitHubPREdit(newAPIHTTPClient(), apiBase, token, in)
 		if err != nil {
@@ -326,9 +336,14 @@ func githubPREditDo(client *http.Client, method, endpoint, token string, payload
 	if err != nil {
 		return nil, fmt.Errorf("could not build the %s request: %w", method, err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Authorization", "Bearer "+token)
+	if githublinks.IsForgeEndpoint(endpoint) {
+		// Forgejo takes the `token` scheme and no GitHub media types (ci#1207).
+		req.Header.Set("Accept", "application/json")
+	} else {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	}
+	req.Header.Set("Authorization", githublinks.AuthorizationHeader(token, endpoint))
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
