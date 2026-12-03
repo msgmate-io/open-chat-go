@@ -372,3 +372,24 @@ gh workflow run pr-gate.yaml --repo msgmate-io/open-chat-go -f pr=<number>
 
 The authoritative copy of this file is in the private `open-chat-go-ci` repository;
 this public copy has to stay consistent with it.
+
+## Forge dev loop: run the preflight before you trust the forge (ci#1207)
+
+When a run is pointed at the forge at `git.msgmate.io` instead of github.com, the
+tracker has to exist there as well as the code. It does not always. Run this
+first, and stop if it is not green:
+
+```bash
+python3 development/scripts/forge_loop_doctor.py          # or --json
+```
+
+- Exit `0` means the forge API answers, the code repo is there, and the tracker's
+  repository **and** issue API are readable — the loop can read and close tickets.
+- Exit `1` lists the BLOCKERs. The common one today: the forge has no
+  `open-chat-go-ci` repository, so an agent can clone code but cannot read or
+  close a single ticket. Report that as the blocker; do **not** silently work from
+  a mirror that no longer feeds the loop, and do not treat a code-only forge as a
+  working dev loop.
+- The doctor reads nothing but public API metadata; it needs no token and never
+  prints one. Behaviour is pinned by `development/scripts/tests/test_forge_loop_doctor.py`
+  (hermetic, no network).
