@@ -47,6 +47,12 @@ WORK="${WORK:-/tmp/pr-gate-go}"
 PRIVATE_SIG='github\.com/msgmate-io/(go-tool-interface|go-client-integration|go-integration-interface|rest-api-tool-integration|mcp-integration|open-chat-go-community-coder-integration)'
 PRIVATE_SIG="$PRIVATE_SIG"'|Repository not found|could not read Username|terminal prompts disabled|git ls-remote|dial tcp|connection refused|i/o timeout|no such host|404 Not Found|410 Gone'
 
+# ci#1223: the one check that *does* compile the private-module packages. Printed
+# verbatim so "counted" can never be read as "verified by someone else, somewhere".
+AUTHORITATIVE_VERIFIER='forge Go suite: run-pr-ci-go-tests in .forgejo/workflows/run-pr-ci-tests-and-deployments.yaml (profile full) — re-run by every [Dev promotion] PR before main advances'
+# Used only for the markdown link in the step summary (annotations render no links).
+FORGE_GO_JOB_URL='https://github.com/msgmate-io/open-chat-go/blob/dev/.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml'
+
 note()  { printf '%s\n' "$*"; }
 loud()  { printf '::warning title=PR Gate / go::%s\n' "$*"; }
 fail()  { printf '::error title=PR Gate / go::%s\n' "$*"; FAILED=1; }
@@ -193,7 +199,7 @@ else
   else
     LOUD="$(printf '%s\n' "$out" | grep -E '^[^ ]' | head -1 | cut -c1-200)"
     COVERAGE="partial: go build ./... blocked by the private integration modules, $(wc -l < "$WORK/blocked.txt") package(s) unverified"
-    loud "the private integration modules (github.com/msgmate-io/go-*) are unreachable from this runner, so $(wc -l < "$WORK/blocked.txt") package(s) were NOT compiled; $(wc -l < "$WORK/buildable.txt") were. This check verifies the verifiable subset only — the forge suite stays authoritative for the whole module."
+    loud "the private integration modules (github.com/msgmate-io/go-*) are unreachable from this runner, so $(wc -l < "$WORK/blocked.txt") package(s) were NOT compiled; $(wc -l < "$WORK/buildable.txt") were. This check verifies the verifiable subset only. Authoritative verifier for the rest: ${AUTHORITATIVE_VERIFIER}. See DEVELOPMENT.md \"Who verifies the packages PR CI cannot compile (ci#1223)\"."
     note "first unreachable-module error: $LOUD"
   fi
 fi
@@ -216,7 +222,7 @@ else
 fi
 
 if [ -s "$WORK/unverifiable.txt" ]; then
-  loud "the diff touches package(s) this check could not verify: $(tr '\n' ' ' < "$WORK/unverifiable.txt")"
+  loud "the diff touches package(s) this check could not verify: $(tr '\n' ' ' < "$WORK/unverifiable.txt") — no verdict from this check; authoritative verifier: ${AUTHORITATIVE_VERIFIER}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -231,13 +237,15 @@ fi
   echo "- unverified (private modules): $(wc -l < "$WORK/blocked.txt")"
   echo "- targeted tests: \`${TESTS:-not run}\`"
   if [ -s "$WORK/unverifiable.txt" ]; then
-    echo "- **touched but unverified:** $(tr '\n' ' ' < "$WORK/unverifiable.txt")"
+    echo "- **touched but unverified (this check cannot compile them):** $(tr '\n' ' ' < "$WORK/unverifiable.txt")"
+    echo "- **authoritative verifier for the above:** \"${AUTHORITATIVE_VERIFIER}\" (ci#1223) — [job definition](${FORGE_GO_JOB_URL}), consumed by \`PR Test Merge Requirement\`"
   fi
   echo ""
   echo "This check is red when the module graph is unreproducible (a missing \`go.sum\`"
   echo "entry, an unmet \`go.mod\` requirement) or when a package it *can* build does not"
   echo "compile. It is only green-and-narrow when the private integration modules are"
-  echo "unreachable, and it then says so here and in a check annotation."
+  echo "unreachable, and it then says so here and in a check annotation — naming the"
+  echo "check that does own them."
 } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 
 if [ "$FAILED" -ne 0 ]; then
