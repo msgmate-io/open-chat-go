@@ -77,6 +77,78 @@ func TestClosesLineIsAnchored(t *testing.T) {
 	}
 }
 
+// TestPRBodyDerivesTheAnchoredClosesLine is the ci#1222 salvage of #276: the
+// gate line is derived from the ticket number, never assembled from prose. Each
+// case is a way an agent hand-writes the line and gets an unlinked pull request
+// (ci#813 gate rejects anything that is not the bare line).
+func TestPRBodyDerivesTheAnchoredClosesLine(t *testing.T) {
+	forge := TargetFor(DefaultForgeRepoURL)
+	const want = "Closes msgmate-io/open-chat-go-ci#1222"
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"bulleted", "## What\n\n- " + want + "\n"},
+		{"backticked", "## What\n\n`" + want + "`\n"},
+		{"bold", "## What\n\n**" + want + "**\n"},
+		{"bullet-bold-backtick", "## What\n\n- **`" + want + "`**\n"},
+		{"trailing sentence", "## What\n\n" + want + " because the gate needs it.\n"},
+		{"wrong repo", "## What\n\nCloses msgmate-io/open-chat-go#1222\n"},
+		{"already anchored", "## What\n\n" + want + "\n"},
+		{"no closes line", "## What\n\nNothing here.\n"},
+		{"crlf", "## What\r\n\r\n- " + want + "\r\n"},
+		{"empty body", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := forge.PRBodyWithCloses(tc.body, "#1222")
+			if !forge.HasClosesLine(got, "1222") {
+				t.Fatalf("derived body has no anchored closes line: %q", got)
+			}
+			// Exactly one gate line: a second one (e.g. the hand-written
+			// variant left in place) would make the gate ambiguous.
+			count := 0
+			for _, line := range strings.Split(got, "\n") {
+				if strings.Contains(line, "Closes ") {
+					count++
+					if line != want {
+						t.Fatalf("closes line is not anchored: %q", line)
+					}
+				}
+			}
+			if count != 1 {
+				t.Fatalf("body must carry exactly one closes line, got %d: %q", count, got)
+			}
+		})
+	}
+
+	// A hand-written variant alone is never accepted, so a caller can fail
+	// closed instead of opening an unlinked pull request.
+	for _, bad := range []string{
+		"- " + want,
+		"`" + want + "`",
+		"**" + want + "**",
+		"- **`" + want + "`**",
+		want + " trailing",
+		"Closes msgmate-io/open-chat-go#1222",
+		"closes " + strings.TrimPrefix(want, "Closes "),
+	} {
+		if forge.HasClosesLine(bad, "1222") {
+			t.Fatalf("hand-written variant must not pass as the anchored line: %q", bad)
+		}
+	}
+
+	// An unusable ticket number leaves the body untouched rather than inventing
+	// a line for a ticket that does not exist.
+	body := "## What\n\n- " + want + "\n"
+	if got := forge.PRBodyWithCloses(body, "1222?ref=x"); got != body {
+		t.Fatalf("a non-numeric ticket must not rewrite the body, got %q", got)
+	}
+	if got := forge.PRBodyWithCloses(body, ""); got != body {
+		t.Fatalf("a missing ticket must not rewrite the body, got %q", got)
+	}
+}
+
 func TestPRCreateCommandAddressesTheForge(t *testing.T) {
 	forge := TargetFor(DefaultForgeRepoURL)
 	argv := forge.PRCreateCommand("open-chat/open-chat-go", "dev", "feat/x")
