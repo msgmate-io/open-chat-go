@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"backend/logging"
+	"backend/modelprovider"
 )
 
 //go:embed data/default_model_configs.json
@@ -167,26 +168,7 @@ func runtimeConfigValue(key string) string {
 }
 
 func managedProviderAPIKeyEnv(backend string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(backend)) {
-	case "openai":
-		return "OPENAI_API_KEY", true
-	case "anthropic":
-		return "ANTHROPIC_API_KEY", true
-	case "deepinfra":
-		return "DEEPINFRA_API_KEY", true
-	case "groq":
-		return "GROQ_API_KEY", true
-	case "litellm":
-		return "LITELLM_API_KEY", true
-	case "msgmate_cluster":
-		return "MSGMATE_CLUSTER_API_KEY", true
-	case "openrouter":
-		return "OPENROUTER_API_KEY", true
-	case "ionos":
-		return "IONOS_API_KEY", true
-	default:
-		return "", false
-	}
+	return modelprovider.APIKeyEnv(backend)
 }
 
 func modelConfigBackend(raw json.RawMessage) (string, error) {

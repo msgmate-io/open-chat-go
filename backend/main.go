@@ -4,6 +4,7 @@ import (
 	"backend/cmd"
 	"backend/integrations"
 	"backend/logging"
+	"backend/modelprovider"
 	"backend/runtimecfg"
 	"backend/secretstore"
 	"bytes"
@@ -32,10 +33,31 @@ type openChatConfigBootstrap struct {
 	OverrideEnv bool
 }
 
+// openChatProviderConfig declares a custom model provider in open-chat.yaml.
+// The entry is flattened into the very same `<PREFIX>_API_KEY` /
+// `<PREFIX>_API_HOST` variables a deployment could set manually, so the
+// provider registry (backend/modelprovider) picks it up without special-casing
+// the config file.
+type openChatProviderConfig struct {
+	// Host is the provider's OpenAI-compatible base URL.
+	Host string `json:"host,omitempty"`
+	// HostURL is an accepted alias of Host (`host_url`).
+	HostURL string `json:"host_url,omitempty"`
+	// APIKey is the provider API key (or a secret reference, e.g. $tvault).
+	APIKey string `json:"api_key,omitempty"`
+	// APIKeyEnv names the env var that holds the key instead of APIKey.
+	APIKeyEnv string `json:"api_key_env,omitempty"`
+	// APIHostEnv names the env var that holds the host instead of Host.
+	APIHostEnv string `json:"api_host_env,omitempty"`
+}
+
 type openChatConfig struct {
 	Env          map[string]interface{}            `json:"env"`
 	Integrations map[string]map[string]interface{} `json:"integrations"`
-	Bootstrap    *openChatBootstrapConfig          `json:"bootstrap,omitempty"`
+	// Providers registers custom model providers up front (see
+	// openChatProviderConfig).
+	Providers map[string]openChatProviderConfig `json:"providers,omitempty"`
+	Bootstrap *openChatBootstrapConfig          `json:"bootstrap,omitempty"`
 	// Secrets holds sealed values referenced from env/integrations via a
 	// `$tvault` marker (or a `tvault://<ref>` string). The block key is the
 	// block ref.
@@ -609,6 +631,22 @@ func flattenConfigEnv(cfg openChatConfig, secretValues map[string]string) (map[s
 		updates[normalized] = resolved
 	}
 
+	// Custom providers declared in the config file are flattened into the same
+	// `<PREFIX>_API_KEY` / `<PREFIX>_API_HOST` variables an operator could set
+	// by hand. modelprovider discovers custom providers from exactly those
+	// variables, so declaring a provider here and setting it via env behave
+	// identically - and a provider added later via env/DB still wins for its
+	// own prefix as long as the config does not set an explicit value.
+	providerEnv, err := flattenConfigProviders(cfg.Providers, secretValues)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range providerEnv {
+		if _, exists := updates[key]; !exists {
+			updates[key] = value
+		}
+	}
+
 	runtimeEnvByIntegration := map[string]map[string]struct{}{}
 	for _, decl := range integrations.RuntimeEnvDeclarations() {
 		integrationName := strings.ToLower(strings.TrimSpace(decl.IntegrationName))
@@ -668,6 +706,51 @@ func flattenConfigEnv(cfg openChatConfig, secretValues map[string]string) (map[s
 		}
 	}
 
+	return updates, nil
+}
+
+// flattenConfigProviders turns the config file's `providers:` section into
+// provider env vars. Provider names are normalized with the same rule the
+// registry uses for env prefixes (upper case, non-alphanumerics to `_`), so
+// `custom1`, `custom-1` and `CUSTOM_1` all address the same provider.
+func flattenConfigProviders(providers map[string]openChatProviderConfig, secretValues map[string]string) (map[string]string, error) {
+	if len(providers) == 0 {
+		return nil, nil
+	}
+
+	updates := map[string]string{}
+	for nameRaw, provider := range providers {
+		name := modelprovider.NormalizeName(nameRaw)
+		if name == "" {
+			return nil, fmt.Errorf("config providers: invalid provider name %q", nameRaw)
+		}
+		prefix := modelprovider.EnvPrefix(name)
+
+		host := strings.TrimSpace(provider.Host)
+		if host == "" {
+			host = strings.TrimSpace(provider.HostURL)
+		}
+		hostEnvKey := prefix + modelprovider.APIHostSuffix
+		if explicit := strings.ToUpper(strings.TrimSpace(provider.APIHostEnv)); explicit != "" {
+			hostEnvKey = explicit
+		}
+		if host != "" {
+			updates[hostEnvKey] = host
+		}
+
+		apiKey := strings.TrimSpace(provider.APIKey)
+		keyEnvKey := prefix + modelprovider.APIKeySuffix
+		if explicit := strings.ToUpper(strings.TrimSpace(provider.APIKeyEnv)); explicit != "" {
+			keyEnvKey = explicit
+		}
+		if apiKey != "" {
+			resolved, err := resolveEnvSecretValue(apiKey, secretValues)
+			if err != nil {
+				return nil, fmt.Errorf("config providers.%s.api_key: %w", nameRaw, err)
+			}
+			updates[keyEnvKey] = resolved
+		}
+	}
 	return updates, nil
 }
 

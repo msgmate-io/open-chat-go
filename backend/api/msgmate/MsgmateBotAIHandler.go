@@ -15,68 +15,16 @@ import (
 	client "github.com/msgmate-io/go-client-integration/goclient"
 
 	"backend/logging"
+	"backend/modelprovider"
 )
 
-// providerHostEnv maps provider backends whose API host is configured through
-// a dedicated environment variable. When set, the env host overrides the
-// endpoint stored in the chat's shared config.
-var providerHostEnv = map[string]string{
-	"litellm":         "LITELLM_API_HOST",
-	"msgmate_cluster": "MSGMATE_CLUSTER_HOST",
-}
-
-// resolveProviderEndpoint applies provider-specific endpoint rules: host-env
-// providers (litellm, msgmate_cluster) require a resolvable host, and
-// anthropic falls back to its public API when no host is configured.
+// resolveProviderEndpoint applies the provider-specific endpoint rules kept in
+// the modelprovider registry: providers with a dedicated host env var honour it
+// over the configured endpoint, public providers (anthropic, openrouter, ionos)
+// fall back to their public base URL and "host required" providers (litellm,
+// msgmate_cluster, custom providers) fail when no host can be resolved.
 func resolveProviderEndpoint(backend, endpoint string) (string, error) {
-	if hostEnv, ok := providerHostEnv[backend]; ok {
-		providerHost := strings.TrimSpace(os.Getenv(hostEnv))
-		if providerHost != "" {
-			endpoint = providerHost
-		}
-		endpoint = strings.TrimSpace(endpoint)
-		endpoint = strings.TrimRight(endpoint, "/")
-		if endpoint == "" {
-			return "", fmt.Errorf("missing API host for %s provider", backend)
-		}
-		return endpoint, nil
-	}
-
-	if backend == "anthropic" {
-		anthropicHost := strings.TrimSpace(os.Getenv("ANTHROPIC_API_HOST"))
-		if anthropicHost != "" {
-			endpoint = anthropicHost
-		} else if strings.TrimSpace(endpoint) == "" {
-			endpoint = "https://api.anthropic.com/v1"
-		}
-		endpoint = strings.TrimSpace(endpoint)
-		endpoint = strings.TrimRight(endpoint, "/")
-		if endpoint == "" {
-			return "", fmt.Errorf("missing API host for anthropic provider")
-		}
-	}
-
-	// Fixed public base URLs for well-known OpenAI-compatible providers when no
-	// custom endpoint is configured.
-	switch strings.ToLower(strings.TrimSpace(backend)) {
-	case "openrouter":
-		// A deployment may override the OpenRouter base URL (e.g. to route to
-		// the EU-only cloud at https://eu.openrouter.ai/api/v1 for in-region
-		// routing) without editing every bot's shared config. The env override
-		// wins over a configured endpoint; unset/blank keeps the public default.
-		if openRouterHost := strings.TrimSpace(os.Getenv("OPENROUTER_API_HOST")); openRouterHost != "" {
-			endpoint = openRouterHost
-		}
-		if strings.TrimSpace(endpoint) == "" {
-			endpoint = "https://openrouter.ai/api/v1/"
-		}
-	case "ionos":
-		if strings.TrimSpace(endpoint) == "" {
-			endpoint = "https://openai.inference.de-txl.ionos.com/v1/"
-		}
-	}
-
-	return endpoint, nil
+	return modelprovider.ResolveEndpoint(backend, endpoint)
 }
 
 // resolveChatProviderEndpoint resolves the effective provider endpoint for a
@@ -89,15 +37,7 @@ func resolveProviderEndpoint(backend, endpoint string) (string, error) {
 // openrouter/ionos defaults are defined with a trailing slash and would
 // otherwise produce a double slash (OpenRouter answers those with HTTP 404).
 func resolveChatProviderEndpoint(backend, endpoint string) (string, error) {
-	resolved, err := resolveProviderEndpoint(backend, endpoint)
-	if err != nil {
-		return "", err
-	}
-	resolved = strings.TrimRight(strings.TrimSpace(resolved), "/")
-	if resolved == "" {
-		resolved = "http://localai:8080"
-	}
-	return resolved, nil
+	return modelprovider.ResolveChatEndpoint(backend, endpoint)
 }
 
 func buildConfirmableActionFromToolCall(toolCall map[string]interface{}) map[string]interface{} {
