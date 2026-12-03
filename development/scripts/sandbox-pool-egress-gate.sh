@@ -8,7 +8,9 @@
 #
 #   * cluster DNS resolution (CoreDNS of the namespace);
 #   * TCP egress to the GitHub endpoints the credential flow of ci#497 and `gh`
-#     need (github.com, api.github.com, uploads.github.com).
+#     need (github.com, api.github.com, uploads.github.com) plus the Forgejo
+#     forge that hosts the CI tracker the automatic loop works on
+#     (git.msgmate.io, ci#1207).
 #
 # It prints a JSON report to stdout (always, also on failure) that the pool
 # start path / operator can feed back into the backend gate via the ingestion
@@ -41,9 +43,9 @@ PRINT_ONLY="0"
 TIMEOUT_MS="${SANDBOX_POOL_EGRESS_TIMEOUT_MS:-5000}"
 
 # The endpoints a pooled sandbox must reach to behave exactly like a dedicated
-# pod: cluster DNS plus the GitHub endpoints of the credential flow (ci#497) and
-# `gh`.
-DEFAULT_TARGETS="dns:kubernetes.default.svc.cluster.local,tcp:github.com:443,tcp:api.github.com:443,tcp:uploads.github.com:443"
+# pod: cluster DNS plus the GitHub endpoints of the credential flow (ci#497),
+# `gh`, and the Forgejo forge that hosts the CI tracker (ci#1207).
+DEFAULT_TARGETS="dns:kubernetes.default.svc.cluster.local,tcp:github.com:443,tcp:api.github.com:443,tcp:uploads.github.com:443,tcp:git.msgmate.io:443"
 TARGETS="${SANDBOX_POOL_EGRESS_TARGETS:-$DEFAULT_TARGETS}"
 
 while [ "$#" -gt 0 ]; do
