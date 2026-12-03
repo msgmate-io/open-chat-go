@@ -4171,6 +4171,7 @@ jobs:
     if: |
       always() && needs.approve-and-dispatch-deploy.result == 'success'
     env:
+      SERVER_URL: ${{ github.server_url }}
       CI_DISPATCH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       DISPATCH_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
       DISPATCH_REF: ${{ needs.approve-and-dispatch-deploy.outputs.dispatch_ref }}
@@ -4452,14 +4453,20 @@ jobs:
                [ "$run_status" != "cancelled" ] &&
                [ "$run_status" != "skipped" ] &&
                [ "$run_status" != "timed_out" ] &&
-               [ "$run_status" != "startup_failure" ]; then
+               [ "$run_status" != "startup_failure" ] &&
+               [ "$run_status" != "startup-failure" ]; then
             # ci#832: GitHub can leave a run's top-level status at in_progress long after
             # every job of that run has finished (observed on the dispatched deploy: the run's
             # single job completed successfully 30+ minutes before the run record settled), so
             # polling only the top-level status timed out at CI_WAIT_MAX_SECONDS and dyed the
             # whole run red although the dispatched deploy had actually succeeded. When the
             # top-level status is stale but every job is already terminal, trust the jobs.
-            jobs_json="$(github_api_get "${{ github.server_url }}/api/v1/repos/${ci_repo}/actions/runs/${run_id}/jobs?per_page=100" || true)"
+            # ci#1207: `${{ github.server_url }}` here is substituted into the
+            # shell text; when it is not expanded bash tries to expand it itself
+            # and the whole line dies with
+            # `.../actions/runs/${run_id}/jobs?per_page=100: bad substitution`.
+            # Read it from the job's SERVER_URL env entry instead.
+            jobs_json="$(github_api_get "${SERVER_URL}/api/v1/repos/${ci_repo}/actions/runs/${run_id}/jobs?per_page=100" || true)"
             jobs_total="$(jq -r '.total_count // 0' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 0)"
             jobs_pending="$(jq -r '[.jobs[]? | select(.status != "completed")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
             jobs_failed="$(jq -r '[.jobs[]? | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "startup_failure")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
@@ -5819,6 +5826,7 @@ jobs:
     environment:
       name: ${{ needs.resolve-merged-deployment.outputs.deployment_name }}
     env:
+      SERVER_URL: ${{ github.server_url }}
       CI_DISPATCH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       CI_REF: ${{ vars.CI_REF || 'main' }}
       DEPLOY_BOT_USER: ${{ vars.DEPLOY_BOT_USER || 'forgejo-admin' }}
@@ -6312,7 +6320,12 @@ jobs:
             # polling only the top-level status timed out at CI_WAIT_MAX_SECONDS and dyed the
             # whole run red although the dispatched deploy had actually succeeded. When the
             # top-level status is stale but every job is already terminal, trust the jobs.
-            jobs_json="$(github_api_get "${{ github.server_url }}/api/v1/repos/${ci_repo}/actions/runs/${run_id}/jobs?per_page=100" || true)"
+            # ci#1207: `${{ github.server_url }}` here is substituted into the
+            # shell text; when it is not expanded bash tries to expand it itself
+            # and the whole line dies with
+            # `.../actions/runs/${run_id}/jobs?per_page=100: bad substitution`.
+            # Read it from the job's SERVER_URL env entry instead.
+            jobs_json="$(github_api_get "${SERVER_URL}/api/v1/repos/${ci_repo}/actions/runs/${run_id}/jobs?per_page=100" || true)"
             jobs_total="$(jq -r '.total_count // 0' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 0)"
             jobs_pending="$(jq -r '[.jobs[]? | select(.status != "completed")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
             jobs_failed="$(jq -r '[.jobs[]? | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "startup_failure")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
