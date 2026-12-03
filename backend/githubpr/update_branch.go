@@ -23,13 +23,16 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"backend/forgehost"
 )
 
 const (
 	// UpdateBranchToolName is the typed tool name, next to the existing
 	// github_pr_* typed tools.
 	UpdateBranchToolName = "github_pr_update_branch"
-	// DefaultBaseURL is the public GitHub REST API base.
+	// DefaultBaseURL is the public GitHub REST API base and the last-resort
+	// fallback when no forge is configured.
 	DefaultBaseURL = "https://api.github.com"
 
 	defaultTimeout   = 30 * time.Second
@@ -188,6 +191,13 @@ func (c *Client) baseURL() string {
 			return base
 		}
 	}
+	// No explicit base: follow the configured forge, so the automatic
+	// development loop drives the tracker this deployment actually uses
+	// (git.msgmate.io's Forgejo for the ci tickets of this project) instead of
+	// public GitHub (ci#1207).
+	if base := strings.TrimRight(strings.TrimSpace(forgehost.Default().APIBase), "/"); base != "" {
+		return base
+	}
 	return DefaultBaseURL
 }
 
@@ -225,13 +235,23 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (*htt
 	if err != nil {
 		return nil, fmt.Errorf("building github request: %w", err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	forge, ok := forgehost.ForURL(c.baseURL())
+	if !ok {
+		forge = forgehost.Default()
+	}
+	req.Header.Set("Accept", forge.AcceptHeader())
+	if !forge.IsForgejo() {
+		// The API version pin is GitHub-only; Forgejo rejects unknown headers
+		// gracefully but there is no reason to send it.
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if token := c.token(); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		if auth := forge.AuthHeader(token); auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
 	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {

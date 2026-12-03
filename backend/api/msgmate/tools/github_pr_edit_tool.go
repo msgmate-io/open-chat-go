@@ -31,6 +31,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/forgehost"
 )
 
 const (
@@ -49,6 +51,16 @@ const (
 
 // githubTokenEnvNames is the fallback order for a GitHub token: the coder's
 // post-action PAT first, then the sandbox-exported tokens.
+// defaultForgeAPIBase is the REST base used when the turn does not pin one: the
+// configured forge (git.msgmate.io's Forgejo for this project's ci tickets) with
+// public GitHub as the unconfigured fallback (ci#1207).
+func defaultForgeAPIBase() string {
+	if base := strings.TrimRight(strings.TrimSpace(forgehost.Default().APIBase), "/"); base != "" {
+		return base
+	}
+	return defaultGitHubAPIBase
+}
+
 var githubTokenEnvNames = []string{
 	"OPEN_CHAT_GITHUB_POST_TOKEN",
 	"GITHUB_TOKEN",
@@ -109,7 +121,7 @@ var GitHubPREditToolDef = ToolDefinition{
 		}
 		apiBase := strings.TrimSpace(githubStringFromInit(init, "github_api_base"))
 		if apiBase == "" {
-			apiBase = defaultGitHubAPIBase
+			apiBase = defaultForgeAPIBase()
 		}
 		result, err := runGitHubPREdit(newAPIHTTPClient(), apiBase, token, in)
 		if err != nil {
@@ -326,9 +338,20 @@ func githubPREditDo(client *http.Client, method, endpoint, token string, payload
 	if err != nil {
 		return nil, fmt.Errorf("could not build the %s request: %w", method, err)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("Authorization", "Bearer "+token)
+	// The endpoint may live on public GitHub or on the self-hosted forge the
+	// automatic development loop uses (git.msgmate.io), so the auth and Accept
+	// spelling is resolved per target instead of assuming GitHub (ci#1207).
+	forge, ok := forgehost.ForURL(endpoint)
+	if !ok {
+		forge = forgehost.Default()
+	}
+	req.Header.Set("Accept", forge.AcceptHeader())
+	if !forge.IsForgejo() {
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	}
+	if auth := forge.AuthHeader(token); auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

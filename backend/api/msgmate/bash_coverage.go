@@ -24,6 +24,9 @@ type BashCategory string
 
 const (
 	// BashCategoryGitHub is `gh …`: issue/PR/release/run work.
+	// The Forgejo equivalent (`tea …`) is deliberately NOT bucketed here: the
+	// typed tools named below address github.com, so steering a coder that acts
+	// on git.msgmate.io (ci#1207) into them would point it at the mirror.
 	BashCategoryGitHub BashCategory = "github"
 	// BashCategoryRepoInspection is reading the workspace: ls/find/cat/grep/…
 	BashCategoryRepoInspection BashCategory = "repo_inspection"

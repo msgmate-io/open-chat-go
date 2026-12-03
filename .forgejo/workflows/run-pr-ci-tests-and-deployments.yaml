@@ -223,6 +223,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Update PR progress comment with release details
         run: |
           set -euo pipefail
@@ -337,6 +338,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Delete previous workflow comments
         env:
           COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
@@ -799,6 +801,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Delete previous workflow comments
         if: github.event_name == 'pull_request'
         env:
@@ -1665,6 +1668,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Install Python AI process test dependencies
         if: steps.guard.outputs.should_run == 'true'
         run: |
@@ -1901,6 +1905,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Install Node.js for E2E tests
         if: steps.guard.outputs.should_run == 'true'
         run: |
@@ -2512,6 +2517,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Render test-complete progress comment
         env:
           # ci#745: thread the comment target explicitly. The sibling steps read
@@ -2644,6 +2650,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       - name: Collect failing job details
         if: steps.guard.outputs.should_run == 'true'
@@ -2746,6 +2753,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       - name: Build the synthetic CI-failure event
         env:
@@ -2831,6 +2839,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       - name: Resolve the pull request's live labels
         id: live_labels
@@ -3350,6 +3359,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       # ci#734: unit-test the CI-failure relay so the quiet-by-default policy
       # (comments/interactions only for consolidation PRs) and the
@@ -3641,6 +3651,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       # ci#722: the coder-sandbox readiness gate (ci#666) reported the redis
       # Deployment of the CI deployment with probe_timeout_too_low,
@@ -3845,6 +3856,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       - name: Cancel superseded CI deployment runs for this PR
         if: steps.guard.outputs.should_run == 'true' && github.server_url == 'https://github.com'
@@ -4575,6 +4587,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Print checked-out revisions
         if: steps.guard.outputs.should_run == 'true'
         run: |
@@ -4793,6 +4806,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Update progress comment after approved dispatch
         if: steps.guard.outputs.should_run == 'true'
         env:
@@ -4884,6 +4898,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Render final progress comment with AI real result
         if: steps.guard.outputs.should_run == 'true'
         env:
@@ -5710,6 +5725,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Comment deployment approval link on merged PR
         if: steps.guard.outputs.should_run == 'true'
         env:
@@ -6633,6 +6649,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       - name: Close every linked leaf issue
         # ci#1117: a failed `Profile setup` must never skip the closer, and the

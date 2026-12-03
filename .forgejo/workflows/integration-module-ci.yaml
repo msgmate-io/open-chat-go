@@ -42,6 +42,10 @@ on:
       # re-validated hermetically through the same helper functions).
       - development/scripts/tests/test_committed_baselines.py
       - development/scripts/tests/test_host_dep_boundary_ci.sh
+      # ci#1207: the Forgejo git credentials every CI checkout depends on.
+      - development/scripts/tests/test_forgejo_git_credentials.py
+      - .forgejo/actions/profile-setup/action.yml
+      - .forgejo/workflows/**
       - integrations.host-surface.json
       - integrations.dep-surface.json
   workflow_dispatch:
@@ -188,6 +192,15 @@ jobs:
       - name: committed-baseline double-check (no Go)
         run: |
           python3 development/scripts/tests/test_committed_baselines.py
+
+      # ci#1207: the automatic development loop broke because jobs that only
+      # rewrote https://github.com/ could not clone the private
+      # https://git.msgmate.io/ integration repositories ("Materialize profile
+      # (full-ci)"). This guard keeps the Forgejo credential rewrite in place
+      # wherever a GitHub one is installed.
+      - name: Forgejo git credentials guard (no Go)
+        run: |
+          python3 development/scripts/tests/test_forgejo_git_credentials.py
 
       # ci#423 step 4: the PR gate itself. It is toolchain-free here (no GOWORK
       # in this job, so it validates the baseline and states that it only did
