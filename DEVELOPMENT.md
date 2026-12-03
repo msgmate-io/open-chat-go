@@ -578,12 +578,51 @@ What `PR Gate` evaluates for a `dev` PR:
    *exactly* `Closes msgmate-io/open-chat-go-ci#<n>`. The match is anchored: a
    bullet, a bold marker, a backtick span, trailing prose or a full stop makes
    the PR unlinked and the gate rejects it.
-2. **`gofmt`** on the Go files the diff touches (pre-existing drift elsewhere in
+2. **The ci#1224 tracker-label rule** — the issue that line names must not carry
+   the `tracker` (or legacy `umbrella`) label. A tracker is closed by its own
+   consolidation/final PR, never by a feature PR: linking one here would mark a
+   whole multi-PR effort complete on merge while its sibling PRs are still open.
+   The rule is fail-safe — if the issue cannot be resolved (404, network, missing
+   token, rate limit) the gate keeps the format-only ci#813 verdict rather than
+   turning an API hiccup into a CI blocker.
+3. **`gofmt`** on the Go files the diff touches (pre-existing drift elsewhere in
    `backend` is reported as a warning, not blamed on the PR).
-3. **`go build ./backend/...` and targeted `go test`** for the touched packages,
-   *when* the runner can materialise the workspace. The backend module imports the
-   private integration modules from `git.msgmate.io`; when those are unreachable
-   the Go arms report `NOT EVALUATED` instead of inventing a passing compile.
+
+The compiler arm is a **second, separately named check**, `PR Gate / go`
+(ci#1221):
+
+| Check | Produced by | Green means |
+| --- | --- | --- |
+| `PR Gate` | `.github/workflows/pr-gate.yaml`, job `name: PR Gate` | tracker link is anchored **and** touched Go files are `gofmt`-clean |
+| `PR Gate / go` | same file, job `name: PR Gate / go`, body `development/scripts/pr-gate-go.sh` | the module graph is reproducible, the buildable subset compiles **and** the touched packages in it pass `go test` |
+
+`PR Gate / go` is **not** a branch-protection requirement (only `PR Gate` is), so
+it cannot block a merge by itself — read the rollup, not just the green tick. It
+exists so that "`PR Gate` is green" can never again be misread as "the diff was
+compiled": before ci#1221 both arms lived in one job, and the compile failure
+`missing go.sum entry` was matched by the "private modules unreachable" excuse
+and downgraded to a step warning (`NOT EVALUATED`) that left the job SUCCESS.
+Every `dev` PR was therefore green with zero compiler or test verification.
+
+What `PR Gate / go` does, in that order, from the `backend/` module root (the
+only `go.mod` in this repo — there is no `go.work`):
+
+1. `go build ./...` **must not** fail for any reason other than an unreachable
+   *private* integration module (`github.com/msgmate-io/go-tool-interface` and
+   friends, which only the credentialed forge runners materialise). A
+   `missing go.sum entry`, an `updates to go.mod needed`, a type error, an
+   unresolved import or any other failure turns the check **red**. Reproducing
+   the module graph is not optional: that is exactly what was broken.
+2. It builds the largest package subset that does **not** (transitively) import
+   those private modules, computed from the real `go list` import graph, and runs
+   `go test` on the touched packages that belong to that subset. A deliberately
+   broken Go file there is red, never `NOT EVALUATED`.
+3. Everything it could not verify is counted, annotated and written to the step
+   summary on **every** run — a declared gap, never a silent pass. There is no
+   `continue-on-error` on the job.
+
+So when `PR Gate / go` is green while only part of the module was compiled, the
+check itself says so. When it is missing from the rollup, nothing was compiled.
 
 `PR Gate` is deliberately thin. The heavy suites (`deploy`, `sandbox-test`,
 `build`, `e2e`, `test-core-only`, `ai-test-mock`, `ai-test-real`) stay on the
@@ -593,7 +632,10 @@ Rules for reading the gate:
 
 - **An absent `PR Gate` is "not yet", never green.** Waiting on a rollup that does
   not exist is how three PRs became "mergeable with an empty rollup" (ci#1212).
+- **An absent `PR Gate / go` means nothing was compiled.** It carries no verdict
+  and must not be read as one.
 - `not applicable` is not `green` either: on the forge-hosted repository the
   github.com rollup is a mirror artefact and carries no evidence at all.
 - Retro-trigger an existing PR with the manual dispatch:
-  `gh workflow run pr-gate.yaml --repo msgmate-io/open-chat-go -f pr=<number>`.
+  `gh workflow run pr-gate.yaml --repo msgmate-io/open-chat-go -f pr=<number>` —
+  the dispatch runs both jobs.

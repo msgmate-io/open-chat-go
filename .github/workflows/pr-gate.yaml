@@ -6,12 +6,24 @@ name: PR Gate
 # `PR Gate`, for PRs targeting `dev`/`main` on this host.
 #
 # It is deliberately thin: the forge stays authoritative for the heavy suites
-# (deploy, sandbox-test, build, e2e, ai tests). PR Gate re-checks only what a
-# `dev` PR must satisfy before it may merge:
-#   1. the ci#813 tracker-link rule (one bare anchored line, no wrapping),
-#   2. gofmt cleanliness of the Go files the diff touches,
-#   3. `go build ./backend/...` + targeted `go test` when the workspace can be
-#      materialised here (see the private-module note in the Go step).
+# (deploy, sandbox-test, build, e2e, ai tests). This workflow produces TWO named
+# checks for a PR into `dev`:
+#
+#   `PR Gate`      — the ci#813 tracker-link rule (one bare anchored line, no
+#                    wrapping), the ci#1224 tracker-label rule (the linked issue
+#                    must not be a `tracker`/`umbrella` issue) and gofmt
+#                    cleanliness of the Go files the diff touches.
+#   `PR Gate / go` — the compiler arm: `go build ./...` must not fail for any
+#                    reason other than an unreachable private integration
+#                    module, the largest private-free package subset is built
+#                    for real, and the touched packages are `go test`ed when
+#                    they belong to that subset (development/scripts/pr-gate-go.sh).
+#
+# ci#1221: the compiler arm used to live inside `PR Gate` and degrade to a step
+# warning (`NOT EVALUATED`) that left the job green, so a `dev` PR could be green
+# without its diff ever being compiled. Splitting it into its own named check
+# keeps `PR Gate` usable while making the narrowing impossible to miss: a missing
+# or failing `PR Gate / go` is visible in the rollup, not just in a step summary.
 
 on:
   pull_request:
@@ -33,7 +45,11 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # These are the check names. `PR Gate` is also devloop.GateCheckName
+  # (backend/devloop/mergesignal.go) and the required status check on `dev`;
+  # `PR Gate / go` is the separately named compiler arm (ci#1221).
   PR_GATE_CHECK_NAME: PR Gate
+  PR_GATE_GO_CHECK_NAME: PR Gate / go
 
 jobs:
   pr-gate:
@@ -97,6 +113,50 @@ jobs:
           ref: ${{ steps.pr.outputs.head_sha }}
           fetch-depth: 0
 
+      # ci#1224: the ci#813 rule above validates only the *format* of the
+      # standalone `Closes` line, so a feature PR could name an umbrella tracker
+      # and mark a whole multi-PR effort complete on merge (all five ci#1207
+      # candidates carried `Closes msgmate-io/open-chat-go-ci#1207`). Resolve the
+      # referenced issue and refuse a `tracker`/`umbrella` one. A tracker is
+      # closed by its own consolidation/final PR, never by a feature PR.
+      #
+      # Fail-safe: if the lookup cannot be resolved (404, network, missing token,
+      # rate limit) the helper keeps the format-only ci#813 verdict instead of
+      # turning a GitHub API hiccup into a CI blocker.
+      #
+      # Note: msgmate-io/open-chat-go-ci is private, so this step can only
+      # resolve the issue when `secrets.BOT_TOKEN` is granted to this repo. With
+      # the default `github.token` the lookup 404s and the step degrades to
+      # format-only (it warns in the log). The authoritative enforcement of the
+      # rule is the forge-side ci#813 merge gate, which already runs with
+      # BOT_TOKEN and now blocks `tracker` as well as `umbrella`.
+      - name: ci#1224 tracker-label rule
+        env:
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+          PR_GATE_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$BASE_REF" != "dev" ]; then
+            echo "base is '$BASE_REF', not 'dev' — the ci#1224 rule only applies to PRs into dev"
+            exit 0
+          fi
+          # The helper lives in the PR head, so a branch started before ci#1224
+          # does not carry it yet: fall back to the base branch's copy, and to
+          # the format-only verdict if neither is available.
+          helper=development/scripts/pr-gate-tracker-link.sh
+          if [ ! -f "$helper" ]; then
+            curl -fsSL \
+              -H "Authorization: Bearer ${PR_GATE_TOKEN}" \
+              -H "Accept: application/vnd.github.raw" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/${helper}?ref=${BASE_REF}" \
+              > "$helper" || {
+                echo "::warning title=PR Gate::ci#1224 helper not found in the PR head or on '$BASE_REF'; keeping the format-only ci#813 verdict"
+                exit 0
+              }
+          fi
+          bash "$helper" /tmp/pr-body.txt
+
       - name: Changed Go files
         id: changed
         env:
@@ -129,51 +189,6 @@ jobs:
           fi
           echo "gofmt clean for the $(wc -l < /tmp/changed-go.txt) touched Go file(s)"
 
-      - name: Build and test backend
-        id: go
-        # The Go module root is backend/: build and test from there.
-        run: |
-          set -euo pipefail
-          cd backend
-          set +e
-          out="$(go build ./... 2>&1)"; rc=$?
-          set -e
-          if [ $rc -ne 0 ]; then
-            if printf '%s' "$out" | grep -Eqi 'missing go.sum entry|no required module provides package|unrecognized import path|could not read Username|repository not found|dial tcp|404 Not Found|connection refused|terraform|invalid version'; then
-              # The backend module imports the private integration modules from
-              # git.msgmate.io; an unauthenticated runner cannot fetch them.
-              # Report honestly instead of inventing a green compile arm.
-              echo "::warning title=PR Gate::Go compile/test arms NOT EVALUATED — private integration modules unreachable from this runner"
-              printf '%s\n' "$out" | head -20
-              echo "go_arms=not-evaluated" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "::error title=PR Gate::go build ./... failed in backend/"
-            printf '%s\n' "$out" | head -60
-            exit 1
-          fi
-          if [ "${{ steps.changed.outputs.count }}" = "0" ]; then
-            echo "no Go files touched — build only"
-            echo "go_arms=build-only" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          mapfile -t dirs < <(xargs -r -n1 dirname < /tmp/changed-go.txt | sort -u | sed 's|^\./||;s|^|./|')
-          mapfile -t pkgs < <(go list "${dirs[@]}" 2>/dev/null || true)
-          if [ ${#pkgs[@]} -eq 0 ]; then
-            echo "touched Go files are not part of a buildable package — nothing to test"
-            echo "go_arms=build-only" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          set +e
-          out="$(go test "${pkgs[@]}" 2>&1)"; rc=$?
-          set -e
-          printf '%s\n' "$out" | tail -40
-          if [ $rc -ne 0 ]; then
-            echo "::error title=PR Gate::targeted go test failed for: ${pkgs[*]}"
-            exit 1
-          fi
-          echo "go_arms=evaluated" >> "$GITHUB_OUTPUT"
-
       - name: Summary
         if: always()
         run: |
@@ -183,8 +198,71 @@ jobs:
             echo "- PR: #${{ steps.pr.outputs.number }} → base \`${{ steps.pr.outputs.base_ref }}\`, head \`${{ steps.pr.outputs.head_sha }}\`"
             echo "- ci#813 tracker link: checked against the anchored rule (dev only)"
             echo "- gofmt: touched Go files (${{ steps.changed.outputs.count }})"
-            echo "- Go arms: ${{ steps.go.outputs.go_arms || 'not evaluated (earlier step stopped)' }}"
+            echo "- compiler arm: separate check \`PR Gate / go\` (ci#1221) — this job is"
+            echo "  \`PR Gate\` = tracker link + gofmt only; consult the rollup for the rest."
             echo ""
             echo "The forge (\`.forgejo/workflows\`) stays authoritative for the heavy suites."
             echo "No result from this check is *green* while it is absent: an empty rollup is unevaluable."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # ci#1221: the compiler arm is its own named check so that "PR Gate is green"
+  # can never again mean "the diff was never compiled". It is not allowed to
+  # degrade to a green step: it fails when the module graph is unreproducible,
+  # and it says out loud, on every run, which packages it could not verify.
+  pr-gate-go:
+    # This job name is the check name `PR Gate / go`. It is NOT a branch
+    # protection requirement (dev requires exactly one check, `PR Gate`), so
+    # renaming it only needs devloop's expectations revisited when it becomes one.
+    name: PR Gate / go
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Resolve pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NUMBER: ${{ github.event.pull_request.number }}
+          DISPATCH_NUMBER: ${{ inputs.pr }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          num="${EVENT_NUMBER:-${DISPATCH_NUMBER:-}}"
+          if ! printf '%s' "$num" | grep -Eq '^[0-9]+$'; then
+            echo "::error title=PR Gate / go::no pull request number in the event; pass one to workflow_dispatch via the 'pr' input"
+            exit 1
+          fi
+          gh api "repos/$REPO/pulls/$num" > /tmp/pr.json
+          echo "number=$num" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$(jq -r .head.sha /tmp/pr.json)" >> "$GITHUB_OUTPUT"
+          echo "base_ref=$(jq -r .base.ref /tmp/pr.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.head_sha }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          # Module root is backend/ (no go.mod/go.work at the repo root).
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Changed Go files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUM: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/pulls/$NUM/files" --paginate --jq '.[].filename' \
+            | grep -E '^backend/.*\.go$' | sort -u > /tmp/changed-go.txt || true
+          echo "touched Go files: $(wc -l < /tmp/changed-go.txt)"
+          sed 's/^/  /' /tmp/changed-go.txt || true
+
+      - name: Build and test backend
+        # No `continue-on-error`: a red here is a red check.
+        env:
+          CHANGED_GO_FILES: /tmp/changed-go.txt
+        run: bash development/scripts/pr-gate-go.sh
