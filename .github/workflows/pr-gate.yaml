@@ -18,6 +18,8 @@ name: PR Gate
 #                    module, the largest private-free package subset is built
 #                    for real, and the touched packages are `go test`ed when
 #                    they belong to that subset (development/scripts/pr-gate-go.sh).
+#                    The private-module packages it cannot compile are owned by
+#                    the forge run-pr-ci-go-tests suite (ci#1223, see DEVELOPMENT.md).
 #
 # ci#1221: the compiler arm used to live inside `PR Gate` and degrade to a step
 # warning (`NOT EVALUATED`) that left the job green, so a `dev` PR could be green
