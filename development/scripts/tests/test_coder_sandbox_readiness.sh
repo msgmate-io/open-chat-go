@@ -97,6 +97,30 @@ if ! command -v gh >/dev/null 2>&1; then
   esac
 fi
 
+# 4b. ci#1207: the authoritative repositories and tickets live on the Forgejo
+#    instance at git.msgmate.io, whose client is `tea`. A dispatch on a forge
+#    ticket needs the same machine-readable token for it, otherwise an agent
+#    silently drives `gh` against the github.com mirror instead.
+case "$out" in
+  *"forge CLI (ci#1207)"*) : ;;
+  *) fail "probe output must contain the forge CLI section (ci#1207)" ;;
+esac
+
+printf '#!/bin/sh\nexit 0\n' >"$fake_bin/tea"
+chmod +x "$fake_bin/tea"
+tea_out="$(PATH="$fake_bin:$PATH" bash "$SCRIPT" "$empty_root" 2>&1)"
+case "$tea_out" in
+  *"ok   tea CLI on PATH"*) : ;;
+  *) fail "probe must report a resolvable tea CLI as ok" ;;
+esac
+
+if ! command -v tea >/dev/null 2>&1; then
+  case "$out" in
+    *"missing_cli: tea"*) : ;;
+    *) fail "probe must emit missing_cli: tea when tea is absent" ;;
+  esac
+fi
+
 # 5. ci#1038: the probe is what an implementer reads before writing the report, so
 #    it must point at the offline-build gate whose verdicts are quotable
 #    (`go: MISSING` / `go_work: MISSING` / `go_build: OK|FAILED`) instead of

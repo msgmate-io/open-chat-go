@@ -209,6 +209,26 @@ else
   note "     (github_pr_create, github_issue_comment, ...) instead of shelling out to gh."
 fi
 
+# ci#1207: the authoritative repositories and tickets of the development loop
+# live on the Forgejo instance at git.msgmate.io, and the forge client there is
+# `tea` (backend/devloop/forgetarget.go resolves `tea` for a Forgejo remote,
+# `gh` only for github.com). A dispatch on a forge ticket therefore has to know
+# whether `tea` exists *in this sandbox*: the typed GitHub tools cannot open a
+# pull request against the forge, and falling back to `gh` silently addresses
+# the github.com mirror instead. Same machine-readable `missing_cli:` token as
+# gh, so "no forge client here" is never mistaken for "the agent gave up".
+note "== forge CLI (ci#1207) =="
+if command -v tea >/dev/null 2>&1; then
+  note "ok   tea CLI on PATH ($(command -v tea))"
+else
+  note "missing_cli: tea"
+  note "WARN tea is not installed in this sandbox; a Forgejo ticket cannot be"
+  note "     driven from the shell here. Either use the forge REST API"
+  note "     (\$OPEN_CHAT_FORGE_API_BASE, default https://git.msgmate.io/api/v1)"
+  note "     or report 'missing_cli: tea' instead of falling back to gh, which"
+  note "     only understands github.com and would address the mirror."
+fi
+
 # ci#1038: a report is only trustworthy if it carries command output instead of a
 # narrative. This states the one command that produces verifiable evidence, with
 # the environment the installer provisions, so an implementer never has to guess
