@@ -5367,9 +5367,15 @@ jobs:
           # then, so the refresh below is rendered from live API data either way.
           DEV_HEAD_SHA: ${{ github.event.pull_request.merge_commit_sha || github.event.after || github.sha }}
           TRIGGER_SHA: ${{ github.event.after || github.sha }}
+          # ci#1207: `${{ needs.*.outputs }}` interpolated into the `run:` body
+          # is substituted into the shell text; any path that executes the step
+          # without that substitution dies with "bad substitution". Pass it via
+          # the environment instead.
+          MERGE_TARGET: ${{ needs.resolve-merged-deployment.outputs.merge_target }}
+          SERVER_URL: ${{ github.server_url }}
         run: |
           set -euo pipefail
-          if [ "${{ needs.resolve-merged-deployment.outputs.merge_target }}" != "dev" ]; then
+          if [ "${MERGE_TARGET}" != "dev" ]; then
             echo "Not a dev merge; skipping the dev -> main promotion PR."
             exit 0
           fi
@@ -5412,8 +5418,8 @@ jobs:
           # 20 links; anything beyond that is summarised as a count.
           tickets_json="$(jq -c '[ .commits[]? | (.commit.message // "") | scan("ci#[0-9]+") ] | unique' <<< "$compare_json" 2>/dev/null || echo '[]')"
           [ -n "$tickets_json" ] || tickets_json='[]'
-          ticket_lines="$(jq -r --arg owner "${REPO_OWNER}" --arg repo "open-chat-go-ci" '
-            (.[:20] | .[] | "- [" + . + "](${{ github.server_url }}/" + $owner + "/" + $repo + "/issues/" + ltrimstr("ci#") + ")"),
+          ticket_lines="$(jq -r --arg owner "${REPO_OWNER}" --arg repo "open-chat-go-ci" --arg server "${SERVER_URL:-github.com}" '
+            (.[:20] | .[] | "- [" + . + "](https://" + $server + "/" + $owner + "/" + $repo + "/issues/" + ltrimstr("ci#") + ")"),
             (if length > 20 then "- ... and " + ((length - 20) | tostring) + " more (see the commit list below)" else empty end)' \
             <<< "$tickets_json" 2>/dev/null || true)"
           if [ -z "$ticket_lines" ]; then

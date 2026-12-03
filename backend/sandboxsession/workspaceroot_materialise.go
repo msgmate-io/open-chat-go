@@ -53,7 +53,11 @@ func (p WorkspaceRootPlan) Materialise(ctx context.Context, run WorkspaceRootRun
 	}
 	for _, argv := range p.VerifyArgv() {
 		if err := run(ctx, argv); err != nil {
-			return observation, fmt.Errorf("%w: workspace %s: root %q does not exist after materialisation: %w",
+			// ci#1219: a verify command is a post-provision *assertion*, not only
+			// an existence probe - a temp root also asserts its git remote (unbound,
+			// or bound to the requested repository) - so the message names the
+			// assertion rather than the root's existence only.
+			return observation, fmt.Errorf("%w: workspace %s: post-provision assertion failed for root %q: %w",
 				ErrWorkspaceRootMissing, p.Spec.WorkspaceUUID, p.Root, err)
 		}
 	}
