@@ -21,7 +21,7 @@ import (
 // completion until the agent declares the task done (completion marker) or asks
 // for a human decision (human marker), bounded by a per-chat budget.
 //
-// It is the product-side counterpart of the external dispatcher loop in
+// It is the product-side counterpart of the retired external dispatcher loop in
 // trigger-open-chat-coding-interaction.yaml: instead of an outside watcher
 // re-prompting the agent after every turn, the core schedules the next turn
 // itself at the automated-turn completion choke point
