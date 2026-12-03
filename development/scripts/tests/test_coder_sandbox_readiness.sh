@@ -15,6 +15,10 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+# Absolute interpreter path: the ci#1222 cases run the probe on a PATH that
+# deliberately does not contain `bash`, and a bare `bash` would then be
+# unresolvable ("sh: bash: not found") instead of exercising the probe.
+BASH_BIN="$(command -v bash)"
 SCRIPT="$ROOT/development/scripts/check_coder_sandbox_readiness.sh"
 
 failures=0
@@ -114,12 +118,37 @@ case "$tea_out" in
   *) fail "probe must report a resolvable tea CLI as ok" ;;
 esac
 
-if ! command -v tea >/dev/null 2>&1; then
-  case "$out" in
-    *"missing_cli: tea"*) : ;;
-    *) fail "probe must emit missing_cli: tea when tea is absent" ;;
-  esac
+# 4c. ci#1222: the absence report is the whole point, so pin it on a PATH that
+#    deterministically lacks `tea` instead of only on hosts where the binary
+#    happens to be uninstalled (the conditional form went green on every machine
+#    that has tea, leaving the `missing_cli: tea` contract unpinned).
+tea_absent_bin="$(mktemp -d)"
+trap 'rm -rf "$empty_root" "$fake_bin" "$tea_absent_bin"' EXIT
+absent_out="$(PATH="$tea_absent_bin" "$BASH_BIN" "$SCRIPT" "$empty_root" 2>&1)"
+case "$absent_out" in
+  *"missing_cli: tea"*) : ;;
+  *) fail "probe must emit missing_cli: tea for a PATH without tea" ;;
+esac
+if printf '%s\n' "$absent_out" | grep -qx 'missing_cli: tea'; then : ; else
+  fail "missing_cli: tea must be its own machine-readable line naming the binary"
 fi
+case "$absent_out" in
+  *"ok   tea CLI on PATH"*) fail "probe must not report an ok tea CLI when none is on PATH" ;;
+  *) : ;;
+esac
+
+# 4d. ci#1222: with the credential-free forge REST path configured the probe
+#    still has to keep the machine-readable token (never a false success) but
+#    must name the fallback, otherwise "no tea here" reads as "no forge access".
+fallback_out="$(PATH="$tea_absent_bin" OPEN_CHAT_FORGE_API_BASE="https://git.msgmate.io/api/v1" "$BASH_BIN" "$SCRIPT" "$empty_root" 2>&1)"
+case "$fallback_out" in
+  *"missing_cli: tea"*) : ;;
+  *) fail "probe must keep emitting missing_cli: tea when the REST fallback is configured" ;;
+esac
+case "$fallback_out" in
+  *"OPEN_CHAT_FORGE_API_BASE is set"*) : ;;
+  *) fail "probe must name the REST fallback when OPEN_CHAT_FORGE_API_BASE is set" ;;
+esac
 
 # 5. ci#1038: the probe is what an implementer reads before writing the report, so
 #    it must point at the offline-build gate whose verdicts are quotable
