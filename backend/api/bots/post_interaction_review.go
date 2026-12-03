@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"backend/forgehost"
 )
 
 // This file adds the missing post-interaction capability of the review role
@@ -130,43 +132,35 @@ func reviewTargetEndpoint(action postActionPullRequestReview, apiBase string) st
 func reviewsEndpoint(apiBase, repo string, number int) string {
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
 	if base == "" {
-		base = "https://api.github.com"
+		base = forgehost.Default().APIBase
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
 // reviewEndpointFromPullURL derives the endpoint from a self-contained pull
-// request URL: an API URL is used as-is, a web URL is rebased onto the API host.
+// request URL: an API URL is used as-is, a web URL is rebased onto the API host
+// of the forge it belongs to (public GitHub or the self-hosted git.msgmate.io).
 func reviewEndpointFromPullURL(rawURL, apiBase string, number int) string {
 	trimmed := strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
-	if strings.Contains(trimmed, "api.github.com/repos/") {
+	if strings.Contains(trimmed, "/repos/") {
+		// An API form already is the entity endpoint on its own forge.
 		return trimmed + "/reviews"
 	}
 	base := strings.TrimSuffix(strings.TrimSpace(apiBase), "/")
+	if base == "" {
+		base = forgehost.ResolveBase(trimmed)
+	}
 	repo := repoFromPullURL(trimmed)
-	if base == "" || repo == "" {
-		if base == "" {
-			base = "https://api.github.com"
-		}
-		if repo == "" {
-			return ""
-		}
+	if repo == "" {
+		return ""
 	}
 	return fmt.Sprintf("%s/repos/%s/pulls/%d/reviews", base, repo, number)
 }
 
-// repoFromPullURL extracts owner/repo from a GitHub web pull request URL.
+// repoFromPullURL extracts owner/repo from a pull request URL of either forge
+// (web or API form).
 func repoFromPullURL(rawURL string) string {
-	marker := "github.com/"
-	idx := strings.Index(rawURL, marker)
-	if idx < 0 {
-		return ""
-	}
-	parts := strings.Split(strings.Trim(rawURL[idx+len(marker):], "/"), "/")
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[0] + "/" + parts[1]
+	return forgehost.RepoFromURL(rawURL)
 }
 
 // pullNumber reports the pull request number encoded in a pull request URL
@@ -219,7 +213,7 @@ func submitPullRequestReview(token string, action postActionPullRequestReview, r
 func submitPullRequestReviewTo(apiBase, token string, action postActionPullRequestReview, replyText string) error {
 	endpoint := reviewTargetEndpoint(action, apiBase)
 	if endpoint == "" {
-		return fmt.Errorf("no github pull request could be derived from the post action")
+		return fmt.Errorf("no forge pull request could be derived from the post action")
 	}
 	body := composePostCommentBody(postActionGithubComment{
 		Header: action.Header,
@@ -242,8 +236,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	applyForgeHeaders(req, endpoint, token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: postGithubCommentTimeout}).Do(req)
 	if err != nil {
@@ -251,7 +244,7 @@ func submitPullRequestReviewTo(apiBase, token string, action postActionPullReque
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("github api returned status %d submitting pull request review", resp.StatusCode)
+		return fmt.Errorf("forge api returned status %d submitting pull request review", resp.StatusCode)
 	}
 	return nil
 }

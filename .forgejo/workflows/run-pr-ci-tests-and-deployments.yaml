@@ -223,6 +223,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Update PR progress comment with release details
         run: |
           set -euo pipefail
@@ -337,6 +338,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Delete previous workflow comments
         env:
           COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
@@ -799,6 +801,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Delete previous workflow comments
         if: github.event_name == 'pull_request'
         env:
@@ -1665,6 +1668,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Install Python AI process test dependencies
         if: steps.guard.outputs.should_run == 'true'
         run: |
@@ -1901,6 +1905,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Install Node.js for E2E tests
         if: steps.guard.outputs.should_run == 'true'
         run: |
@@ -2512,6 +2517,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Render test-complete progress comment
         env:
           # ci#745: thread the comment target explicitly. The sibling steps read
@@ -2644,6 +2650,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       - name: Collect failing job details
         if: steps.guard.outputs.should_run == 'true'
@@ -2746,6 +2753,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       - name: Build the synthetic CI-failure event
         env:
@@ -2831,6 +2839,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       - name: Resolve the pull request's live labels
         id: live_labels
@@ -2988,8 +2997,11 @@ jobs:
               echo "::error::Linked issue ci#${number} is ${state}; link an open leaf issue."
               exit 1
             fi
-            if jq -e '.labels[]? | select(.name == "umbrella")' >/dev/null <<<"$issue"; then
-              echo "::error::ci#${number} is an umbrella issue; link a leaf child issue."
+            # ci#1224: `tracker` is the label the umbrella issues carry now;
+            # `umbrella` is the older spelling. Both mean "closed by its own
+            # consolidation/final PR, never by a feature PR", so both block.
+            if jq -e '.labels[]? | select(.name == "umbrella" or .name == "tracker")' >/dev/null <<<"$issue"; then
+              echo "::error::ci#${number} is an umbrella/tracker issue; link a leaf child issue."
               exit 1
             fi
             echo "Linked CI issue ci#${number} is open and not an umbrella."
@@ -3347,6 +3359,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       # ci#734: unit-test the CI-failure relay so the quiet-by-default policy
       # (comments/interactions only for consolidation PRs) and the
@@ -3402,6 +3415,17 @@ jobs:
         run: |
           set -euo pipefail
           bash development/ci/scripts/ci-flows/tests/test_merge_gate_verdict.sh
+
+      # ci#1224: the ci#813 tracker-link rule checked only the *format* of the
+      # standalone `Closes` line, so a feature PR could name an umbrella tracker
+      # and mark a whole multi-PR effort complete on merge (all five ci#1207
+      # candidates did). The rule now resolves the referenced issue and refuses
+      # a `tracker`/`umbrella` one, degrading to the format-only verdict when
+      # the lookup cannot be resolved. Hermetic: a stub curl serves fixtures.
+      - name: PR Gate tracker-link label unit tests
+        run: |
+          set -euo pipefail
+          bash development/scripts/tests/test_pr_gate_tracker_link.sh
 
       # ci#740: unit-test the sandbox provider-failure classifier so the
       # "account failure (never retry)" vs "provider unreachable (transient
@@ -3627,6 +3651,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       # ci#722: the coder-sandbox readiness gate (ci#666) reported the redis
       # Deployment of the CI deployment with probe_timeout_too_low,
@@ -3831,6 +3856,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       - name: Cancel superseded CI deployment runs for this PR
         if: steps.guard.outputs.should_run == 'true' && github.server_url == 'https://github.com'
@@ -4561,6 +4587,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Print checked-out revisions
         if: steps.guard.outputs.should_run == 'true'
         run: |
@@ -4779,6 +4806,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Update progress comment after approved dispatch
         if: steps.guard.outputs.should_run == 'true'
         env:
@@ -4870,6 +4898,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Render final progress comment with AI real result
         if: steps.guard.outputs.should_run == 'true'
         env:
@@ -5702,6 +5731,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
       - name: Comment deployment approval link on merged PR
         if: steps.guard.outputs.should_run == 'true'
         env:
@@ -6625,6 +6655,7 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+          forgejo_token: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
 
       - name: Close every linked leaf issue
         # ci#1117: a failed `Profile setup` must never skip the closer, and the
@@ -6723,8 +6754,11 @@ jobs:
                 echo "::warning::Linked issue ci#${number} was not found; skipping."
                 continue
               }
-            if jq -e '.labels[]? | select(.name == "umbrella")' >/dev/null <<<"$issue"; then
-              echo "::warning::ci#${number} is an umbrella issue; not auto-closing."
+            # ci#1224: `tracker` is the current spelling of an umbrella issue;
+            # closing one from a feature PR would mark a whole multi-PR effort
+            # complete while its siblings are still open.
+            if jq -e '.labels[]? | select(.name == "umbrella" or .name == "tracker")' >/dev/null <<<"$issue"; then
+              echo "::warning::ci#${number} is an umbrella/tracker issue; not auto-closing."
               continue
             fi
             state="$(jq -r '.state' <<<"$issue")"

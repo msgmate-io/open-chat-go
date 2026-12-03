@@ -13,6 +13,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"backend/forgehost"
 )
 
 func testNetnsIdentity(uuid string) WorkspaceIdentity {
@@ -355,5 +357,36 @@ func TestNetnsPlanStringCarriesNoSecrets(t *testing.T) {
 	}
 	if !strings.Contains(rendered, plan.Namespace) {
 		t.Fatalf("plan rendering should name the namespace: %s", rendered)
+	}
+}
+
+// ci#1207: the automatic development loop drives its tickets on the self-hosted
+// forge, so a namespace plan must verify egress to that host even when the
+// deployment carries no forge configuration. Without the probe a namespace that
+// lost its route to the forge would still be reported healthy while every clone
+// and comment of the loop fails.
+func TestDefaultNetnsEgressHostsCoverTheDevelopmentForge(t *testing.T) {
+	t.Setenv("OPEN_CHAT_GIT_PROVIDER", "")
+	t.Setenv("OPEN_CHAT_GIT_API_BASE", "")
+	t.Setenv("OPEN_CHAT_GIT_WEB_BASE", "")
+
+	hosts := DefaultNetnsEgressHosts
+	found := false
+	for _, host := range hosts {
+		if strings.EqualFold(host, forgehost.DefaultForgeHost) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("default egress hosts must probe the development forge %s, got %v", forgehost.DefaultForgeHost, hosts)
+	}
+
+	plan, err := NewNetnsPlan(testNetnsIdentity("ws-forge"))
+	if err != nil {
+		t.Fatalf("NewNetnsPlan: %v", err)
+	}
+	joined := strings.Join(plan.EgressHosts, ",")
+	if !strings.Contains(joined, forgehost.DefaultForgeHost) {
+		t.Fatalf("the netns plan must verify the forge host, got %q", joined)
 	}
 }

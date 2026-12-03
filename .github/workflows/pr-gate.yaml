@@ -1,0 +1,268 @@
+name: PR Gate
+
+# ci#1212: CI moved to .forgejo/workflows, so a PR hosted on github.com no
+# longer gets any check run and its check rollup is empty. An empty rollup is
+# *unevaluable*, never green. This workflow restores exactly one named check,
+# `PR Gate`, for PRs targeting `dev`/`main` on this host.
+#
+# It is deliberately thin: the forge stays authoritative for the heavy suites
+# (deploy, sandbox-test, build, e2e, ai tests). This workflow produces TWO named
+# checks for a PR into `dev`:
+#
+#   `PR Gate`      — the ci#813 tracker-link rule (one bare anchored line, no
+#                    wrapping), the ci#1224 tracker-label rule (the linked issue
+#                    must not be a `tracker`/`umbrella` issue) and gofmt
+#                    cleanliness of the Go files the diff touches.
+#   `PR Gate / go` — the compiler arm: `go build ./...` must not fail for any
+#                    reason other than an unreachable private integration
+#                    module, the largest private-free package subset is built
+#                    for real, and the touched packages are `go test`ed when
+#                    they belong to that subset (development/scripts/pr-gate-go.sh).
+#
+# ci#1221: the compiler arm used to live inside `PR Gate` and degrade to a step
+# warning (`NOT EVALUATED`) that left the job green, so a `dev` PR could be green
+# without its diff ever being compiled. Splitting it into its own named check
+# keeps `PR Gate` usable while making the narrowing impossible to miss: a missing
+# or failing `PR Gate / go` is visible in the rollup, not just in a step summary.
+
+on:
+  pull_request:
+    branches: [dev, main]
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "PR number to (re-)evaluate — retro-trigger for PRs opened before this gate existed"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-gate-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: true
+
+env:
+  # These are the check names. `PR Gate` is also devloop.GateCheckName
+  # (backend/devloop/mergesignal.go) and the required status check on `dev`;
+  # `PR Gate / go` is the separately named compiler arm (ci#1221).
+  PR_GATE_CHECK_NAME: PR Gate
+  PR_GATE_GO_CHECK_NAME: PR Gate / go
+
+jobs:
+  pr-gate:
+    # This job name is the check name: rename it only together with
+    # devloop.GateCheckName (backend/devloop/mergesignal.go) and the `dev`
+    # branch protection entry.
+    name: PR Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Resolve pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NUMBER: ${{ github.event.pull_request.number }}
+          DISPATCH_NUMBER: ${{ inputs.pr }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          num="${EVENT_NUMBER:-${DISPATCH_NUMBER:-}}"
+          if ! printf '%s' "$num" | grep -Eq '^[0-9]+$'; then
+            echo "::error title=PR Gate::no pull request number in the event; pass one to workflow_dispatch via the 'pr' input"
+            exit 1
+          fi
+          gh api "repos/$REPO/pulls/$num" > /tmp/pr.json
+          jq -r .body /tmp/pr.json > /tmp/pr-body.txt
+          {
+            echo "number=$num"
+            echo "head_sha=$(jq -r .head.sha /tmp/pr.json)"
+            echo "base_sha=$(jq -r .base.sha /tmp/pr.json)"
+            echo "base_ref=$(jq -r .base.ref /tmp/pr.json)"
+            echo "draft=$(jq -r .draft /tmp/pr.json)"
+          } >> "$GITHUB_OUTPUT"
+          echo "PR #$num → base $(jq -r .base.ref /tmp/pr.json), head $(jq -r .head.sha /tmp/pr.json)"
+
+      - name: ci#813 tracker-link rule
+        env:
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$BASE_REF" != "dev" ]; then
+            echo "base is '$BASE_REF', not 'dev' — the ci#813 rule only applies to PRs into dev"
+            exit 0
+          fi
+          # Anchored and exact: the whole line must be the link, nothing else.
+          # A bullet, bold marker, backtick span, trailing prose or full stop
+          # makes the ci#813 gate treat the PR as unlinked.
+          if grep -Exq 'Closes msgmate-io/open-chat-go-ci#[0-9]+' /tmp/pr-body.txt; then
+            echo "linked tracker issue: $(grep -Ex 'Closes msgmate-io/open-chat-go-ci#[0-9]+' /tmp/pr-body.txt | head -1)"
+            exit 0
+          fi
+          echo "::error title=PR Gate::PR body has no standalone line 'Closes msgmate-io/open-chat-go-ci#<n>'"
+          echo "The line must stand alone on its own line — no bullet, no bold, no backticks, no trailing text."
+          echo "Lines mentioning the tracker in this body:"
+          grep -n 'open-chat-go-ci#' /tmp/pr-body.txt || echo "  (none mention open-chat-go-ci# at all)"
+          exit 1
+
+      - name: Checkout head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.head_sha }}
+          fetch-depth: 0
+
+      # ci#1224: the ci#813 rule above validates only the *format* of the
+      # standalone `Closes` line, so a feature PR could name an umbrella tracker
+      # and mark a whole multi-PR effort complete on merge (all five ci#1207
+      # candidates carried `Closes msgmate-io/open-chat-go-ci#1207`). Resolve the
+      # referenced issue and refuse a `tracker`/`umbrella` one. A tracker is
+      # closed by its own consolidation/final PR, never by a feature PR.
+      #
+      # Fail-safe: if the lookup cannot be resolved (404, network, missing token,
+      # rate limit) the helper keeps the format-only ci#813 verdict instead of
+      # turning a GitHub API hiccup into a CI blocker.
+      #
+      # Note: msgmate-io/open-chat-go-ci is private, so this step can only
+      # resolve the issue when `secrets.BOT_TOKEN` is granted to this repo. With
+      # the default `github.token` the lookup 404s and the step degrades to
+      # format-only (it warns in the log). The authoritative enforcement of the
+      # rule is the forge-side ci#813 merge gate, which already runs with
+      # BOT_TOKEN and now blocks `tracker` as well as `umbrella`.
+      - name: ci#1224 tracker-label rule
+        env:
+          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+          PR_GATE_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$BASE_REF" != "dev" ]; then
+            echo "base is '$BASE_REF', not 'dev' — the ci#1224 rule only applies to PRs into dev"
+            exit 0
+          fi
+          # The helper lives in the PR head, so a branch started before ci#1224
+          # does not carry it yet: fall back to the base branch's copy, and to
+          # the format-only verdict if neither is available.
+          helper=development/scripts/pr-gate-tracker-link.sh
+          if [ ! -f "$helper" ]; then
+            curl -fsSL \
+              -H "Authorization: Bearer ${PR_GATE_TOKEN}" \
+              -H "Accept: application/vnd.github.raw" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/${helper}?ref=${BASE_REF}" \
+              > "$helper" || {
+                echo "::warning title=PR Gate::ci#1224 helper not found in the PR head or on '$BASE_REF'; keeping the format-only ci#813 verdict"
+                exit 0
+              }
+          fi
+          bash "$helper" /tmp/pr-body.txt
+
+      - name: Changed Go files
+        id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUM: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          # The Go module root is backend/ (no go.mod/go.work at the repo root),
+          # so the gate records module-relative paths and runs everything there.
+          gh api "repos/$REPO/pulls/$NUM/files" --paginate --jq '.[].filename' \
+            | grep -E '^backend/.*\.go$' | sed 's|^backend/||' | sort -u > /tmp/changed-go.txt || true
+          echo "count=$(( $(wc -l < /tmp/changed-go.txt) ))" >> "$GITHUB_OUTPUT"
+          sed 's/^/  /' /tmp/changed-go.txt || true
+
+      - name: gofmt (touched files)
+        if: steps.changed.outputs.count != '0'
+        run: |
+          set -euo pipefail
+          cd backend
+          mapfile -t files < /tmp/changed-go.txt
+          unformatted="$(gofmt -l "${files[@]}" || true)"
+          drift="$(gofmt -l . 2>/dev/null || true)"
+          if [ -n "$drift" ] && [ -z "$unformatted" ]; then
+            echo "::warning title=PR Gate::pre-existing gofmt drift in dev (not introduced by this PR): $(printf '%s' "$drift" | tr '\n' ' ')"
+          fi
+          if [ -n "$unformatted" ]; then
+            echo "::error title=PR Gate::gofmt required for touched files: $(printf '%s' "$unformatted" | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "gofmt clean for the $(wc -l < /tmp/changed-go.txt) touched Go file(s)"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### PR Gate"
+            echo ""
+            echo "- PR: #${{ steps.pr.outputs.number }} → base \`${{ steps.pr.outputs.base_ref }}\`, head \`${{ steps.pr.outputs.head_sha }}\`"
+            echo "- ci#813 tracker link: checked against the anchored rule (dev only)"
+            echo "- gofmt: touched Go files (${{ steps.changed.outputs.count }})"
+            echo "- compiler arm: separate check \`PR Gate / go\` (ci#1221) — this job is"
+            echo "  \`PR Gate\` = tracker link + gofmt only; consult the rollup for the rest."
+            echo ""
+            echo "The forge (\`.forgejo/workflows\`) stays authoritative for the heavy suites."
+            echo "No result from this check is *green* while it is absent: an empty rollup is unevaluable."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ci#1221: the compiler arm is its own named check so that "PR Gate is green"
+  # can never again mean "the diff was never compiled". It is not allowed to
+  # degrade to a green step: it fails when the module graph is unreproducible,
+  # and it says out loud, on every run, which packages it could not verify.
+  pr-gate-go:
+    # This job name is the check name `PR Gate / go`. It is NOT a branch
+    # protection requirement (dev requires exactly one check, `PR Gate`), so
+    # renaming it only needs devloop's expectations revisited when it becomes one.
+    name: PR Gate / go
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Resolve pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NUMBER: ${{ github.event.pull_request.number }}
+          DISPATCH_NUMBER: ${{ inputs.pr }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          num="${EVENT_NUMBER:-${DISPATCH_NUMBER:-}}"
+          if ! printf '%s' "$num" | grep -Eq '^[0-9]+$'; then
+            echo "::error title=PR Gate / go::no pull request number in the event; pass one to workflow_dispatch via the 'pr' input"
+            exit 1
+          fi
+          gh api "repos/$REPO/pulls/$num" > /tmp/pr.json
+          echo "number=$num" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$(jq -r .head.sha /tmp/pr.json)" >> "$GITHUB_OUTPUT"
+          echo "base_ref=$(jq -r .base.ref /tmp/pr.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.head_sha }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          # Module root is backend/ (no go.mod/go.work at the repo root).
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Changed Go files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUM: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/pulls/$NUM/files" --paginate --jq '.[].filename' \
+            | grep -E '^backend/.*\.go$' | sort -u > /tmp/changed-go.txt || true
+          echo "touched Go files: $(wc -l < /tmp/changed-go.txt)"
+          sed 's/^/  /' /tmp/changed-go.txt || true
+
+      - name: Build and test backend
+        # No `continue-on-error`: a red here is a red check.
+        env:
+          CHANGED_GO_FILES: /tmp/changed-go.txt
+        run: bash development/scripts/pr-gate-go.sh
