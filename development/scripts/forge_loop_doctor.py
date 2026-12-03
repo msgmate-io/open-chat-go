@@ -20,10 +20,17 @@ Usage:
 
 Env:
     FORGE_BASE_URL   forge web root                (default https://git.msgmate.io)
-    FORGE_OWNER      owner/org holding the repos   (default open-chat)
+    FORGE_OWNER      owner/org of the code repo    (default open-chat)
+    CI_OWNER         owner/org of the ticket tracker (default msgmate-io)
     FORGE_TOKEN      optional API token; without it only public reads are done
     CI_REPO          ticket tracker repository     (default open-chat-go-ci)
     CODE_REPO        code repository               (default open-chat-go)
+
+The tracker and the code repo do not necessarily live in the same namespace: the
+ci.msgmate.io tickets are at `msgmate-io/open-chat-go-ci` (private) while the code
+is mirrored at `open-chat/open-chat-go` (public). An anonymous 404 on the tracker
+is therefore reported as "possibly private, set FORGE_TOKEN" instead of a bare
+"missing", so a run is never blocked by a misleading diagnosis.
 
 Exit codes: 0 = loop usable, 1 = loop blocked (report says why and what to do).
 """
@@ -59,7 +66,14 @@ def probe_repo(base: str, owner: str, repo: str, token: str | None, fetch=fetch)
     out = {"repo": f"{owner}/{repo}", "exists": False, "issues_readable": False, "detail": ""}
     status, body = fetch(f"{base}/api/v1/repos/{owner}/{repo}", token)
     if status != 200:
-        out["detail"] = f"repo lookup returned HTTP {status or 'no response'}"
+        out["status"] = status
+        if status in (401, 404, 403) and not token:
+            # Forgejo answers 404 for a private repository it cannot show to an
+            # anonymous caller, so "not visible" must not be reported as "gone".
+            out["detail"] = f"repo lookup returned HTTP {status} without a token (private or missing)"
+            out["needs_token"] = True
+        else:
+            out["detail"] = f"repo lookup returned HTTP {status or 'no response'}"
         return out
     try:
         meta = json.loads(body)
@@ -77,9 +91,25 @@ def probe_repo(base: str, owner: str, repo: str, token: str | None, fetch=fetch)
     return out
 
 
-def verdict(base: str, owner: str, ci_repo: str, code_repo: str, token: str | None, fetch=fetch) -> dict:
+def verdict(
+    base: str,
+    owner: str,
+    ci_repo: str,
+    code_repo: str,
+    token: str | None,
+    fetch=fetch,
+    ci_owner: str | None = None,
+) -> dict:
     """The whole preflight: forge reachable, code repo present, tracker readable."""
-    report = {"forge": base, "owner": owner, "tracker": f"{owner}/{ci_repo}", "usable": False, "blockers": [], "checks": []}
+    ci_owner = ci_owner or owner
+    report = {
+        "forge": base,
+        "owner": owner,
+        "tracker": f"{ci_owner}/{ci_repo}",
+        "usable": False,
+        "blockers": [],
+        "checks": [],
+    }
 
     status, body = fetch(f"{base}/api/v1/version", token)
     report["checks"].append({"name": "forge-reachable", "ok": status == 200, "detail": f"HTTP {status or 'no response'}"})
@@ -95,18 +125,28 @@ def verdict(base: str, owner: str, ci_repo: str, code_repo: str, token: str | No
     if not code["exists"]:
         report["blockers"].append(f"code repository {owner}/{code_repo} does not exist on the forge")
 
-    tracker = probe_repo(base, owner, ci_repo, token, fetch)
+    tracker = probe_repo(base, ci_owner, ci_repo, token, fetch)
     report["checks"].append(
-        {"name": "issue-tracker", "ok": tracker["exists"] and tracker["issues_readable"], "detail": tracker["detail"] or f"{tracker['repo']} issues readable"}
+        {
+            "name": "issue-tracker",
+            "ok": tracker["exists"] and tracker["issues_readable"],
+            "detail": tracker["detail"] or f"{tracker['repo']} issues readable",
+        }
     )
     if not tracker["exists"]:
-        report["blockers"].append(
-            f"the ticket tracker {owner}/{ci_repo} has no repository on the forge, so no agent can read or "
-            "close a ticket there; mirror or create it before pointing the loop at the forge"
-        )
+        if tracker.get("needs_token"):
+            report["blockers"].append(
+                f"the ticket tracker {ci_owner}/{ci_repo} is not visible anonymously on the forge; it is private, "
+                "so the loop needs FORGE_TOKEN (or a mirror of the tracker) before an agent can read a ticket there"
+            )
+        else:
+            report["blockers"].append(
+                f"the ticket tracker {ci_owner}/{ci_repo} has no repository on the forge, so no agent can read or "
+                "close a ticket there; mirror or create it before pointing the loop at the forge"
+            )
     elif not tracker["issues_readable"]:
         report["blockers"].append(
-            f"{owner}/{ci_repo} exists but its issue API is not readable; issues are likely disabled or the token lacks scope"
+            f"{ci_owner}/{ci_repo} exists but its issue API is not readable; issues are likely disabled or the token lacks scope"
         )
 
     report["usable"] = not report["blockers"]
@@ -136,6 +176,7 @@ def main(argv: list[str]) -> int:
         os.environ.get("CI_REPO", "open-chat-go-ci"),
         os.environ.get("CODE_REPO", "open-chat-go"),
         token,
+        ci_owner=os.environ.get("CI_OWNER", "msgmate-io"),
     )
     if "--json" in argv:
         print(json.dumps(report, indent=2, sort_keys=True))

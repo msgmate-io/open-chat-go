@@ -385,11 +385,20 @@ python3 development/scripts/forge_loop_doctor.py          # or --json
 
 - Exit `0` means the forge API answers, the code repo is there, and the tracker's
   repository **and** issue API are readable — the loop can read and close tickets.
-- Exit `1` lists the BLOCKERs. The common one today: the forge has no
-  `open-chat-go-ci` repository, so an agent can clone code but cannot read or
-  close a single ticket. Report that as the blocker; do **not** silently work from
-  a mirror that no longer feeds the loop, and do not treat a code-only forge as a
-  working dev loop.
-- The doctor reads nothing but public API metadata; it needs no token and never
-  prints one. Behaviour is pinned by `development/scripts/tests/test_forge_loop_doctor.py`
+- Exit `1` lists the BLOCKERs. The tracker and the code repo do not have to share a
+  namespace: the tickets live in `msgmate-io/open-chat-go-ci` (private) while the
+  code is mirrored in `open-chat/open-chat-go` (public). Point the doctor at each
+  with `FORGE_OWNER` (code), `CI_OWNER` (tracker, default `msgmate-io`), `CI_REPO`,
+  `CODE_REPO` and `FORGE_BASE_URL`.
+- A tracker that is only a *private* repository answers the anonymous API with
+  HTTP 404, exactly like a missing one. The doctor separates the two: without a
+  token a 404 is reported as "not visible anonymously, set `FORGE_TOKEN`", not as
+  "the repository does not exist". Supply `FORGE_TOKEN` (never echoed, never
+  printed) when the run must read private tracker tickets.
+- If the tracker repository really is absent from the forge, an agent can clone
+  code but cannot read or close a single ticket. Report that as the blocker; do
+  **not** silently work from a mirror that no longer feeds the loop, and do not
+  treat a code-only forge as a working dev loop.
+- The doctor reads nothing but public API metadata (plus an optional token); it
+  never prints one. Behaviour is pinned by `development/scripts/tests/test_forge_loop_doctor.py`
   (hermetic, no network).

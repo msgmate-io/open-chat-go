@@ -74,16 +74,40 @@ class ForgeLoopDoctorTest(unittest.TestCase):
         self.assertTrue(any(url.endswith("/issues?state=open&limit=1&type=issues") for url in fake.seen))
 
     def test_missing_tracker_repo_blocks_and_names_the_repo(self):
+        # with a token the forge can answer truthfully, so a 404 means "gone"
         fake = FakeForge({"open-chat/open-chat-go": 200, "open-chat/open-chat-go-ci": 404})
-        report = self.doctor.verdict("https://forge.example", "open-chat", "open-chat-go-ci", "open-chat-go", None, fetch=fake)
+        report = self.doctor.verdict("https://forge.example", "open-chat", "open-chat-go-ci", "open-chat-go", "t0ken", fetch=fake)
         self.assertFalse(report["usable"])
         self.assertEqual(len(report["blockers"]), 1, report["blockers"])
         self.assertIn("open-chat/open-chat-go-ci", report["blockers"][0])
+        self.assertIn("no repository on the forge", report["blockers"][0])
         tracker = [check for check in report["checks"] if check["name"] == "issue-tracker"][0]
         self.assertFalse(tracker["ok"])
         rendered = self.doctor.render(report)
         self.assertIn("BLOCKED", rendered)
         self.assertIn("open-chat/open-chat-go-ci", rendered)
+
+    def test_anonymous_404_on_tracker_is_reported_as_private(self):
+        # Forgejo hides private repos from anonymous callers behind a 404; the
+        # doctor must say "set FORGE_TOKEN", not "the repo does not exist".
+        fake = FakeForge({"open-chat/open-chat-go": 200, "msgmate-io/open-chat-go-ci": 404})
+        report = self.doctor.verdict(
+            "https://forge.example", "open-chat", "open-chat-go-ci", "open-chat-go", None, fetch=fake, ci_owner="msgmate-io"
+        )
+        self.assertFalse(report["usable"])
+        self.assertEqual(report["tracker"], "msgmate-io/open-chat-go-ci")
+        self.assertEqual(len(report["blockers"]), 1, report["blockers"])
+        self.assertIn("FORGE_TOKEN", report["blockers"][0])
+        self.assertNotIn("has no repository", report["blockers"][0])
+
+    def test_tracker_and_code_repo_may_live_in_different_namespaces(self):
+        fake = FakeForge({"open-chat/open-chat-go": 200, "msgmate-io/open-chat-go-ci": 200})
+        report = self.doctor.verdict(
+            "https://forge.example", "open-chat", "open-chat-go-ci", "open-chat-go", "t0ken", fetch=fake, ci_owner="msgmate-io"
+        )
+        self.assertTrue(report["usable"], report["blockers"])
+        self.assertEqual(report["tracker"], "msgmate-io/open-chat-go-ci")
+        self.assertTrue(any("/api/v1/repos/msgmate-io/open-chat-go-ci/issues" in url for url in fake.seen))
 
     def test_unreachable_forge_blocks_without_crashing(self):
         def dead(url, token=None, timeout=15.0):
