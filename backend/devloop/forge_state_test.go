@@ -112,3 +112,43 @@ func TestForgeRequiredCheckMissing(t *testing.T) {
 		t.Fatalf("reading = %q, want %q", got, RollupGateCheckMissing)
 	}
 }
+
+// The adapter that turns the forge API payload into evidence has to enforce the
+// same preconditions the loop relies on: not a draft, base is the integration
+// trunk, and one conclusion per context (the newest, since the forge lists
+// statuses newest first).
+func TestForgeMergeStateFromPull(t *testing.T) {
+	sig := SignalFor("https://git.msgmate.io/open-chat/open-chat-go.git")
+	statuses := []ForgeStatus{
+		{Context: "PR Gate", Status: "success"},
+		{Context: "PR Gate", Status: "failure"}, // older attempt, must be ignored
+		{Context: "", Status: "success"},        // unusable, must be dropped
+	}
+
+	state := ForgeMergeStateFromPull(true, false, IntegrationTrunk, statuses)
+	if !state.Mergeable {
+		t.Fatal("a non-draft PR against dev with mergeable=true must be mergeable")
+	}
+	if len(state.Checks) != 1 || state.Checks["PR Gate"] != "success" {
+		t.Fatalf("checks = %v, want the newest conclusion per context", state.Checks)
+	}
+	if got := sig.ReadForgeState(state); got != RollupGreen {
+		t.Fatalf("reading = %q, want %q", got, RollupGreen)
+	}
+
+	for _, blocked := range []struct {
+		name      string
+		mergeable bool
+		draft     bool
+		base      string
+	}{
+		{"conflict", false, false, IntegrationTrunk},
+		{"draft", true, true, IntegrationTrunk},
+		{"wrong base", true, false, "main"},
+	} {
+		state := ForgeMergeStateFromPull(blocked.mergeable, blocked.draft, blocked.base, statuses)
+		if got := sig.ReadForgeState(state); got != RollupForgeBlocked {
+			t.Fatalf("%s: reading = %q, want %q", blocked.name, got, RollupForgeBlocked)
+		}
+	}
+}

@@ -77,3 +77,41 @@ func (s MergeSignal) MergeableOnForge(state ForgeMergeState) (bool, RollupReadin
 	reading := s.ReadForgeState(state)
 	return reading == RollupGreen, reading
 }
+
+// ForgeStatus is one check/status the forge attached to a head commit, as the
+// forge API reports it (statuses: {context, status}).
+type ForgeStatus struct {
+	Context string
+	Status  string
+}
+
+// IntegrationTrunk is the base a pull request has to target. A forge PR against
+// any other base is never mergeable by the loop, whatever its checks say.
+const IntegrationTrunk = "dev"
+
+// ForgeMergeStateFromPull assembles the evidence from what the forge API returns
+// for a pull request, so the fetch path does not re-derive the rules:
+//   - the forge's `mergeable` verdict, plus "not a draft" and "base is dev";
+//   - the head commit's statuses, mapped to their conclusions.
+//
+// A draft or a wrong base yields Mergeable=false, i.e. RollupForgeBlocked — the
+// same treatment as a conflict, because in every one of those cases the loop
+// must not merge. The forge returns statuses newest first, so when a context
+// appears more than once the first (most recent) one wins: a re-run that fixed a
+// failure has to be able to turn the PR green.
+func ForgeMergeStateFromPull(mergeable, draft bool, base string, statuses []ForgeStatus) ForgeMergeState {
+	state := ForgeMergeState{
+		Mergeable: mergeable && !draft && base == IntegrationTrunk,
+		Checks:    make(map[string]string, len(statuses)),
+	}
+	for _, status := range statuses {
+		if status.Context == "" {
+			continue
+		}
+		if _, seen := state.Checks[status.Context]; seen {
+			continue
+		}
+		state.Checks[status.Context] = status.Status
+	}
+	return state
+}
