@@ -68,6 +68,10 @@ jobs:
       - name: Materialize core-only workspace
         run: |
           set -euo pipefail
+          # ci#1207: even `core-only` clones the `community_coder` integration
+          # from git.msgmate.io, so install the Forgejo credential rewrite the
+          # same way the reusable workflows do before syncing.
+          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
           .venv/bin/openchat-integrations sync --frozen --profile core-only
           .venv/bin/openchat-integrations resolve --profile core-only
           echo "GOWORK=$PWD/backend/go.work" >> "$GITHUB_ENV"
