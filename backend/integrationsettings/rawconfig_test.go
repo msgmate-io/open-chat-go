@@ -260,3 +260,84 @@ func TestBuildRuntimeConfigDocument(t *testing.T) {
 		t.Fatalf("expected alias token in integrations, got %#v", demo)
 	}
 }
+
+// ci#1208: the `providers:` block registers custom model providers up front.
+func TestValidateConfigDocumentProviders(t *testing.T) {
+	defs := []integrationinterface.Definition{rawConfigDefinition()}
+
+	if errs := ValidateConfigDocument(map[string]interface{}{
+		"providers": map[string]interface{}{
+			"custom1": map[string]interface{}{
+				"api_key":       "sk-custom",
+				"base_url":      "https://custom1.internal/v1",
+				"requires_host": true,
+			},
+		},
+	}, defs); len(errs) != 0 {
+		t.Fatalf("expected providers block to validate, got %v", errs)
+	}
+
+	cases := []struct {
+		name string
+		root map[string]interface{}
+		want string
+	}{
+		{"not a mapping", map[string]interface{}{"providers": "nope"}, "providers must be a mapping"},
+		{"entry not a mapping", map[string]interface{}{"providers": map[string]interface{}{"custom1": "nope"}}, "providers.custom1 must be a mapping"},
+		{"unknown field", map[string]interface{}{"providers": map[string]interface{}{"custom1": map[string]interface{}{"nope": "y"}}}, "unknown provider field"},
+		{"bad field type", map[string]interface{}{"providers": map[string]interface{}{"custom1": map[string]interface{}{"base_url": []interface{}{"x"}}}}, "must be a string or boolean"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := ValidateConfigDocument(tc.root, defs)
+			found := false
+			for _, err := range errs {
+				if strings.Contains(err, tc.want) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("expected error containing %q, got %v", tc.want, errs)
+			}
+		})
+	}
+}
+
+// ci#1208: inline custom provider keys never leave the server through the
+// settings API and are restored on save.
+func TestProviderAPIKeyRedactAndRestore(t *testing.T) {
+	def := rawConfigDefinition()
+	values := map[string]runtimecfg.Value{}
+	root := map[string]interface{}{
+		"providers": map[string]interface{}{
+			"custom1": map[string]interface{}{"api_key": "sk-custom", "base_url": "https://custom1.internal/v1"},
+		},
+	}
+
+	redacted := RedactConfig(root, values, []integrationinterface.Definition{def})
+	section := redacted["providers"].(map[string]interface{})["custom1"].(map[string]interface{})
+	if section["api_key"] != RedactedValue {
+		t.Fatalf("expected provider api_key to be redacted, got %v", section["api_key"])
+	}
+	if section["base_url"] != "https://custom1.internal/v1" {
+		t.Fatalf("expected base_url to be preserved, got %v", section["base_url"])
+	}
+
+	restored := RestoreRedactedConfig(root, redacted, values, []integrationinterface.Definition{def})
+	section = restored["providers"].(map[string]interface{})["custom1"].(map[string]interface{})
+	if section["api_key"] != "sk-custom" {
+		t.Fatalf("expected provider api_key to be restored, got %v", section["api_key"])
+	}
+
+	// A sentinel without an original key drops the field instead of persisting
+	// the sentinel.
+	dropped := RestoreRedactedConfig(map[string]interface{}{}, map[string]interface{}{
+		"providers": map[string]interface{}{
+			"custom2": map[string]interface{}{"api_key": RedactedValue},
+		},
+	}, values, []integrationinterface.Definition{def})
+	section = dropped["providers"].(map[string]interface{})["custom2"].(map[string]interface{})
+	if _, exists := section["api_key"]; exists {
+		t.Fatalf("expected sentinel api_key to be dropped, got %v", section["api_key"])
+	}
+}
