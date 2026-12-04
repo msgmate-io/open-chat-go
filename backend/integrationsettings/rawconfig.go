@@ -166,6 +166,8 @@ func RedactConfig(root map[string]interface{}, values map[string]runtimecfg.Valu
 		}
 	}
 
+	redactProviderAPIKeys(out)
+
 	return out
 }
 
@@ -214,6 +216,8 @@ func RestoreRedactedConfig(original, incoming map[string]interface{}, values map
 		}
 	}
 
+	restoreProviderAPIKeys(original, out)
+
 	return out
 }
 
@@ -225,13 +229,13 @@ func ValidateConfigDocument(root map[string]interface{}, defs []integrationinter
 
 	for key := range root {
 		switch key {
-		case "env", "integrations", "bootstrap", "anchors":
+		case "env", "integrations", "bootstrap", "anchors", "providers":
 		default:
-			errs = append(errs, fmt.Sprintf("unknown top-level key %q (allowed: env, integrations, bootstrap, anchors)", key))
+			errs = append(errs, fmt.Sprintf("unknown top-level key %q (allowed: env, integrations, bootstrap, anchors, providers)", key))
 		}
 	}
 
-	for _, section := range []string{"env", "integrations", "bootstrap"} {
+	for _, section := range []string{"env", "integrations", "bootstrap", "providers"} {
 		raw, ok := root[section]
 		if !ok || raw == nil {
 			continue
@@ -248,6 +252,7 @@ func ValidateConfigDocument(root map[string]interface{}, defs []integrationinter
 
 	integrationsRaw, ok := root["integrations"].(map[string]interface{})
 	if !ok {
+		errs = append(errs, validateProviderDeclarations(root)...)
 		return errs
 	}
 	for name, sectionRaw := range integrationsRaw {
@@ -274,7 +279,119 @@ func ValidateConfigDocument(root map[string]interface{}, defs []integrationinter
 		}
 	}
 
+	errs = append(errs, validateProviderDeclarations(root)...)
+
 	return errs
+}
+
+// providerDeclarationKeys are the keys accepted inside one `providers.<name>`
+// entry (ci#1208).
+var providerDeclarationKeys = map[string]bool{
+	"host":          true,
+	"api_key":       true,
+	"api_key_env":   true,
+	"default_model": true,
+	"aliases":       true,
+}
+
+// validateProviderDeclarations checks the shape of the config `providers:`
+// block. A provider entry only ever references a credential (or carries a
+// `$tvault` reference); the value itself is never logged here.
+func validateProviderDeclarations(root map[string]interface{}) []string {
+	raw, ok := root["providers"]
+	if !ok || raw == nil {
+		return nil
+	}
+	providers, ok := raw.(map[string]interface{})
+	if !ok {
+		return nil // already reported as "must be a mapping"
+	}
+	errs := []string{}
+	for name, entryRaw := range providers {
+		entry, ok := entryRaw.(map[string]interface{})
+		if !ok {
+			errs = append(errs, fmt.Sprintf("providers.%s must be a mapping", name))
+			continue
+		}
+		for key := range entry {
+			if !providerDeclarationKeys[key] {
+				errs = append(errs, fmt.Sprintf("providers.%s.%s is not a known provider key (allowed: api_key, api_key_env, aliases, default_model, host)", name, key))
+			}
+		}
+		if host, ok := entry["host"]; ok {
+			hostStr, isString := host.(string)
+			if !isString || strings.TrimSpace(hostStr) == "" {
+				errs = append(errs, fmt.Sprintf("providers.%s.host must be a non-empty string", name))
+			}
+		}
+		for _, key := range []string{"api_key_env", "default_model"} {
+			if value, ok := entry[key]; ok {
+				if str, isString := value.(string); !isString || strings.TrimSpace(str) == "" {
+					errs = append(errs, fmt.Sprintf("providers.%s.%s must be a non-empty string", name, key))
+				}
+			}
+		}
+		if aliases, ok := entry["aliases"]; ok {
+			list, isList := aliases.([]interface{})
+			if !isList {
+				errs = append(errs, fmt.Sprintf("providers.%s.aliases must be a list of strings", name))
+				continue
+			}
+			for _, alias := range list {
+				if str, isString := alias.(string); !isString || strings.TrimSpace(str) == "" {
+					errs = append(errs, fmt.Sprintf("providers.%s.aliases entries must be non-empty strings", name))
+					break
+				}
+			}
+		}
+	}
+	sort.Strings(errs)
+	return errs
+}
+
+// redactProviderAPIKeys masks `providers.<name>.api_key` in a raw config
+// document. The admin settings API must never echo a declared credential.
+func redactProviderAPIKeys(doc map[string]interface{}) {
+	providers, ok := doc["providers"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	for _, entryRaw := range providers {
+		entry, ok := entryRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if _, ok := entry["api_key"]; ok {
+			entry["api_key"] = RedactedValue
+		}
+	}
+}
+
+// restoreProviderAPIKeys carries a previously saved `providers.<name>.api_key`
+// back when the incoming document echoes the redacted sentinel, so saving the
+// admin settings form never wipes a declared credential.
+func restoreProviderAPIKeys(original, out map[string]interface{}) {
+	providers, ok := out["providers"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	originalProviders, _ := original["providers"].(map[string]interface{})
+	for name, entryRaw := range providers {
+		entry, ok := entryRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		value, present := entry["api_key"]
+		if !present || value != RedactedValue {
+			continue
+		}
+		originalEntry, _ := originalProviders[name].(map[string]interface{})
+		if originalValue, ok := originalEntry["api_key"]; ok {
+			entry["api_key"] = originalValue
+		} else {
+			delete(entry, "api_key")
+		}
+	}
 }
 
 // sensitiveLocations returns the sensitive env keys and (per integration) the

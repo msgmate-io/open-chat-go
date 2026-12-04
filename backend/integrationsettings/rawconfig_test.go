@@ -69,6 +69,47 @@ func TestRedactAndRestoreRoundTrip(t *testing.T) {
 	}
 }
 
+func TestProviderAPIKeyRedactedAndRestored(t *testing.T) {
+	def := rawConfigDefinition()
+	original := map[string]interface{}{
+		"providers": map[string]interface{}{
+			"custom1": map[string]interface{}{"host": "https://c1.example.com/v1", "api_key": "sk-c1"},
+		},
+	}
+
+	redacted := RedactConfig(original, nil, []integrationinterface.Definition{def})
+	entry := redacted["providers"].(map[string]interface{})["custom1"].(map[string]interface{})
+	if entry["api_key"] != RedactedValue {
+		t.Fatalf("providers api_key must be redacted, got %#v", entry["api_key"])
+	}
+	if entry["host"] != "https://c1.example.com/v1" {
+		t.Fatalf("providers host must be preserved, got %#v", entry["host"])
+	}
+
+	incoming := map[string]interface{}{
+		"providers": map[string]interface{}{
+			"custom1": map[string]interface{}{"host": "https://c1.example.com/v1", "api_key": RedactedValue},
+		},
+	}
+	restored := RestoreRedactedConfig(original, incoming, nil, []integrationinterface.Definition{def})
+	restoredEntry := restored["providers"].(map[string]interface{})["custom1"].(map[string]interface{})
+	if restoredEntry["api_key"] != "sk-c1" {
+		t.Fatalf("expected the declared provider credential to be restored, got %#v", restoredEntry["api_key"])
+	}
+
+	// Without an original value the redacted key is dropped, not persisted.
+	dropIncoming := map[string]interface{}{
+		"providers": map[string]interface{}{
+			"custom1": map[string]interface{}{"host": "https://c1.example.com/v1", "api_key": RedactedValue},
+		},
+	}
+	restored = RestoreRedactedConfig(map[string]interface{}{}, dropIncoming, nil, []integrationinterface.Definition{def})
+	restoredEntry = restored["providers"].(map[string]interface{})["custom1"].(map[string]interface{})
+	if _, ok := restoredEntry["api_key"]; ok {
+		t.Fatalf("a redacted api_key without an original must be dropped, got %#v", restoredEntry)
+	}
+}
+
 func TestRestoreRedactedDropsMissingOriginal(t *testing.T) {
 	def := rawConfigDefinition()
 	values := map[string]runtimecfg.Value{
@@ -97,8 +138,34 @@ func TestValidateConfigDocument(t *testing.T) {
 		"env":          map[string]interface{}{"OCI_DEMO_HOST": "h"},
 		"integrations": map[string]interface{}{"demo": map[string]interface{}{"token": "t", "host": "h"}},
 		"bootstrap":    map[string]interface{}{"git": map[string]interface{}{}},
+		"providers": map[string]interface{}{
+			"custom1": map[string]interface{}{"host": "https://c1.example.com/v1", "api_key": "sk-c1", "aliases": []interface{}{"legacy1"}},
+			"custom2": map[string]interface{}{"host": "https://c2.example.com/v1", "api_key_env": "CUSTOM2_TOKEN", "default_model": "m"},
+		},
 	}, defs); len(errs) != 0 {
-		t.Fatalf("expected valid document, got %v", errs)
+		t.Fatalf("expected valid document with a providers block, got %v", errs)
+	}
+
+	providersCases := []struct {
+		name    string
+		section map[string]interface{}
+		want    string
+	}{
+		{"unknown provider key", map[string]interface{}{"custom1": map[string]interface{}{"host": "h", "token": "t"}}, "is not a known provider key"},
+		{"provider not mapping", map[string]interface{}{"custom1": "nope"}, "must be a mapping"},
+		{"empty host", map[string]interface{}{"custom1": map[string]interface{}{"host": "  "}}, "host must be a non-empty string"},
+		{"bad aliases", map[string]interface{}{"custom1": map[string]interface{}{"host": "h", "aliases": "legacy"}}, "aliases must be a list of strings"},
+	}
+	for _, tc := range providersCases {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := ValidateConfigDocument(map[string]interface{}{"providers": tc.section}, defs)
+			if len(errs) == 0 {
+				t.Fatalf("expected a validation error containing %q", tc.want)
+			}
+			if !strings.Contains(strings.Join(errs, "\n"), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, errs)
+			}
+		})
 	}
 
 	cases := []struct {
