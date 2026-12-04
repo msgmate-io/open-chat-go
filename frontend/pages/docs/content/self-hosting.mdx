@@ -190,6 +190,34 @@ MSGMATE_CLUSTER_API_KEY
 Sensitive values are treated as secrets by the bootstrap tooling; provide them
 through your orchestrator's secret store rather than committing them.
 
+### Custom providers
+
+Any `<NAME>_API_KEY` variable registers a provider `<name>` (ci#1208), so no code
+change is needed to add a backend:
+
+```
+CUSTOM1_API_KEY=...
+CUSTOM1_API_HOST=https://custom1.internal/v1   # optional, overrides the endpoint
+```
+
+The same registrations can be declared up front in the config file, which is the
+place to pin a default base URL, rename the key variable or repoint a built-in
+provider (for example `openai`) at a self-hosted gateway:
+
+```yaml
+providers:
+  custom1:
+    api_key_env: CUSTOM1_API_KEY        # default: <NAME>_API_KEY
+    api_host_env: CUSTOM1_API_HOST      # default: <NAME>_API_HOST
+    base_url: https://custom1.internal/v1
+    requires_host: true                 # error instead of a localai fallback
+  openai:
+    base_url: https://openai-gateway.internal/v1
+```
+
+Every field is optional, and config entries win over the built-ins of the same
+name. Prefer `api_key_env` (or your secret store) over an inline `api_key`.
+
 ## Bootstrap configuration
 
 In addition to flags, the server can be configured through `open-chat.json`
