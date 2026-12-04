@@ -190,6 +190,43 @@ MSGMATE_CLUSTER_API_KEY
 Sensitive values are treated as secrets by the bootstrap tooling; provide them
 through your orchestrator's secret store rather than committing them.
 
+### Custom providers
+
+The built-in provider list is not closed: any provider can be registered on top
+of it (`backend/providerregistry`), either from the environment or up front in
+the open-chat config. Custom registrations are resolved **before** the built-ins,
+so a deployment can add a provider - or point an existing built-in name at its
+own gateway - without a core change.
+
+From the environment, the contract is uniform:
+
+```
+CUSTOM1_API_KEY=...            # credential
+CUSTOM1_API_HOST=https://example.internal/v1   # OpenAI-compatible base URL
+```
+
+Any `<NAME>_API_KEY` (optionally with `<NAME>_API_HOST`) whose name is not a
+built-in registers a provider called `<name>`; a `<NAME>_API_HOST` alone is
+enough as well. The same providers can be declared in the config:
+
+```yaml
+providers:
+  custom1:
+    host: https://example.internal/v1
+    api_key: $tvault.providers.custom1   # resolved like any other config value
+    api_key_env: CUSTOM1_API_KEY         # optional, defaults to <NAME>_API_KEY
+    default_model: my-model              # optional
+    aliases: [custom1-legacy]            # optional
+```
+
+A config declaration renders into the very same `<NAME>_API_HOST` /
+`<NAME>_API_KEY` variables and wins over an auto-discovered registration of the
+same name. The provider registry itself never stores the credential - only the
+*name* of the env var it is read from - so a registration can be logged safely.
+A custom provider is rejected with an actionable error when a chat selects it
+but no host is configured anywhere, instead of silently falling back to an
+in-cluster endpoint.
+
 ## Bootstrap configuration
 
 In addition to flags, the server can be configured through `open-chat.json`

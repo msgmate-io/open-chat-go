@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"backend/providerregistry"
 	"backend/runtimecfg"
 
 	"github.com/msgmate-io/go-integration-interface/integrationinterface"
@@ -99,12 +100,27 @@ func CoreDefinition() integrationinterface.Definition {
 	}
 	sort.Strings(keys)
 
+	// Custom model providers registered upfront (open-chat.yaml `providers:`)
+	// or discovered from `<NAME>_API_KEY` / `<NAME>_API_HOST` are described by
+	// the provider registry, so their env vars show up in the admin settings
+	// view exactly like the builtin ones instead of as unknown keys.
+	providerregistry.EnsureLoadedFromEnv()
+	describeEnvKey := func(key string) string {
+		if description := coreEnvDescriptions[key]; description != "" {
+			return description
+		}
+		if description, ok := providerregistry.DescribeEnvKey(key); ok {
+			return description
+		}
+		return ""
+	}
+
 	envVars := make([]integrationinterface.RuntimeEnvVar, 0, len(keys)+len(coreBootstrapSections))
 	for _, key := range keys {
 		envVars = append(envVars, integrationinterface.RuntimeEnvVar{
 			Key:         key,
 			Sensitive:   values[key].Sensitive,
-			Description: coreEnvDescriptions[key],
+			Description: describeEnvKey(key),
 		})
 	}
 
