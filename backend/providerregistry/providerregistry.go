@@ -171,6 +171,24 @@ func (r *Registry) Names() []string {
 	return names
 }
 
+// CustomProviders returns the providers registered by the deployment (through
+// `<NAME>_API_KEY` environment variables or the open-chat config `providers:`
+// block) in name order. Callers use it to mirror, document or validate the
+// configuration of custom providers without knowing their names up front.
+func (r *Registry) CustomProviders() []Provider {
+	r.ensureEnvDiscovery()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]Provider, 0, len(r.providers))
+	for _, provider := range r.providers {
+		if provider.Custom {
+			out = append(out, provider)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
 // APIKeyEnv returns the environment variable that carries the provider API key
 // and whether the provider is registered at all.
 func (r *Registry) APIKeyEnv(name string) (string, bool) {
