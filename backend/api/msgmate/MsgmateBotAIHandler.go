@@ -108,6 +108,16 @@ func resolveChatProviderEndpoint(backend, endpoint string) (string, error) {
 	return resolved, nil
 }
 
+// resolveChatProviderAPIKey resolves the API key used to authenticate a chat
+// turn. Custom providers registered through providerregistry (the open-chat.yaml
+// `providers:` block or `<NAME>_API_KEY` style env vars) resolve their own key
+// through the same abstraction as the built-in providers (ci#1208). The key
+// stored in the model config remains the lowest-priority fallback, so existing
+// deployments keep working unchanged.
+func resolveChatProviderAPIKey(backend, configured string) string {
+	return providerregistry.Default().ResolveAPIKey(backend, configured)
+}
+
 func buildConfirmableActionFromToolCall(toolCall map[string]interface{}) map[string]interface{} {
 	confirmation, ok := toolCall["confirmation"].(map[string]interface{})
 	if !ok {
@@ -673,7 +683,11 @@ func (aih *AIHandlerImpl) GenerateResponse(ctx context.Context, message wsapi.Ne
 	// It used to be pinned at the literal default of 3 because the shared-config
 	// default merge wrote that default into every agent config and the env lever
 	// was only read when the key was absent.
-	providerAPIKey := aih.botContext.Client.GetApiKey(backend)
+	// ci#1208: the API key is resolved through providerregistry so a provider
+	// registered only in the environment (eg CUSTOM1_API_KEY) or in the
+	// open-chat.yaml `providers:` block authenticates exactly like a built-in
+	// one. The model-config key stays the lowest-priority fallback.
+	providerAPIKey := resolveChatProviderAPIKey(backend, aih.botContext.Client.GetApiKey(backend))
 	providerAdmission := ResolveProviderAdmissionConfig(configMap)
 	providerAdmissionKey := ProviderAdmissionKeyFor(backend, endpoint, providerAPIKey)
 	logging.Debugf("[provider_admission] chat=%s resolved %s for key=%s (ci#620)",
