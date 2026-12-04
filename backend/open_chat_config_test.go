@@ -434,6 +434,60 @@ func TestLoadOpenChatConfigResolvesLinkedFiles(t *testing.T) {
 	}
 }
 
+// TestLoadOpenChatConfigProvidersSection proves the strict config schema accepts
+// a `providers:` block (ci#1208) and that it renders into the same
+// `<NAME>_API_HOST` / `<NAME>_API_KEY` env contract a plain env-only custom
+// provider uses, without leaking the credential into the registry.
+func TestLoadOpenChatConfigProvidersSection(t *testing.T) {
+	raw := []byte(`{
+		"providers": {
+			"custom1": {"host": "https://c1.example.com/v1", "api_key": "sk-c1", "aliases": ["legacy1"]},
+			"custom2": {"host": "https://c2.example.com/v1/", "api_key_env": "CUSTOM2_TOKEN", "default_model": "c2-model"}
+		}
+	}`)
+
+	cfg, err := loadOpenChatConfig(raw, "inline test config")
+	if err != nil {
+		t.Fatalf("loadOpenChatConfig rejected a providers block: %v", err)
+	}
+	if len(cfg.Providers) != 2 {
+		t.Fatalf("expected 2 declared providers, got %d", len(cfg.Providers))
+	}
+
+	defs, envUpdates, err := providerConfigs(cfg, nil)
+	if err != nil {
+		t.Fatalf("providerConfigs: %v", err)
+	}
+	if len(defs) != 2 {
+		t.Fatalf("expected 2 definitions, got %d", len(defs))
+	}
+	if defs["custom1"].Host != "https://c1.example.com/v1" {
+		t.Fatalf("host not normalised: %q", defs["custom1"].Host)
+	}
+	if got := envUpdates["CUSTOM1_API_HOST"]; got != "https://c1.example.com/v1" {
+		t.Fatalf("config host did not render into CUSTOM1_API_HOST: %q", got)
+	}
+	if got := envUpdates["CUSTOM1_API_KEY"]; got != "sk-c1" {
+		t.Fatalf("config api_key did not render into CUSTOM1_API_KEY")
+	}
+	if _, exists := envUpdates["CUSTOM2_TOKEN"]; exists {
+		t.Fatalf("declaring api_key_env must not emit a credential value")
+	}
+	if got := envUpdates["CUSTOM2_API_HOST"]; got != "https://c2.example.com/v1" {
+		t.Fatalf("trailing slash not trimmed: %q", got)
+	}
+
+	// An invalid declaration fails the boot with a named error.
+	badRaw := []byte(`{"providers": {"bad name!": {"host": "https://x.example.com"}}}`)
+	badCfg, err := loadOpenChatConfig(badRaw, "inline test config")
+	if err != nil {
+		t.Fatalf("loadOpenChatConfig rejected the document before validation: %v", err)
+	}
+	if _, _, err := providerConfigs(badCfg, nil); err == nil {
+		t.Fatalf("expected an invalid provider name to be rejected")
+	}
+}
+
 // TestLoadOpenChatConfigLinkedFileJSON guards the JSON fast-path: minified JSON
 // (what the CI config publisher emits) must resolve "$file." links exactly like
 // the YAML variant instead of handing the literal marker to the runtime.

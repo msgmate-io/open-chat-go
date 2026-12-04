@@ -4,6 +4,7 @@ import (
 	"backend/cmd"
 	"backend/integrations"
 	"backend/logging"
+	"backend/providerregistry"
 	"backend/runtimecfg"
 	"backend/secretstore"
 	"bytes"
@@ -40,9 +41,31 @@ type openChatConfig struct {
 	// `$tvault` marker (or a `tvault://<ref>` string). The block key is the
 	// block ref.
 	Secrets map[string]secretstore.Block `json:"secrets,omitempty"`
+	// Providers declares custom model providers up front (see
+	// backend/providerregistry): a name, an API host and the env var holding
+	// the credential. They are registered before env auto-discovery, so a
+	// deployment can add a provider without a core change.
+	Providers map[string]openChatProviderConfig `json:"providers,omitempty"`
 	// Anchors is consumed by authoring tools (YAML aliases); it is never
 	// used by the runtime and is ignored here.
 	Anchors map[string]interface{} `json:"anchors,omitempty"`
+}
+
+// openChatProviderConfig is one entry of the open-chat.yaml `providers:` block.
+// The credential itself is only accepted as a `$tvault` reference (or a plain
+// value); it is rendered into the provider's env var and never reaches the
+// provider registry.
+type openChatProviderConfig struct {
+	Host string `json:"host,omitempty"`
+	// APIKeyEnv names the env var the credential is read from. It defaults
+	// to `<NAME>_API_KEY`.
+	APIKeyEnv string `json:"api_key_env,omitempty"`
+	// APIKey carries the credential itself, preferably as a `$tvault`
+	// reference. It is rendered into the env contract and never stored in
+	// the provider registry.
+	APIKey       interface{} `json:"api_key,omitempty"`
+	DefaultModel string      `json:"default_model,omitempty"`
+	Aliases      []string    `json:"aliases,omitempty"`
 }
 
 type openChatBootstrapConfig struct {
@@ -593,10 +616,78 @@ func deriveIntegrationEnvKey(integrationName, key string) string {
 	return "OCI_" + integrationPart + "_" + keyPart
 }
 
+// providerConfigs converts the config `providers:` block into registry
+// definitions plus the env contract they render into. A declared `api_key` is
+// resolved like any other config value (so `$tvault` references work) and
+// rendered into the provider's credential env var; the registry itself only
+// ever sees the env var *name*.
+func providerConfigs(cfg openChatConfig, secretValues map[string]string) (map[string]providerregistry.Config, map[string]string, error) {
+	if len(cfg.Providers) == 0 {
+		return nil, nil, nil
+	}
+	out := make(map[string]providerregistry.Config, len(cfg.Providers))
+	envUpdates := map[string]string{}
+	for rawName, decl := range cfg.Providers {
+		name, err := providerregistry.CanonicalName(rawName)
+		if err != nil {
+			return nil, nil, fmt.Errorf("config providers.%s: %w", rawName, err)
+		}
+		if _, exists := out[name]; exists {
+			return nil, nil, fmt.Errorf("config providers: duplicate provider %q", name)
+		}
+		host, err := providerregistry.NormalizeHost(decl.Host)
+		if err != nil {
+			return nil, nil, fmt.Errorf("config providers.%s: %w", rawName, err)
+		}
+		definition := providerregistry.Config{
+			Host:         host,
+			APIKeyEnv:    strings.ToUpper(strings.TrimSpace(decl.APIKeyEnv)),
+			DefaultModel: strings.TrimSpace(decl.DefaultModel),
+			Aliases:      decl.Aliases,
+		}
+		out[name] = definition
+
+		// Render the declaration into the same env contract a plain
+		// `CUSTOM1_API_HOST` / `CUSTOM1_API_KEY` deployment uses, so both
+		// configuration paths converge on one code path.
+		hostUpdates, err := definition.EnvUpdates(name, "")
+		if err != nil {
+			return nil, nil, fmt.Errorf("config providers.%s: %w", rawName, err)
+		}
+		for key, value := range hostUpdates {
+			envUpdates[key] = value
+		}
+		if decl.APIKey == nil {
+			continue
+		}
+		resolved, err := resolveEnvSecretValue(decl.APIKey, secretValues)
+		if err != nil {
+			return nil, nil, fmt.Errorf("config providers.%s.api_key: %w", rawName, err)
+		}
+		secret := strings.TrimSpace(resolved)
+		if secret == "" {
+			return nil, nil, fmt.Errorf("config providers.%s.api_key: resolved to an empty value", rawName)
+		}
+		keyEnv := definition.APIKeyEnv
+		if keyEnv == "" {
+			keyEnv = strings.ToUpper(name + providerregistry.APIKeyEnvSuffix)
+		}
+		envUpdates[keyEnv] = secret
+	}
+	return out, envUpdates, nil
+}
+
 func flattenConfigEnv(cfg openChatConfig, secretValues map[string]string) (map[string]string, error) {
 	integrations.EnsureLoaded()
 
 	updates := map[string]string{}
+	if _, providerEnv, err := providerConfigs(cfg, secretValues); err != nil {
+		return nil, err
+	} else {
+		for key, value := range providerEnv {
+			updates[key] = value
+		}
+	}
 	for key, value := range cfg.Env {
 		normalized := strings.TrimSpace(key)
 		if normalized == "" {
@@ -997,6 +1088,18 @@ func applyOpenChatConfigBootstrap(args []string) error {
 		runtimecfg.SetConfigSource(trimmedSource)
 	}
 	runtimecfg.SetOpenChatBootstrap(toOpenChatBootstrapRuntime(cfg))
+
+	// Register the custom providers declared in the config (plus whatever the
+	// environment contributes) so a deployment can add a provider without a
+	// core change. A declaration wins over an env-discovered registration of
+	// the same name.
+	providerDefs, _, err := providerConfigs(cfg, secretValues)
+	if err != nil {
+		return err
+	}
+	if _, err := providerregistry.EnsureRegistrations(providerDefs, os.Environ()); err != nil {
+		return fmt.Errorf("config providers: %w", err)
+	}
 
 	return nil
 }

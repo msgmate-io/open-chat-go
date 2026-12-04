@@ -99,6 +99,83 @@ func TestRegisterConfigs(t *testing.T) {
 	}
 }
 
+func TestCustomProviderAliases(t *testing.T) {
+	registry := NewRegistry()
+	if _, err := registry.Register(Provider{Name: "my-gateway", Host: "https://gw.example.com/v1", Aliases: []string{"openai", "Custom1"}}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	for _, alias := range []string{"openai", "custom1", "CUSTOM1"} {
+		if provider, ok := registry.Lookup(alias); !ok || provider.Name != "my-gateway" {
+			t.Fatalf("alias %q did not resolve to the custom provider: %+v (%v)", alias, provider, ok)
+		}
+	}
+	// An explicit registration always wins over an alias of another provider.
+	if _, err := registry.Register(Provider{Name: "custom1", Host: "https://c1.example.com/v1"}); err != nil {
+		t.Fatalf("Register custom1: %v", err)
+	}
+	if provider, ok := registry.Lookup("custom1"); !ok || provider.Name != "custom1" {
+		t.Fatalf("canonical registration must win over an alias, got %+v (%v)", provider, ok)
+	}
+	if provider, ok := registry.Lookup("openai"); !ok || provider.Name != "my-gateway" {
+		t.Fatalf("unrelated alias lost: %+v (%v)", provider, ok)
+	}
+	// Removing a provider drops its aliases.
+	if !registry.Unregister("my-gateway") {
+		t.Fatalf("expected the provider to be removed")
+	}
+	if _, ok := registry.CustomProvider("openai"); ok {
+		t.Fatalf("aliases must not survive Unregister")
+	}
+}
+
+func TestEnsureRegistrationsConfigWinsOverEnv(t *testing.T) {
+	registry := NewRegistry()
+	declared, err := registry.EnsureRegistrations(
+		map[string]Config{
+			"custom1": {Host: "https://config.example.com/v1", APIKeyEnv: "CUSTOM1_TOKEN", DefaultModel: "cfg-model"},
+			"custom2": {Host: "https://config2.example.com/v1"},
+		},
+		[]string{
+			"CUSTOM1_API_KEY=from-env",
+			"CUSTOM1_API_HOST=https://env.example.com/v1",
+			"CUSTOM2_API_KEY=env2",
+			"CUSTOM3_API_KEY=env3",
+		},
+	)
+	if err != nil {
+		t.Fatalf("EnsureRegistrations: %v", err)
+	}
+	if len(declared) != 2 {
+		t.Fatalf("expected both declarations, got %+v", declared)
+	}
+	if provider, ok := registry.Lookup("custom1"); !ok || provider.Host != "https://config.example.com/v1" {
+		t.Fatalf("config host must win over the env host: %+v (%v)", provider, ok)
+	}
+	if env, ok := registry.APIKeyEnvOf("custom1"); !ok || env != "CUSTOM1_TOKEN" {
+		t.Fatalf("declared api_key_env lost: %q (%v)", env, ok)
+	}
+	if provider, ok := registry.Lookup("custom3"); !ok || provider.Source != SourceEnv {
+		t.Fatalf("env-only provider must still be discovered: %+v (%v)", provider, ok)
+	}
+	if names := registry.CustomNames(); len(names) != 3 {
+		t.Fatalf("expected custom1, custom2, custom3, got %v", names)
+	}
+	// Reloading the same declarations is idempotent.
+	if _, err := registry.EnsureRegistrations(map[string]Config{"custom1": {Host: "https://config.example.com/v1"}}, nil); err != nil {
+		t.Fatalf("second EnsureRegistrations: %v", err)
+	}
+	if names := registry.CustomNames(); len(names) != 3 {
+		t.Fatalf("reload must not duplicate registrations, got %v", names)
+	}
+}
+
+func TestRegisterRejectsInvalidAlias(t *testing.T) {
+	registry := NewRegistry()
+	if _, err := registry.Register(Provider{Name: "custom1", Host: "https://c1.example.com/v1", Aliases: []string{"bad alias!"}}); err == nil {
+		t.Fatalf("expected an invalid alias to be rejected")
+	}
+}
+
 func TestConfigEnvUpdates(t *testing.T) {
 	updates, err := (Config{Host: "https://c1.example.com/v1/"}).EnvUpdates("custom1", "secret")
 	if err != nil {

@@ -71,6 +71,10 @@ type Provider struct {
 	DefaultHost string
 	// DefaultModel is an optional model hint for custom providers.
 	DefaultModel string
+	// Aliases are extra names that resolve to this provider (custom
+	// providers only), so a deployment can keep a legacy backend name
+	// working while pointing it at its own gateway.
+	Aliases []string
 	// Source is one of SourceBuiltin, SourceEnv or SourceConfig.
 	Source string
 }
@@ -105,6 +109,7 @@ type Config struct {
 	Host         string
 	APIKeyEnv    string
 	DefaultModel string
+	Aliases      []string
 }
 
 // EnvUpdates renders the env contract of a provider definition so the
@@ -225,14 +230,15 @@ func DefaultHost(name string) string {
 // usable through NewRegistry; the package-level default registry is what the
 // core wires up.
 type Registry struct {
-	mu     sync.RWMutex
-	custom map[string]Provider
-	order  []string
+	mu      sync.RWMutex
+	custom  map[string]Provider
+	aliases map[string]string
+	order   []string
 }
 
 // NewRegistry returns an empty registry.
 func NewRegistry() *Registry {
-	return &Registry{custom: map[string]Provider{}}
+	return &Registry{custom: map[string]Provider{}, aliases: map[string]string{}}
 }
 
 // Register adds (or replaces) a custom provider. A registration with a builtin
@@ -251,6 +257,10 @@ func (r *Registry) Register(provider Provider) (Provider, error) {
 	if source == "" || source == SourceBuiltin {
 		source = SourceConfig
 	}
+	aliases, err := normalizeAliases(canonical, provider.Aliases)
+	if err != nil {
+		return Provider{}, err
+	}
 	registered := Provider{
 		Name:         canonical,
 		Host:         host,
@@ -258,6 +268,7 @@ func (r *Registry) Register(provider Provider) (Provider, error) {
 		HostEnv:      strings.ToUpper(strings.TrimSpace(provider.HostEnv)),
 		DefaultHost:  strings.TrimSpace(provider.DefaultHost),
 		DefaultModel: strings.TrimSpace(provider.DefaultModel),
+		Aliases:      aliases,
 		Source:       source,
 	}
 
@@ -270,7 +281,53 @@ func (r *Registry) Register(provider Provider) (Provider, error) {
 		r.order = append(r.order, canonical)
 	}
 	r.custom[canonical] = registered
+	if r.aliases == nil {
+		r.aliases = map[string]string{}
+	}
+	// Drop aliases the provider no longer claims, then (re)claim the current
+	// ones. An alias is never allowed to shadow another registration's
+	// canonical name, so explicit registrations always win over aliases.
+	for alias, owner := range r.aliases {
+		if owner == canonical {
+			delete(r.aliases, alias)
+		}
+	}
+	for _, alias := range aliases {
+		if _, isCustom := r.custom[alias]; isCustom {
+			continue
+		}
+		r.aliases[alias] = canonical
+	}
 	return registered, nil
+}
+
+// normalizeAliases validates the alias list of a registration and returns it
+// de-duplicated and without the provider's own canonical name.
+func normalizeAliases(canonical string, aliases []string) ([]string, error) {
+	if len(aliases) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(aliases))
+	seen := map[string]struct{}{}
+	for _, raw := range aliases {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		alias, err := CanonicalName(raw)
+		if err != nil {
+			return nil, fmt.Errorf("custom provider %q: invalid alias: %w", canonical, err)
+		}
+		if alias == canonical {
+			continue
+		}
+		if _, dup := seen[alias]; dup {
+			continue
+		}
+		seen[alias] = struct{}{}
+		out = append(out, alias)
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // Unregister removes a custom registration. It reports whether one existed.
@@ -289,6 +346,11 @@ func (r *Registry) Unregister(name string) bool {
 		}
 	}
 	r.order = kept
+	for alias, owner := range r.aliases {
+		if owner == canonical {
+			delete(r.aliases, alias)
+		}
+	}
 	return true
 }
 
@@ -297,17 +359,26 @@ func (r *Registry) Reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.custom = map[string]Provider{}
+	r.aliases = map[string]string{}
 	r.order = nil
 }
 
 // CustomProvider looks a custom registration up. Only runtime registrations are
-// reported, which is what callers use to decide "custom first".
+// reported, which is what callers use to decide "custom first". An alias
+// resolves to the provider that claimed it.
 func (r *Registry) CustomProvider(name string) (Provider, bool) {
 	canonical := NormalizeName(name)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	provider, ok := r.custom[canonical]
-	return provider, ok
+	if provider, ok := r.custom[canonical]; ok {
+		return provider, true
+	}
+	if owner, ok := r.aliases[canonical]; ok {
+		if provider, exists := r.custom[owner]; exists {
+			return provider, true
+		}
+	}
+	return Provider{}, false
 }
 
 // Lookup resolves a provider name, checking custom registrations before the
@@ -418,6 +489,58 @@ func (r *Registry) RegisterFromEnv(environ []string) ([]Provider, error) {
 	return registered, nil
 }
 
+// EnsureRegistrations is the idempotent reload entry point: it registers the
+// config-declared providers first (the more explicit statement, so it wins),
+// then fills in whatever the environment offers, and finally re-applies the
+// declarations over any auto-discovered registration of the same name.
+//
+// It returns the config-declared providers as they ended up registered, which
+// is what the config loader uses to render the provider env contract.
+func (r *Registry) EnsureRegistrations(configs map[string]Config, environ []string) ([]Provider, error) {
+	if _, err := r.RegisterConfigs(configs); err != nil {
+		return nil, err
+	}
+	fromEnv, err := r.RegisterFromEnv(environ)
+	if err != nil {
+		return nil, err
+	}
+	// Config declarations outrank the uniform env contract: a name that is
+	// both declared and (accidentally) auto-discovered keeps its
+	// declaration, including a custom `api_key_env`.
+	for _, provider := range fromEnv {
+		cfg, ok := configs[provider.Name]
+		if !ok {
+			continue
+		}
+		if _, err := r.Register(Provider{
+			Name:         provider.Name,
+			Host:         cfg.Host,
+			APIKeyEnv:    cfg.APIKeyEnv,
+			HostEnv:      provider.Name + HostEnvSuffix,
+			DefaultModel: cfg.DefaultModel,
+			Aliases:      cfg.Aliases,
+			Source:       SourceConfig,
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	declared := make([]Provider, 0, len(configs))
+	names := make([]string, 0, len(configs))
+	for name := range configs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		provider, ok := r.CustomProvider(name)
+		if !ok {
+			continue
+		}
+		declared = append(declared, provider)
+	}
+	return declared, nil
+}
+
 // RegisterConfigs registers the providers declared in an open-chat config
 // document. A config registration always wins over an env registration of the
 // same name because it is the more explicit statement.
@@ -440,6 +563,7 @@ func (r *Registry) RegisterConfigs(configs map[string]Config) ([]Provider, error
 			APIKeyEnv:    cfg.APIKeyEnv,
 			HostEnv:      name + HostEnvSuffix,
 			DefaultModel: cfg.DefaultModel,
+			Aliases:      cfg.Aliases,
 			Source:       SourceConfig,
 		})
 		if err != nil {
@@ -599,6 +723,13 @@ func EnsureLoadedFromEnv() {
 			_ = err
 		}
 	})
+}
+
+// EnsureRegistrations registers config-declared providers on the default
+// registry, then the environment providers, and returns the declarations. A
+// config declaration wins over an env-discovered registration of the same name.
+func EnsureRegistrations(configs map[string]Config, environ []string) ([]Provider, error) {
+	return defaultRegistry.EnsureRegistrations(configs, environ)
 }
 
 // ResolveEndpoint resolves a custom provider endpoint on the default registry.

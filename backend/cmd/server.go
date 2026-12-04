@@ -134,6 +134,17 @@ func validatePasswordStrength(password string) error {
 // - IONOS_API_KEY
 // - OPEN_CHAT_SEAL_KEY for sealing sensitive values at rest
 //
+// Custom providers are registered on top of these builtins
+// (backend/providerregistry): any `<NAME>_API_KEY` (with an optional
+// `<NAME>_API_HOST` for the OpenAI-compatible base URL) whose name is not a
+// builtin registers a provider called `<name>`. The same providers can be
+// declared up front in the `providers:` section of the open-chat config with a
+// `host`, an `api_key` (a `$tvault` reference is preferred) and an optional
+// `api_key_env` / `aliases`; a declaration takes precedence over an
+// env-discovered registration of the same name. Custom providers are checked
+// before the builtins, so a deployment can also point a builtin name at its own
+// gateway.
+//
 // These values are treated as secrets by the bootstrap tooling. Provide them
 // through your orchestrator's secret store instead of committing them to a
 // configuration file or repository.
