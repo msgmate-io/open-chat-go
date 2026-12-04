@@ -190,6 +190,32 @@ MSGMATE_CLUSTER_API_KEY
 Sensitive values are treated as secrets by the bootstrap tooling; provide them
 through your orchestrator's secret store rather than committing them.
 
+The list above is only the shipped default set. A deployment can register its
+own providers, and custom providers are resolved before the built-in ones (so
+they can also re-point a shipped name at a compatible gateway). Three ways,
+which can be combined:
+
+- a top-level `providers` section in the config file, registered at startup:
+
+  ```
+  providers:
+    custom1:
+      host_url: https://custom1.example/v1
+    my_gateway:
+      api_key_env: MY_GATEWAY_TOKEN
+  ```
+
+- by convention: an unclaimed `<NAME>_API_KEY` registers provider `<NAME>`,
+  optionally paired with `<NAME>_API_HOST` (or `<NAME>_HOST_URL` /
+  `<NAME>_API_URL`) for its endpoint, e.g. `CUSTOM3_API_KEY` plus
+  `CUSTOM3_API_HOST`,
+- an explicit JSON document via `OPEN_CHAT_CUSTOM_PROVIDERS`, for example
+  `{"custom2":{"url":"https://custom2.example/v1"}}`.
+
+Only env var *names* are stored in the provider registry, never key values:
+declare the secret as an env var (or a sealed `secrets` entry) and reference it
+instead of inlining it in `providers`.
+
 ## Bootstrap configuration
 
 In addition to flags, the server can be configured through `open-chat.json`
