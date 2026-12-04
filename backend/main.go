@@ -4,6 +4,7 @@ import (
 	"backend/cmd"
 	"backend/integrations"
 	"backend/logging"
+	"backend/providerregistry"
 	"backend/runtimecfg"
 	"backend/secretstore"
 	"bytes"
@@ -35,7 +36,11 @@ type openChatConfigBootstrap struct {
 type openChatConfig struct {
 	Env          map[string]interface{}            `json:"env"`
 	Integrations map[string]map[string]interface{} `json:"integrations"`
-	Bootstrap    *openChatBootstrapConfig          `json:"bootstrap,omitempty"`
+	// Providers registers custom LLM providers (name, endpoint, api style) at
+	// startup; their keys/endpoints can also come from <NAME>_API_KEY style env
+	// vars, which are consulted first by the provider registry.
+	Providers []providerregistry.Config `json:"providers,omitempty"`
+	Bootstrap *openChatBootstrapConfig  `json:"bootstrap,omitempty"`
 	// Secrets holds sealed values referenced from env/integrations via a
 	// `$tvault` marker (or a `tvault://<ref>` string). The block key is the
 	// block ref.
@@ -948,6 +953,22 @@ func toOpenChatBootstrapRuntime(cfg openChatConfig) runtimecfg.OpenChatBootstrap
 	return out
 }
 
+// applyProviderRegistryConfig installs the process-wide provider registry: the
+// built-in providers plus custom providers discovered from the environment
+// (<NAME>_API_KEY, <NAME>_API_HOST, ...) and those declared in the
+// open-chat.yaml `providers:` block. Config entries win over env discovery for
+// the same name.
+func applyProviderRegistryConfig(providers []providerregistry.Config) {
+	registry := providerregistry.New()
+	if err := registry.LoadEnv(); err != nil {
+		log.Printf("Warning: failed to load custom providers from environment: %v", err)
+	}
+	if err := registry.ApplyConfig(providers); err != nil {
+		log.Printf("Warning: failed to register custom providers from config: %v", err)
+	}
+	providerregistry.SetDefault(registry)
+}
+
 func applyEnvUpdates(updates map[string]string, overrideEnv bool) error {
 	for key, value := range updates {
 		normalized := strings.TrimSpace(key)
@@ -991,6 +1012,7 @@ func applyOpenChatConfigBootstrap(args []string) error {
 	if err := applyEnvUpdates(updates, bootstrap.OverrideEnv); err != nil {
 		return err
 	}
+	applyProviderRegistryConfig(cfg.Providers)
 	// Record the on-disk source so the admin settings API can persist changes
 	// back to it. Inline config documents are not persistable.
 	if trimmedSource := strings.TrimSpace(source); trimmedSource != "" && !strings.HasPrefix(trimmedSource, "inline") {

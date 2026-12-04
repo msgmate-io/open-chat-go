@@ -1,6 +1,7 @@
 package database
 
 import (
+	"backend/providerregistry"
 	"backend/runtimecfg"
 	"bytes"
 	"database/sql/driver"
@@ -185,6 +186,14 @@ func managedProviderAPIKeyEnv(backend string) (string, bool) {
 	case "ionos":
 		return "IONOS_API_KEY", true
 	default:
+		// Custom providers registered through providerregistry (the open-chat.yaml
+		// `providers:` block or <NAME>_API_KEY style env vars) resolve their own
+		// API key env var, so they participate in provider-key model assignment.
+		if p, ok := providerregistry.Default().Custom(backend); ok {
+			if env := p.EnvAPIKey(); env != "" {
+				return env, true
+			}
+		}
 		return "", false
 	}
 }
