@@ -435,6 +435,16 @@ Accepted fields per entry: `host` (alias `host_url`) or `api_host_env`
 (environment variable holding the host), and `api_key` or `api_key_env`. Model
 configs then select the provider by name in `configuration.backend`.
 
+Both paths share one contract, `modelprovider.CustomProviderSpec`
+(`Normalize`, `SpecsEnvUpdates`, `RegisterSpecs`): the config entries are
+flattened into the `<PREFIX>_API_KEY` / `<PREFIX>_API_HOST` variables the
+registry already discovers, so `custom-1`, `custom1` and `CUSTOM_1` style
+spellings all address the same provider and the two paths cannot drift. A spec
+carries metadata only - a name, an OpenAI-compatible host and the *names* of the
+env vars - never a secret value, so integrations can register providers
+in-process with `RegisterSpecs` (all-or-nothing, checked before env-derived and
+builtin providers) without handling credentials.
+
 Endpoint precedence for a provider: its `*_API_HOST`/`*_HOST_URL` environment
 variable wins over the model config's own endpoint, which wins over the
 registered default host. For custom providers the registered host is

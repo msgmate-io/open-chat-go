@@ -37,19 +37,10 @@ type openChatConfigBootstrap struct {
 // The entry is flattened into the very same `<PREFIX>_API_KEY` /
 // `<PREFIX>_API_HOST` variables a deployment could set manually, so the
 // provider registry (backend/modelprovider) picks it up without special-casing
-// the config file.
-type openChatProviderConfig struct {
-	// Host is the provider's OpenAI-compatible base URL.
-	Host string `json:"host,omitempty"`
-	// HostURL is an accepted alias of Host (`host_url`).
-	HostURL string `json:"host_url,omitempty"`
-	// APIKey is the provider API key (or a secret reference, e.g. $tvault).
-	APIKey string `json:"api_key,omitempty"`
-	// APIKeyEnv names the env var that holds the key instead of APIKey.
-	APIKeyEnv string `json:"api_key_env,omitempty"`
-	// APIHostEnv names the env var that holds the host instead of Host.
-	APIHostEnv string `json:"api_host_env,omitempty"`
-}
+// the config file. The shape itself is owned by the registry
+// (modelprovider.ConfigProviderEntry) so both registration paths share one
+// contract.
+type openChatProviderConfig = modelprovider.ConfigProviderEntry
 
 type openChatConfig struct {
 	Env          map[string]interface{}            `json:"env"`
@@ -710,46 +701,26 @@ func flattenConfigEnv(cfg openChatConfig, secretValues map[string]string) (map[s
 }
 
 // flattenConfigProviders turns the config file's `providers:` section into
-// provider env vars. Provider names are normalized with the same rule the
-// registry uses for env prefixes (upper case, non-alphanumerics to `_`), so
-// `custom1`, `custom-1` and `CUSTOM_1` all address the same provider.
+// provider env vars. The conversion itself lives in the registry
+// (modelprovider.ConfigProviderEnvUpdates), so the config document, the
+// `<PREFIX>_API_KEY` / `<PREFIX>_API_HOST` env convention and an in-process
+// RegisterSpecs call all mean exactly the same thing: `custom1`, `custom-1` and
+// `CUSTOM_1` address one provider, and a custom provider is discovered before
+// the built-ins.
+//
+// Only hosts are written into the environment. An `api_key` value is resolved
+// (sealed references included) into the provider's key env var, while
+// `api_key_env` / `api_host_env` merely name variables the deployment already
+// populated - a secret is never copied out of its source.
 func flattenConfigProviders(providers map[string]openChatProviderConfig, secretValues map[string]string) (map[string]string, error) {
 	if len(providers) == 0 {
 		return nil, nil
 	}
-
-	updates := map[string]string{}
-	for nameRaw, provider := range providers {
-		name := modelprovider.NormalizeName(nameRaw)
-		if name == "" {
-			return nil, fmt.Errorf("config providers: invalid provider name %q", nameRaw)
-		}
-		prefix := modelprovider.EnvPrefix(name)
-
-		host := strings.TrimSpace(provider.Host)
-		if host == "" {
-			host = strings.TrimSpace(provider.HostURL)
-		}
-		hostEnvKey := prefix + modelprovider.APIHostSuffix
-		if explicit := strings.ToUpper(strings.TrimSpace(provider.APIHostEnv)); explicit != "" {
-			hostEnvKey = explicit
-		}
-		if host != "" {
-			updates[hostEnvKey] = host
-		}
-
-		apiKey := strings.TrimSpace(provider.APIKey)
-		keyEnvKey := prefix + modelprovider.APIKeySuffix
-		if explicit := strings.ToUpper(strings.TrimSpace(provider.APIKeyEnv)); explicit != "" {
-			keyEnvKey = explicit
-		}
-		if apiKey != "" {
-			resolved, err := resolveEnvSecretValue(apiKey, secretValues)
-			if err != nil {
-				return nil, fmt.Errorf("config providers.%s.api_key: %w", nameRaw, err)
-			}
-			updates[keyEnvKey] = resolved
-		}
+	updates, err := modelprovider.ConfigProviderEnvUpdates(providers, func(reference string) (string, error) {
+		return resolveEnvSecretValue(reference, secretValues)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("config %w", err)
 	}
 	return updates, nil
 }

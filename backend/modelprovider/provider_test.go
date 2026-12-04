@@ -1,7 +1,9 @@
 package modelprovider
 
 import (
+	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"backend/runtimecfg"
@@ -339,4 +341,213 @@ func TestListIncludesBuiltinsAndCustoms(t *testing.T) {
 	if len(customs) != 1 || customs[0].Name != "custom7" {
 		t.Fatalf("CustomProviders = %+v", customs)
 	}
+}
+
+func TestCustomProviderSpecNormalize(t *testing.T) {
+	t.Run("derives prefix env names", func(t *testing.T) {
+		got, err := CustomProviderSpec{Name: "Custom-1", Host: " https://custom1.example.com/v1 "}.Normalize()
+		if err != nil {
+			t.Fatalf("Normalize: %v", err)
+		}
+		if got.Name != "custom_1" {
+			t.Fatalf("expected normalized name custom_1, got %q", got.Name)
+		}
+		if got.Host != "https://custom1.example.com/v1" {
+			t.Fatalf("expected trimmed host, got %q", got.Host)
+		}
+		if got.APIKeyEnv != "CUSTOM_1_API_KEY" || got.APIHostEnv != "CUSTOM_1_API_HOST" {
+			t.Fatalf("expected derived env names, got %+v", got)
+		}
+	})
+
+	t.Run("keeps explicit env names", func(t *testing.T) {
+		got, err := CustomProviderSpec{Name: "gw", APIKeyEnv: " gw_token ", APIHostEnv: "gw_host"}.Normalize()
+		if err != nil {
+			t.Fatalf("Normalize: %v", err)
+		}
+		if got.APIKeyEnv != "GW_TOKEN" || got.APIHostEnv != "GW_HOST" {
+			t.Fatalf("expected upper-cased explicit env names, got %+v", got)
+		}
+	})
+
+	t.Run("rejects an empty name", func(t *testing.T) {
+		if _, err := (CustomProviderSpec{Name: "  "}).Normalize(); err == nil {
+			t.Fatal("expected an empty provider name to be rejected")
+		}
+	})
+}
+
+func TestSpecsEnvUpdatesEmitsHostOnly(t *testing.T) {
+	updates, err := SpecsEnvUpdates(
+		CustomProviderSpec{Name: "custom1", Host: "https://custom1.example.com/v1", APIKeyEnv: "CUSTOM1_TOKEN"},
+		CustomProviderSpec{Name: "custom2"},
+	)
+	if err != nil {
+		t.Fatalf("SpecsEnvUpdates: %v", err)
+	}
+	if got := updates["CUSTOM1_API_HOST"]; got != "https://custom1.example.com/v1" {
+		t.Fatalf("expected the derived host env var, got %q", got)
+	}
+	if _, ok := updates["CUSTOM1_TOKEN"]; ok {
+		t.Fatal("expected no api key env var to be emitted")
+	}
+	if _, ok := updates["CUSTOM2_API_HOST"]; ok {
+		t.Fatal("expected a spec without a host to emit nothing")
+	}
+}
+
+func TestRegisterSpecsPinsHostAndResolvesFirst(t *testing.T) {
+	resetState(t)
+	t.Setenv("ACME_API_HOST", "https://env.example.com/v1")
+
+	registered, err := RegisterSpecs(CustomProviderSpec{
+		Name: "Acme",
+		Host: "https://acme.example.com/v1",
+	})
+	if err != nil {
+		t.Fatalf("RegisterSpecs: %v", err)
+	}
+	if len(registered) != 1 || registered[0].Name != "acme" || !registered[0].Custom {
+		t.Fatalf("expected one registered custom provider named acme, got %+v", registered)
+	}
+	if _, ok := Lookup("ACME"); !ok {
+		t.Fatal("expected the registered spec to be resolvable")
+	}
+	host, err := ResolveEndpoint("acme", "")
+	if err != nil {
+		t.Fatalf("ResolveEndpoint: %v", err)
+	}
+	if host != "https://acme.example.com/v1" {
+		t.Fatalf("expected the registered host to win over the env var, got %q", host)
+	}
+}
+
+func TestRegisterSpecsIsAllOrNothing(t *testing.T) {
+	resetState(t)
+
+	if _, err := RegisterSpecs(
+		CustomProviderSpec{Name: "good", Host: "https://good.example.com/v1"},
+		CustomProviderSpec{Name: "  "},
+	); err == nil {
+		t.Fatal("expected an invalid spec to fail the registration")
+	}
+	if _, ok := Lookup("good"); ok {
+		t.Fatal("expected a failed batch to register nothing")
+	}
+}
+
+func TestConfigProviderEntrySpec(t *testing.T) {
+	t.Run("host wins over the host_url alias", func(t *testing.T) {
+		spec, err := ConfigProviderEntry{
+			Host:    "https://primary.example.com/v1",
+			HostURL: "https://alias.example.com/v1",
+		}.Spec("Custom-1")
+		if err != nil {
+			t.Fatalf("Spec: %v", err)
+		}
+		if spec.Name != "custom_1" || spec.Host != "https://primary.example.com/v1" {
+			t.Fatalf("unexpected spec: %+v", spec)
+		}
+	})
+
+	t.Run("alias is used when host is empty", func(t *testing.T) {
+		spec, err := ConfigProviderEntry{HostURL: " https://alias.example.com/v1 "}.Spec("gw")
+		if err != nil {
+			t.Fatalf("Spec: %v", err)
+		}
+		if spec.Host != "https://alias.example.com/v1" {
+			t.Fatalf("expected the host_url alias to be used, got %q", spec.Host)
+		}
+	})
+
+	t.Run("rejects an empty name", func(t *testing.T) {
+		if _, err := (ConfigProviderEntry{}).Spec("  "); err == nil {
+			t.Fatal("expected an empty config key to be rejected")
+		}
+	})
+}
+
+func TestConfigProvidersSpecsIsDeterministic(t *testing.T) {
+	specs, err := ConfigProvidersSpecs(map[string]ConfigProviderEntry{
+		"custom2": {Host: "https://custom2.example.com/v1"},
+		"custom1": {Host: "https://custom1.example.com/v1"},
+	})
+	if err != nil {
+		t.Fatalf("ConfigProvidersSpecs: %v", err)
+	}
+	if len(specs) != 2 || specs[0].Name != "custom1" || specs[1].Name != "custom2" {
+		t.Fatalf("expected sorted specs, got %+v", specs)
+	}
+	if _, err := ConfigProvidersSpecs(map[string]ConfigProviderEntry{"": {}}); err == nil {
+		t.Fatal("expected an invalid entry to be reported")
+	}
+}
+
+func TestConfigProviderEnvUpdates(t *testing.T) {
+	resolve := func(ref string) (string, error) {
+		if ref == "unresolvable" {
+			return "", errors.New("sealed reference not found")
+		}
+		return "resolved-" + ref, nil
+	}
+
+	t.Run("flattens hosts and resolves literal keys", func(t *testing.T) {
+		updates, err := ConfigProviderEnvUpdates(map[string]ConfigProviderEntry{
+			"custom-1": {Host: " https://custom1.example.com/v1 ", APIKey: "literal"},
+			"custom2":  {HostURL: "https://custom2.example.com/v1", APIKeyEnv: "custom2_token"},
+		}, resolve)
+		if err != nil {
+			t.Fatalf("ConfigProviderEnvUpdates: %v", err)
+		}
+		if updates["CUSTOM_1_API_HOST"] != "https://custom1.example.com/v1" {
+			t.Fatalf("expected the normalized host env var, got %#v", updates)
+		}
+		if updates["CUSTOM_1_API_KEY"] != "resolved-literal" {
+			t.Fatalf("expected the resolved key, got %#v", updates)
+		}
+		if updates["CUSTOM2_API_HOST"] != "https://custom2.example.com/v1" {
+			t.Fatalf("expected the host_url alias to flatten, got %#v", updates)
+		}
+		if _, ok := updates["CUSTOM2_TOKEN"]; ok {
+			t.Fatalf("expected api_key_env to write nothing, got %#v", updates)
+		}
+	})
+
+	t.Run("reports an unresolvable key with the config path", func(t *testing.T) {
+		_, err := ConfigProviderEnvUpdates(map[string]ConfigProviderEntry{
+			"custom1": {APIKey: "unresolvable"},
+		}, resolve)
+		if err == nil {
+			t.Fatal("expected the resolver error to surface")
+		}
+		if !strings.Contains(err.Error(), "providers.custom1.api_key") {
+			t.Fatalf("expected the error to name the entry, got %v", err)
+		}
+	})
+
+	t.Run("requires a resolver for literal keys only", func(t *testing.T) {
+		if _, err := ConfigProviderEnvUpdates(map[string]ConfigProviderEntry{
+			"custom1": {APIKey: "literal"},
+		}, nil); err == nil {
+			t.Fatal("expected a missing resolver to be reported")
+		}
+		if _, err := ConfigProviderEnvUpdates(map[string]ConfigProviderEntry{
+			"custom1": {Host: "https://custom1.example.com/v1"},
+		}, nil); err != nil {
+			t.Fatalf("expected a key-less entry to need no resolver, got %v", err)
+		}
+	})
+
+	t.Run("empty section is a no-op", func(t *testing.T) {
+		updates, err := ConfigProviderEnvUpdates(nil, resolve)
+		if err != nil || updates != nil {
+			t.Fatalf("expected (nil, nil), got (%#v, %v)", updates, err)
+		}
+	})
+
+	t.Run("rejects an empty provider key", func(t *testing.T) {
+		if _, err := ConfigProviderEnvUpdates(map[string]ConfigProviderEntry{"  ": {}}, resolve); err == nil {
+			t.Fatal("expected an empty config key to be rejected")
+		}
+	})
 }

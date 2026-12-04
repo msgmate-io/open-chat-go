@@ -569,3 +569,219 @@ func customFromEnv() map[string]Provider {
 	}
 	return out
 }
+
+// CustomProviderSpec is the deployment-facing contract for registering a model
+// provider the server does not ship with. It carries *metadata only*: the host
+// an OpenAI-compatible endpoint lives at, plus the names of the environment
+// variables that hold the endpoint and the API key. Secret values never enter a
+// spec, so a spec is safe to log, list and round-trip through the admin
+// settings API.
+//
+// There are three ways to feed specs into the registry, all of which end up in
+// the same provider table:
+//
+//   - the `providers:` section of the config document, flattened into the
+//     `<PREFIX>_*` env vars by SpecsEnvUpdates before the registry discovers
+//     them (identical to setting those variables by hand),
+//   - the env convention itself (see customFromEnv), and
+//   - RegisterSpecs / Register for integrations that need a provider pinned
+//     in-process.
+type CustomProviderSpec struct {
+	// Name is the provider name used in a model config's
+	// `configuration.backend`. It is normalized like an env prefix, so
+	// `Custom-1` and `CUSTOM_1` describe the same provider.
+	Name string
+	// Host is the provider's OpenAI-compatible base URL. Empty means the
+	// deployment supplies it through the host env var instead.
+	Host string
+	// APIKeyEnv names the env var holding the API key. Empty derives
+	// `<PREFIX>_API_KEY` from the name.
+	APIKeyEnv string
+	// APIHostEnv names the env var holding the endpoint. Empty derives
+	// `<PREFIX>_API_HOST` from the name.
+	APIHostEnv string
+}
+
+// Normalize returns the canonical form of a spec: a normalized name, a trimmed
+// host and upper-cased env var names, with the `<PREFIX>_API_KEY` /
+// `<PREFIX>_API_HOST` defaults filled in. It is the single place that decides
+// what a valid custom provider registration looks like.
+func (s CustomProviderSpec) Normalize() (CustomProviderSpec, error) {
+	out := s
+	out.Name = normalizeName(s.Name)
+	if out.Name == "" {
+		return CustomProviderSpec{}, fmt.Errorf("invalid provider name %q", s.Name)
+	}
+	prefix := envPrefix(out.Name)
+	out.Host = strings.TrimSpace(s.Host)
+	out.APIKeyEnv = strings.ToUpper(strings.TrimSpace(s.APIKeyEnv))
+	if out.APIKeyEnv == "" {
+		out.APIKeyEnv = prefix + apiKeySuffix
+	}
+	out.APIHostEnv = strings.ToUpper(strings.TrimSpace(s.APIHostEnv))
+	if out.APIHostEnv == "" {
+		out.APIHostEnv = prefix + apiHostSuffix
+	}
+	return out, nil
+}
+
+// SpecsEnvUpdates flattens specs into the `<PREFIX>_API_KEY` /
+// `<PREFIX>_API_HOST` variables the registry discovers on its own, so a
+// config-document registration and a hand-written env var are the same thing to
+// the rest of the server. Only the host is emitted; API keys stay wherever the
+// deployment put them (an env var or a sealed secret) and are never copied out
+// of the spec.
+func SpecsEnvUpdates(specs ...CustomProviderSpec) (map[string]string, error) {
+	updates := make(map[string]string, len(specs))
+	for _, spec := range specs {
+		normalized, err := spec.Normalize()
+		if err != nil {
+			return nil, err
+		}
+		if normalized.Host != "" {
+			updates[normalized.APIHostEnv] = normalized.Host
+		}
+	}
+	return updates, nil
+}
+
+// RegisterSpecs registers specs as custom providers with their host pinned.
+// They are resolved before env-derived and built-in providers, which is what
+// makes the "loaded and checked first" ordering observable. It is all-or-
+// nothing: an invalid spec registers nothing.
+func RegisterSpecs(specs ...CustomProviderSpec) ([]Provider, error) {
+	// Two phases: normalize (and validate) everything first, then register, so
+	// a bad entry cannot leave the registry half-configured.
+	canonical := make([]CustomProviderSpec, 0, len(specs))
+	for _, spec := range specs {
+		normalized, err := spec.Normalize()
+		if err != nil {
+			return nil, err
+		}
+		canonical = append(canonical, normalized)
+	}
+
+	registered := make([]Provider, 0, len(canonical))
+	for _, spec := range canonical {
+		p := Provider{
+			Name:        spec.Name,
+			APIKeyEnv:   spec.APIKeyEnv,
+			APIHostEnv:  spec.APIHostEnv,
+			DefaultHost: spec.Host,
+			RequireHost: spec.Host == "",
+		}
+		if err := Register(p); err != nil {
+			return nil, err
+		}
+		stored, _ := Lookup(spec.Name)
+		registered = append(registered, stored)
+	}
+	return registered, nil
+}
+
+// ConfigProviderEntry is the `providers:` entry of the config document: the
+// declarative counterpart of CustomProviderSpec. It accepts `host` (alias
+// `host_url`) or `api_host_env` for the endpoint and `api_key` (a plain value or
+// a sealed `$tvault` / `tvault://` reference) or `api_key_env` for the key.
+type ConfigProviderEntry struct {
+	Host       string `json:"host,omitempty"`
+	HostURL    string `json:"host_url,omitempty"`
+	APIKey     string `json:"api_key,omitempty"`
+	APIKeyEnv  string `json:"api_key_env,omitempty"`
+	APIHostEnv string `json:"api_host_env,omitempty"`
+}
+
+// Spec turns a config entry into a normalized CustomProviderSpec. `host` wins
+// over the `host_url` alias; the API key is intentionally not carried into the
+// spec, only its env var name is.
+func (e ConfigProviderEntry) Spec(name string) (CustomProviderSpec, error) {
+	host := strings.TrimSpace(e.Host)
+	if host == "" {
+		host = strings.TrimSpace(e.HostURL)
+	}
+	spec, err := CustomProviderSpec{
+		Name:       name,
+		Host:       host,
+		APIKeyEnv:  e.APIKeyEnv,
+		APIHostEnv: e.APIHostEnv,
+	}.Normalize()
+	if err != nil {
+		return CustomProviderSpec{}, err
+	}
+	return spec, nil
+}
+
+// ConfigProvidersSpecs converts the whole config-document section into specs,
+// reporting the first invalid entry with its config key.
+func ConfigProvidersSpecs(entries map[string]ConfigProviderEntry) ([]CustomProviderSpec, error) {
+	names := make([]string, 0, len(entries))
+	for name := range entries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	specs := make([]CustomProviderSpec, 0, len(names))
+	for _, name := range names {
+		spec, err := entries[name].Spec(name)
+		if err != nil {
+			return nil, fmt.Errorf("providers.%s: %w", name, err)
+		}
+		specs = append(specs, spec)
+	}
+	return specs, nil
+}
+
+// ConfigProviderEnvUpdates flattens a config-document `providers:` section into
+// the `<PREFIX>_API_KEY` / `<PREFIX>_API_HOST` env updates the registry reads
+// at discovery time. It is the single shared implementation of "what does a
+// config provider mean", so the config document, the env convention and an
+// in-process RegisterSpecs call can never disagree.
+//
+// Only hosts are emitted directly. A literal `api_key` is handed to resolveKey
+// (so the caller owns secret resolution - sealed references, vaults, ...) and
+// the result is written to the provider's key env var; `api_key_env` only names
+// a variable the deployment already populated and writes nothing. Names are
+// walked in sorted order, so both the output and the first error are
+// deterministic.
+func ConfigProviderEnvUpdates(entries map[string]ConfigProviderEntry, resolveKey func(string) (string, error)) (map[string]string, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+
+	names := make([]string, 0, len(entries))
+	for name := range entries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	updates := make(map[string]string, len(names))
+	for _, name := range names {
+		entry := entries[name]
+		spec, err := entry.Spec(name)
+		if err != nil {
+			return nil, err
+		}
+
+		hostUpdates, err := SpecsEnvUpdates(spec)
+		if err != nil {
+			return nil, err
+		}
+		for key, value := range hostUpdates {
+			updates[key] = value
+		}
+
+		apiKey := strings.TrimSpace(entry.APIKey)
+		if apiKey == "" {
+			continue
+		}
+		if resolveKey == nil {
+			return nil, fmt.Errorf("providers.%s: api_key needs a secret resolver", name)
+		}
+		resolved, err := resolveKey(apiKey)
+		if err != nil {
+			return nil, fmt.Errorf("providers.%s.api_key: %w", name, err)
+		}
+		updates[spec.APIKeyEnv] = resolved
+	}
+	return updates, nil
+}
