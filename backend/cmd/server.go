@@ -7,6 +7,7 @@ import (
 	"backend/database"
 	"backend/integrationhost"
 	"backend/integrations"
+	"backend/providerregistry"
 	"backend/queue"
 	"backend/runtimecfg"
 	"backend/server"
@@ -132,6 +133,8 @@ func validatePasswordStrength(password string) error {
 // - MSGMATE_CLUSTER_API_KEY and optional MSGMATE_CLUSTER_HOST
 // - OPENROUTER_API_KEY
 // - IONOS_API_KEY
+// - any <NAME>_API_KEY (and optional <NAME>_API_HOST) to register a custom
+//   provider called <name>; see backend/providerregistry (ci#1208)
 // - OPEN_CHAT_SEAL_KEY for sealing sensitive values at rest
 //
 // These values are treated as secrets by the bootstrap tooling. Provide them
@@ -1007,7 +1010,40 @@ func runServer(ctx context.Context, c *cli.Command) error {
 		}
 	}
 
+	// Mirror the providers registered by the deployment into the runtime config
+	// so that a `<NAME>_API_KEY` / `<NAME>_API_HOST` value inherited from the
+	// environment (or from the open-chat config `env:` block) reaches the
+	// provider registry exactly like a built-in provider's key (ci#1208). The
+	// built-in variables are declared above; custom ones are discovered because
+	// their names are not known in advance.
+	customProviders := providerregistry.Default().CustomProviders()
+	for _, provider := range customProviders {
+		if provider.APIKeyEnv != "" {
+			if _, exists := runtimeValues[provider.APIKeyEnv]; !exists {
+				if key := os.Getenv(provider.APIKeyEnv); key != "" {
+					runtimeValues[provider.APIKeyEnv] = runtimecfg.Value{Value: key, Sensitive: true}
+				}
+			}
+		}
+		if provider.HostEnv != "" {
+			if _, exists := runtimeValues[provider.HostEnv]; !exists {
+				if host := os.Getenv(provider.HostEnv); host != "" {
+					runtimeValues[provider.HostEnv] = runtimecfg.Value{Value: host, Sensitive: true}
+				}
+			}
+		}
+	}
+
 	runtimecfg.SetAll(runtimeValues)
+
+	if len(customProviders) > 0 {
+		names := make([]string, 0, len(customProviders))
+		for _, provider := range customProviders {
+			names = append(names, provider.Name)
+		}
+		// Never log key or host values, only which providers were registered.
+		logging.Infof("Registered custom model providers: %s", strings.Join(names, ", "))
+	}
 
 	redisRuntime, err := resolveRedisRuntime(c)
 	if err != nil {
