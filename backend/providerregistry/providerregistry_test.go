@@ -197,6 +197,31 @@ func TestCustomProviderRegisteredLiveIsPickedUp(t *testing.T) {
 	}
 }
 
+func TestCustomProvidersListedSeparatelyFromBuiltins(t *testing.T) {
+	resetRuntimeConfig(t)
+	registry := newTestRegistry(t, []string{"CUSTOM2_API_KEY=custom-two-key"})
+	runtimecfg.SetCustomProviders([]runtimecfg.CustomProvider{{Name: "custom1", BaseURL: "https://custom1.internal/v1"}})
+
+	custom := registry.CustomProviders()
+	if len(custom) != 2 {
+		t.Fatalf("expected 2 custom providers, got %d (%v)", len(custom), custom)
+	}
+	if custom[0].Name != "custom1" || custom[1].Name != "custom2" {
+		t.Fatalf("expected providers in name order, got %q and %q", custom[0].Name, custom[1].Name)
+	}
+	for _, provider := range custom {
+		if !provider.Custom {
+			t.Fatalf("expected %s to be marked custom", provider.Name)
+		}
+	}
+	for _, name := range registry.Names() {
+		if name == "openai" {
+			return
+		}
+	}
+	t.Fatal("expected the built-in providers to stay registered")
+}
+
 func TestRuntimeConfigVersionAdvancesOnMutation(t *testing.T) {
 	resetRuntimeConfig(t)
 
