@@ -1020,12 +1020,16 @@ func runServer(ctx context.Context, c *cli.Command) error {
 	for _, provider := range customProviders {
 		if provider.APIKeyEnv != "" {
 			if _, exists := runtimeValues[provider.APIKeyEnv]; !exists {
-				runtimeValues[provider.APIKeyEnv] = runtimecfg.Value{Value: os.Getenv(provider.APIKeyEnv), Sensitive: true}
+				if key := os.Getenv(provider.APIKeyEnv); key != "" {
+					runtimeValues[provider.APIKeyEnv] = runtimecfg.Value{Value: key, Sensitive: true}
+				}
 			}
 		}
 		if provider.HostEnv != "" {
 			if _, exists := runtimeValues[provider.HostEnv]; !exists {
-				runtimeValues[provider.HostEnv] = runtimecfg.Value{Value: os.Getenv(provider.HostEnv), Sensitive: true}
+				if host := os.Getenv(provider.HostEnv); host != "" {
+					runtimeValues[provider.HostEnv] = runtimecfg.Value{Value: host, Sensitive: true}
+				}
 			}
 		}
 	}

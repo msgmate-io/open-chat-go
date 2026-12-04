@@ -218,6 +218,12 @@ providers:
 Every field is optional, and config entries win over the built-ins of the same
 name. Prefer `api_key_env` (or your secret store) over an inline `api_key`.
 
+Custom provider variables are mirrored into the runtime configuration at start
+up, so they can also be supplied through the config `env:` block (or the admin
+settings API) like the built-in provider keys, and they resolve through the same
+lookup used for `OPENAI_API_KEY` and friends. The server logs only the names of
+the registered custom providers, never their key or host values.
+
 ## Bootstrap configuration
 
 In addition to flags, the server can be configured through `open-chat.json`
