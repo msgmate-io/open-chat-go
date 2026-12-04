@@ -12,6 +12,7 @@ import (
 
 	wsapi "backend/api/websocket"
 	"backend/chatstate"
+	"backend/providerregistry"
 	client "github.com/msgmate-io/go-client-integration/goclient"
 
 	"backend/logging"
@@ -29,6 +30,18 @@ var providerHostEnv = map[string]string{
 // providers (litellm, msgmate_cluster) require a resolvable host, and
 // anthropic falls back to its public API when no host is configured.
 func resolveProviderEndpoint(backend, endpoint string) (string, error) {
+	// Custom providers (registered upfront from open-chat.yaml or discovered
+	// from `<NAME>_API_KEY` / `<NAME>_API_HOST`) are resolved first, so a
+	// deployment can add or override a provider without touching the builtin
+	// tables below.
+	providerregistry.EnsureLoadedFromEnv()
+	if resolved, handled, err := providerregistry.Default().ResolveEndpoint(backend, endpoint, nil); handled {
+		if err != nil {
+			return "", err
+		}
+		return resolved, nil
+	}
+
 	if hostEnv, ok := providerHostEnv[backend]; ok {
 		providerHost := strings.TrimSpace(os.Getenv(hostEnv))
 		if providerHost != "" {
