@@ -10,9 +10,21 @@ type Value struct {
 var (
 	mu                sync.RWMutex
 	values            = map[string]Value{}
+	version           uint64
+	customProviders   []CustomProvider
 	configSource      string
 	openChatBootstrap OpenChatBootstrap
 )
+
+// Version returns a monotonic counter that is bumped on every runtime value
+// mutation. Consumers that cache derived state from the value set (eg the
+// provider registry discovering providers named by `<NAME>_API_KEY`) compare it
+// to cheaply detect that they have to recompute.
+func Version() uint64 {
+	mu.RLock()
+	defer mu.RUnlock()
+	return version
+}
 
 type OpenChatBootstrap struct {
 	UserSpecs                  []string
@@ -43,6 +55,7 @@ func SetAll(next map[string]Value) {
 	for key, value := range next {
 		values[key] = value
 	}
+	version++
 }
 
 func GetAll() map[string]Value {
@@ -64,6 +77,7 @@ func SetValue(key string, value Value) {
 		values = map[string]Value{}
 	}
 	values[key] = value
+	version++
 }
 
 // DeleteValue removes a runtime value. Missing keys are ignored.
@@ -71,6 +85,42 @@ func DeleteValue(key string) {
 	mu.Lock()
 	defer mu.Unlock()
 	delete(values, key)
+	version++
+}
+
+// CustomProvider is a model provider backend registered explicitly through the
+// `providers:` block of the open-chat config file (ci#1208). It is stored in the
+// runtime configuration so the provider registry (backend/providerregistry) can
+// merge it without the config loader importing the registry.
+type CustomProvider struct {
+	// Name is the provider backend identifier used in model configurations.
+	Name string
+	// APIKey is an explicitly configured key. It is never logged.
+	APIKey string
+	// APIKeyEnv overrides the derived `<NAME>_API_KEY` variable.
+	APIKeyEnv string
+	// HostEnv overrides the derived `<NAME>_API_HOST` variable.
+	HostEnv string
+	// BaseURL is the provider's default API base URL.
+	BaseURL string
+	// RequiresHost marks providers without a usable default URL.
+	RequiresHost bool
+}
+
+// SetCustomProviders replaces the explicitly configured custom providers.
+func SetCustomProviders(next []CustomProvider) {
+	mu.Lock()
+	defer mu.Unlock()
+	customProviders = append([]CustomProvider(nil), next...)
+	version++
+}
+
+// GetCustomProviders returns a copy of the explicitly configured custom
+// providers.
+func GetCustomProviders() []CustomProvider {
+	mu.RLock()
+	defer mu.RUnlock()
+	return append([]CustomProvider(nil), customProviders...)
 }
 
 // SetConfigSource records the on-disk path the server was configured from. An

@@ -594,7 +594,7 @@ The compiler arm is a **second, separately named check**, `PR Gate / go`
 | Check | Produced by | Green means |
 | --- | --- | --- |
 | `PR Gate` | `.github/workflows/pr-gate.yaml`, job `name: PR Gate` | tracker link is anchored **and** touched Go files are `gofmt`-clean |
-| `PR Gate / go` | same file, job `name: PR Gate / go`, body `development/scripts/pr-gate-go.sh` | the module graph is reproducible, the buildable subset compiles **and** the touched packages in it pass `go test` |
+| `PR Gate / go` | same file, job `name: PR Gate / go`, body `development/scripts/pr-gate-go.sh` | the module graph is reproducible, the buildable subset compiles **and** the touched packages in it pass `go test` (verifies the private-free subset only; the private-module packages are owned by forge `run-pr-ci-go-tests`, ci#1223) |
 
 `PR Gate / go` is **not** a branch-protection requirement (only `PR Gate` is), so
 it cannot block a merge by itself — read the rollup, not just the green tick. It
@@ -624,6 +624,34 @@ only `go.mod` in this repo — there is no `go.work`):
 So when `PR Gate / go` is green while only part of the module was compiled, the
 check itself says so. When it is missing from the rollup, nothing was compiled.
 
+#### Who verifies the packages PR CI cannot compile (ci#1223)
+
+`PR Gate / go` runs on a github.com runner without a credential for the private
+integration repositories, so every package that (transitively) imports
+`github.com/msgmate-io/go-*` — 19 of them — is **never** compiled there, on any
+PR, for any diff. That is a declared narrowing, not a gap.
+
+The authoritative verifier for those packages is the forge Go suite: job
+`run-pr-ci-go-tests` in
+`.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml`, the one job that runs
+`development/scripts/build_tools.sh sync --frozen --profile full` and
+`resolve --profile full`, exports `GOWORK=backend/go.work` and then `go test`s
+the whole module, private-module packages included. It runs on any *forge* PR
+carrying the `test` label, and every merge to `dev` re-runs it on the automatic
+`[Dev promotion]` PR, so a compile error there cannot reach `main` (and
+ci.msgmate.io) without a red check on that PR. A PR hosted on github.com gets no
+forge run, so its private-module diff is compiled for the first time by that
+`[Dev promotion]` run.
+
+| Touched package | Authoritative verifier | When |
+| --- | --- | --- |
+| imports no private module | `PR Gate / go` (this check) | on the PR itself |
+| imports a `github.com/msgmate-io/go-*` module | forge `run-pr-ci-go-tests` | on a forge `test` PR, and on the `[Dev promotion]` PR before `main` advances |
+
+A green `PR Gate / go` is never evidence for the second row. Do not grow this
+check to cover it by hand: materialising the profile `go.work` in PR CI needs a
+scoped read-only token and is the tracked follow-up to ci#1223.
+
 `PR Gate` is deliberately thin. The heavy suites (`deploy`, `sandbox-test`,
 `build`, `e2e`, `test-core-only`, `ai-test-mock`, `ai-test-real`) stay on the
 forge and on the automatic `[Dev promotion]` PR — do not grow them here.
@@ -634,6 +662,11 @@ Rules for reading the gate:
   not exist is how three PRs became "mergeable with an empty rollup" (ci#1212).
 - **An absent `PR Gate / go` means nothing was compiled.** It carries no verdict
   and must not be read as one.
+- **`coverage: partial` means the forge owns the rest.** When the summary lists
+  touched-but-unverified packages, `PR Gate / go` carries no verdict for them —
+  neither green nor red. A diff touching them is only substantiated by a green
+  forge `run-pr-ci-go-tests` on that commit, or by the `[Dev promotion]` PR that
+  re-runs it (ci#1223).
 - `not applicable` is not `green` either: on the forge-hosted repository the
   github.com rollup is a mirror artefact and carries no evidence at all.
 - Retro-trigger an existing PR with the manual dispatch:
