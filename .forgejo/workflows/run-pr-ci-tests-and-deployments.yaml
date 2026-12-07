@@ -1112,30 +1112,27 @@ jobs:
           echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
 
 
-      # Persist the container's Go build cache between runs and inject it into
-      # the build through the `gobuildcache` build context (see Dockerfile). The
-      # Dockerfile's type=cache mount is intentionally NOT exported by
-      # cache-to=type=registry, so this actions/cache directory is the only
-      # durable compiler cache for the image build.
+      # Reuse the Go test shards' compiled-package cache as the image builder's
+      # `gobuildcache` context (see Dockerfile). The previous `docker-go-build`
+      # cache was always empty: the Dockerfile's type=cache mount lives inside
+      # the ephemeral buildx builder, and nothing writes it back to the host, so
+      # the image build recompiled the whole workspace every run. The Go-test
+      # shards already save this exact cache (stable key, shard 4), so restore
+      # the same key here and hand it to the build unchanged.
       #
       # Security note (CodeQL actions/cache-poisoning/direct-cache): keep the
       # cache outside GITHUB_WORKSPACE. workflow_dispatch runs in the
       # default-branch cache scope while checking out untrusted PR code, so an
       # in-workspace path (e.g. .ci-cache/go-build) would let that code poison the
       # default-branch cache. $RUNNER_TEMP is not under the checkout.
-      #
-      # Stable key (no github.sha): the cache is saved only when the dependency
-      # graph changes. A per-sha key re-uploaded the ~388 MB archive on every
-      # commit, and the registry layer cache now covers the rest.
       - name: Restore Go build cache
         if: steps.guard.outputs.should_run == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/open-chat-go-build-cache
-          key: docker-go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}
+          key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.mod', 'backend/go.sum', 'integrations.lock.json') }}
           restore-keys: |
-            docker-go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-
-            docker-go-build-${{ runner.os }}-
+            go-build-${{ runner.os }}-
 
       - name: Ensure Go build cache directory exists
         if: steps.guard.outputs.should_run == 'true'
@@ -1448,7 +1445,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}
+          key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.mod', 'backend/go.sum', 'integrations.lock.json') }}
           restore-keys: |
             go-build-${{ runner.os }}-
 
