@@ -1137,21 +1137,32 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: mkdir -p "$RUNNER_TEMP/open-chat-go-build-cache"
 
+      # Persist the Docker layer cache in the registry between runs. Without it
+      # the plain `docker build` above rebuilt the frontend/apk/dependency
+      # layers on every PR (the full-image step was 199-568s even when only a Go
+      # file changed). `docker/build-push-action` also handles the push and
+      # reports the digest, so the manual `docker push`/`docker inspect` pair is
+      # gone.
+      - name: Set up Docker Buildx
+        if: steps.guard.outputs.should_run == 'true'
+        uses: docker/setup-buildx-action@v3
+
       - name: Build and push backend image
         if: steps.guard.outputs.should_run == 'true'
         id: build
-        run: |
-          set -euo pipefail
-          IMAGE_URL="${{ steps.image.outputs.image_url }}"
-          docker build \
-            --target prod-alpine \
-            --build-arg INTEGRATION_PROFILE=full \
-            --build-context "gobuildcache=${{ runner.temp }}/open-chat-go-build-cache" \
-            -t "$IMAGE_URL" \
-            -f Dockerfile .
-          docker push "$IMAGE_URL"
-          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE_URL" | sed 's/.*@//')"
-          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: prod-alpine
+          push: true
+          tags: ${{ steps.image.outputs.image_url }}
+          build-args: |
+            INTEGRATION_PROFILE=full
+          build-contexts: |
+            gobuildcache=${{ runner.temp }}/open-chat-go-build-cache
+          cache-from: type=registry,ref=${{ steps.image.outputs.cache_ref }}
+          cache-to: type=registry,ref=${{ steps.image.outputs.cache_ref }},mode=max
 
       - name: Print built image provenance
         if: steps.guard.outputs.should_run == 'true'
@@ -1303,7 +1314,7 @@ jobs:
           fi
 
   run-pr-ci-go-tests:
-    name: Run PR CI Go Tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    name: Run PR CI Go Tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     # Go unit tests run natively and do not consume the backend image, so they
     # must not wait for the (slow) image build. Running them right after the
@@ -1318,6 +1329,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Keep this list in sync with SHARD_TOTAL below. Forgejo does not
+        # populate `strategy.job-total` (it renders empty), and mawk silently
+        # treats the empty divisor as "select every line" -- so every shard was
+        # running the whole suite. The wall clock was the full suite four times
+        # over and the compute was 4x.
         shard: [1, 2, 3, 4]
     outputs:
       should_test: ${{ steps.context.outputs.should_test }}
@@ -1412,14 +1428,32 @@ jobs:
           export PATH="/usr/local/go/bin:$PATH"
           go version
 
-      # setup-go only saves its cache while backend/go.sum is unchanged, so its
-      # Go build cache is effectively frozen and every run recompiles the whole
-      # dependency tree (the dominant cost of this job). Keep an additional
-      # per-commit build cache with restore-keys so the cache is refreshed every
-      # run and each shard can reuse the compiled packages.
-      - name: Restore Go build cache
+      # Two independent caches, restored by every shard but saved by ONE shard
+      # only (the save steps below are gated on matrix.shard == 1).
+      #
+      # * module cache: the `go mod download` in the materialize step was ~2 min
+      #   per shard; the key only changes with the dependency graph, so most PRs
+      #   restore it instead of re-downloading the world.
+      # * build cache: rolling per-commit key + restore-keys, so every run starts
+      #   from the previous run's compiled packages. setup-go only saves while
+      #   backend/go.sum is unchanged, which leaves its cache frozen.
+      #
+      # `actions/cache` saves in a post step, so all four shards used to write
+      # the same (large) archive and the loser paid ~133s for nothing.
+      - name: Restore Go module cache
+        id: go-mod-cache
         if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-
+
+      - name: Restore Go build cache
+        id: go-build-cache
+        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
           key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-${{ github.sha }}
@@ -1527,13 +1561,40 @@ jobs:
         env:
           ASYNQ_REDIS_ADDR: 127.0.0.1:6380
           SHARD_INDEX: ${{ matrix.shard }}
-          SHARD_TOTAL: ${{ strategy.job-total }}
+          # Must match the matrix list above: Forgejo leaves
+          # `strategy.job-total` empty and awk then selects all packages.
+          SHARD_TOTAL: "4"
         run: |
           set -euo pipefail
+          # Greedy least-loaded split, weighted by the last measured package
+          # times (api/chats and api/bots dominate; a plain round-robin put
+          # both heavy packages on one shard). Re-measure and adjust when a
+          # package becomes much slower; weights only need to be roughly right.
           packages="$(
             go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... \
               | grep -v '^$' \
-              | awk -v s="${SHARD_INDEX}" -v n="${SHARD_TOTAL}" 'NR % n == (s - 1)'
+              | awk -v n="${SHARD_TOTAL}" -v want="${SHARD_INDEX}" '
+                  function weight(p) {
+                    if (p == "backend/api/chats") return 110
+                    if (p == "backend/api/bots") return 100
+                    if (p == "backend/database") return 60
+                    if (p == "backend/cmd") return 38
+                    if (p == "backend/api/contacts") return 18
+                    if (p == "backend/api/user") return 13
+                    if (p == "backend/api/msgmate") return 12
+                    if (p == "backend/api/tools") return 9
+                    if (p ~ /^backend\/api\//) return 6
+                    return 1
+                  }
+                  {
+                    w = weight($0); best = 1
+                    for (i = 2; i <= n; i++) if (load[i] < load[best]) best = i
+                    load[best] += w
+                    count[best]++
+                    shard[best, count[best]] = $0
+                  }
+                  END { for (i = 1; i <= count[want]; i++) print shard[want, i] }
+                '
           )"
           if [ -z "${packages}" ]; then
             echo "::error::No test packages resolved for shard ${SHARD_INDEX}/${SHARD_TOTAL}."
@@ -1552,6 +1613,22 @@ jobs:
           docker compose -f docker-compose.ci.yaml logs redis || true
           docker compose -f docker-compose.ci.yaml down -v || true
 
+      # One writer per key: the first shard to finish refreshes the caches; the
+      # other three used to race it and pay the upload cost for nothing.
+      - name: Save Go module cache
+        if: always() && steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 1 && steps.go-mod-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
+
+      - name: Save Go build cache
+        if: always() && steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 1 && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
+
       - name: Finalize Go test status
         if: steps.guard.outputs.should_run == 'true'
         id: finalize
@@ -1559,12 +1636,12 @@ jobs:
           set -euo pipefail
           if [ "${{ steps.context.outputs.should_test }}" != "" ]; then
             if [ "${{ steps.go_tests.outcome }}" != "success" ]; then
-              echo "::error::Go tests failed on shard ${{ matrix.shard }}/${{ strategy.job-total }}."
+              echo "::error::Go tests failed on shard ${{ matrix.shard }}/4."
               exit 1
             fi
-            echo "Go suite shard ${{ matrix.shard }}/${{ strategy.job-total }}: passed."
+            echo "Go suite shard ${{ matrix.shard }}/4: passed."
           else
-            echo "Go suite shard ${{ matrix.shard }}/${{ strategy.job-total }}: skipped."
+            echo "Go suite shard ${{ matrix.shard }}/4: skipped."
           fi
 
   run-pr-ci-ai-mock-tests:
