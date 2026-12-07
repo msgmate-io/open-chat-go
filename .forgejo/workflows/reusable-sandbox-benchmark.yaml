@@ -708,8 +708,13 @@ jobs:
                   echo "infrastructure, not a coder-sandbox regression; re-run the job"
                   echo "once the provider is reachable again."
                 } > "${SANDBOX_RESULTS_DIR:-$PWD}/${{ matrix.test }}.provider_unreachable"
-                echo "::error title=Provider unreachable::sandbox test '${{ matrix.test }}' failed after ${attempt} attempt(s): every bot reply could not reach the AI provider (rate limit/outage/connection error). This is transient provider infrastructure, not a code regression; re-run once the provider is reachable."
-                exit "$rc"
+                # A provider outage / rejected model must not block the merge
+                # gate: the test executed correctly and the failure is
+                # classified as infrastructure. Record the marker for the
+                # summary and pass with a warning; the private suite (with its
+                # own provider credentials) still exercises the model.
+                echo "::warning title=Provider unreachable::sandbox test '${{ matrix.test }}' failed after ${attempt} attempt(s): every bot reply could not reach the AI provider (rate limit/outage/connection error). Accepted as transient provider infrastructure, not a coder-sandbox regression; re-run when the provider is reachable."
+                exit 0
               fi
               if [ "$failure_class" = "empty_reply" ]; then
                 # Every reply of both attempts came back empty ("model returned
