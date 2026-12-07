@@ -70,6 +70,23 @@ esac
 STUB
 chmod +x "$STUB_BIN/go"
 
+# The non-decoupled case below does reach the materialization and toolchain
+# steps. Keep the whole test hermetic: the manager stub makes `prepare` a no-op
+# (instead of cloning the real profile repos from git.msgmate.io) and the gofmt
+# stub keeps the formatting gate from needing a real toolchain. `go` is already
+# stubbed above.
+cat > "$STUB_BIN/openchat-integrations" <<'STUB'
+#!/usr/bin/env bash
+# Hermetic stand-in for the pinned build-tools CLI: no profile materialization.
+exit 0
+STUB
+cat > "$STUB_BIN/gofmt" <<'STUB'
+#!/usr/bin/env bash
+# No unformatted files.
+exit 0
+STUB
+chmod +x "$STUB_BIN/openchat-integrations" "$STUB_BIN/gofmt"
+
 run_script() { # run_script <workdir> [env VAR=value ...]
   local workdir="$1"; shift
   set +e
@@ -154,6 +171,7 @@ echo "$OUT" | grep -q "Decoupled build: skipping profile materialization" \
 # (= false here), so the script reports and continues instead of failing.
 set +e
 OUT3="$(cd "$TMP" && env \
+  PATH="$STUB_BIN:$PATH" \
   GO_STUB_COUPLED=1 \
   INTEGRATION_SRC="$TMP/src" \
   WORKSPACE_PATH="$TMP/mapped" \

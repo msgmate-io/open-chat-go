@@ -1112,11 +1112,13 @@ jobs:
           echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
 
 
-      # Persist the container's Go build cache between runs and inject it into
-      # the build through the `gobuildcache` build context (see Dockerfile). The
-      # Dockerfile's type=cache mount is intentionally NOT exported by
-      # cache-to=type=registry, so this actions/cache directory is the only
-      # durable compiler cache for the image build.
+      # Reuse the Go test shards' compiled-package cache as the image builder's
+      # `gobuildcache` context (see Dockerfile). The previous `docker-go-build`
+      # cache was always empty: the Dockerfile's type=cache mount lives inside
+      # the ephemeral buildx builder, and nothing writes it back to the host, so
+      # the image build recompiled the whole workspace every run. The Go-test
+      # shards already save this exact cache (stable key, shard 4), so restore
+      # the same key here and hand it to the build unchanged.
       #
       # Security note (CodeQL actions/cache-poisoning/direct-cache): keep the
       # cache outside GITHUB_WORKSPACE. workflow_dispatch runs in the
@@ -1125,33 +1127,43 @@ jobs:
       # default-branch cache. $RUNNER_TEMP is not under the checkout.
       - name: Restore Go build cache
         if: steps.guard.outputs.should_run == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/open-chat-go-build-cache
-          key: docker-go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-${{ github.sha }}
+          key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.mod', 'backend/go.sum', 'integrations.lock.json') }}
           restore-keys: |
-            docker-go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-
-            docker-go-build-${{ runner.os }}-
+            go-build-${{ runner.os }}-
 
       - name: Ensure Go build cache directory exists
         if: steps.guard.outputs.should_run == 'true'
         run: mkdir -p "$RUNNER_TEMP/open-chat-go-build-cache"
 
+      # Persist the Docker layer cache in the registry between runs. Without it
+      # the plain `docker build` above rebuilt the frontend/apk/dependency
+      # layers on every PR (the full-image step was 199-568s even when only a Go
+      # file changed). `docker/build-push-action` also handles the push and
+      # reports the digest, so the manual `docker push`/`docker inspect` pair is
+      # gone.
+      - name: Set up Docker Buildx
+        if: steps.guard.outputs.should_run == 'true'
+        uses: docker/setup-buildx-action@v3
+
       - name: Build and push backend image
         if: steps.guard.outputs.should_run == 'true'
         id: build
-        run: |
-          set -euo pipefail
-          IMAGE_URL="${{ steps.image.outputs.image_url }}"
-          docker build \
-            --target prod-alpine \
-            --build-arg INTEGRATION_PROFILE=full \
-            --build-context "gobuildcache=${{ runner.temp }}/open-chat-go-build-cache" \
-            -t "$IMAGE_URL" \
-            -f Dockerfile .
-          docker push "$IMAGE_URL"
-          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE_URL" | sed 's/.*@//')"
-          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: prod-alpine
+          push: true
+          tags: ${{ steps.image.outputs.image_url }}
+          build-args: |
+            INTEGRATION_PROFILE=full
+          build-contexts: |
+            gobuildcache=${{ runner.temp }}/open-chat-go-build-cache
+          cache-from: type=registry,ref=${{ steps.image.outputs.cache_ref }}
+          cache-to: type=registry,ref=${{ steps.image.outputs.cache_ref }},mode=max
 
       - name: Print built image provenance
         if: steps.guard.outputs.should_run == 'true'
@@ -1303,7 +1315,7 @@ jobs:
           fi
 
   run-pr-ci-go-tests:
-    name: Run PR CI Go Tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    name: Run PR CI Go Tests (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     # Go unit tests run natively and do not consume the backend image, so they
     # must not wait for the (slow) image build. Running them right after the
@@ -1318,6 +1330,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Keep this list in sync with SHARD_TOTAL below. Forgejo does not
+        # populate `strategy.job-total` (it renders empty), and mawk silently
+        # treats the empty divisor as "select every line" -- so every shard was
+        # running the whole suite. The wall clock was the full suite four times
+        # over and the compute was 4x.
         shard: [1, 2, 3, 4]
     outputs:
       should_test: ${{ steps.context.outputs.should_test }}
@@ -1405,26 +1422,31 @@ jobs:
         run: |
           set -euo pipefail
           go_version="$(awk '/^go /{print $2}' backend/go.mod)"
-          curl -fsSL --retry 3 -o /tmp/go.tar.gz "https://go.dev/dl/go${go_version}.linux-amd64.tar.gz"
+          curl -fsSL --http1.1 --retry 5 --retry-delay 2 --retry-all-errors -o /tmp/go.tar.gz "https://go.dev/dl/go${go_version}.linux-amd64.tar.gz"
           rm -rf /usr/local/go
           tar -C /usr/local -xzf /tmp/go.tar.gz
           echo "/usr/local/go/bin" >> "$GITHUB_PATH"
           export PATH="/usr/local/go/bin:$PATH"
           go version
 
-      # setup-go only saves its cache while backend/go.sum is unchanged, so its
-      # Go build cache is effectively frozen and every run recompiles the whole
-      # dependency tree (the dominant cost of this job). Keep an additional
-      # per-commit build cache with restore-keys so the cache is refreshed every
-      # run and each shard can reuse the compiled packages.
+      # The Go build cache is restored by every shard but saved by ONE shard
+      # only (`matrix.shard == 4`, the lightest group, so the save is off the
+      # critical path). The key is stable per dependency graph: a missing cache
+      # is saved once, then every run restores it. A per-sha key made every
+      # commit upload a fresh 388 MB archive (133s) for no benefit.
+      #
+      # Do NOT cache `~/go/pkg/mod` here: the full workspace module tree is
+      # ~1.46 GB and its upload took over 8 minutes, dwarfing the ~2 min
+      # `go mod download` it replaced. A prebuilt CI base image is the right
+      # fix for that; an actions/cache archive is not.
       - name: Restore Go build cache
+        id: go-build-cache
         if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-${{ github.sha }}
+          key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.mod', 'backend/go.sum', 'integrations.lock.json') }}
           restore-keys: |
-            go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-
             go-build-${{ runner.os }}-
 
       - name: Cache integration checkouts
@@ -1484,7 +1506,9 @@ jobs:
       # during the migration an integration the baseline does not pin is reported
       # as still-migrating, never failed.
       - name: Dependency-surface gate
-        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 1
+        # Run on the lightest group, not on shard 1 with api/chats: the gate is
+        # a single workspace-wide check and must not extend the critical shard.
+        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 4
         run: |
           set -euo pipefail
           bash development/scripts/check_dep_surface_gate.sh
@@ -1527,13 +1551,40 @@ jobs:
         env:
           ASYNQ_REDIS_ADDR: 127.0.0.1:6380
           SHARD_INDEX: ${{ matrix.shard }}
-          SHARD_TOTAL: ${{ strategy.job-total }}
+          # Must match the matrix list above: Forgejo leaves
+          # `strategy.job-total` empty and awk then selects all packages.
+          SHARD_TOTAL: "4"
         run: |
           set -euo pipefail
+          # Greedy least-loaded split, weighted by the last measured package
+          # times (api/chats and api/bots dominate; a plain round-robin put
+          # both heavy packages on one shard). Re-measure and adjust when a
+          # package becomes much slower; weights only need to be roughly right.
           packages="$(
             go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... \
               | grep -v '^$' \
-              | awk -v s="${SHARD_INDEX}" -v n="${SHARD_TOTAL}" 'NR % n == (s - 1)'
+              | awk -v n="${SHARD_TOTAL}" -v want="${SHARD_INDEX}" '
+                  function weight(p) {
+                    if (p == "backend/api/chats") return 110
+                    if (p == "backend/api/bots") return 100
+                    if (p == "backend/database") return 60
+                    if (p == "backend/cmd") return 38
+                    if (p == "backend/api/contacts") return 18
+                    if (p == "backend/api/user") return 13
+                    if (p == "backend/api/msgmate") return 12
+                    if (p == "backend/api/tools") return 9
+                    if (p ~ /^backend\/api\//) return 6
+                    return 1
+                  }
+                  {
+                    w = weight($0); best = 1
+                    for (i = 2; i <= n; i++) if (load[i] < load[best]) best = i
+                    load[best] += w
+                    count[best]++
+                    shard[best, count[best]] = $0
+                  }
+                  END { for (i = 1; i <= count[want]; i++) print shard[want, i] }
+                '
           )"
           if [ -z "${packages}" ]; then
             echo "::error::No test packages resolved for shard ${SHARD_INDEX}/${SHARD_TOTAL}."
@@ -1552,6 +1603,16 @@ jobs:
           docker compose -f docker-compose.ci.yaml logs redis || true
           docker compose -f docker-compose.ci.yaml down -v || true
 
+      # One writer per key, on the lightest shard, and only when the stable key
+      # missed. A re-run of the same dependency graph hits the cache and skips
+      # the upload entirely.
+      - name: Save Go build cache
+        if: always() && steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 4 && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
+
       - name: Finalize Go test status
         if: steps.guard.outputs.should_run == 'true'
         id: finalize
@@ -1559,12 +1620,12 @@ jobs:
           set -euo pipefail
           if [ "${{ steps.context.outputs.should_test }}" != "" ]; then
             if [ "${{ steps.go_tests.outcome }}" != "success" ]; then
-              echo "::error::Go tests failed on shard ${{ matrix.shard }}/${{ strategy.job-total }}."
+              echo "::error::Go tests failed on shard ${{ matrix.shard }}/4."
               exit 1
             fi
-            echo "Go suite shard ${{ matrix.shard }}/${{ strategy.job-total }}: passed."
+            echo "Go suite shard ${{ matrix.shard }}/4: passed."
           else
-            echo "Go suite shard ${{ matrix.shard }}/${{ strategy.job-total }}: skipped."
+            echo "Go suite shard ${{ matrix.shard }}/4: skipped."
           fi
 
   run-pr-ci-ai-mock-tests:
@@ -2324,7 +2385,17 @@ jobs:
     if: |
       always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped') && (needs.approve-and-dispatch-deploy.result == 'success' || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'production') || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'main'))
     uses: ./.forgejo/workflows/reusable-sandbox-benchmark.yaml
+    # ci#1207: Forgejo does not hand the caller's secrets to a reusable workflow
+    # implicitly. Without this the reusable `profile-setup` falls back to the
+    # repository-scoped `github.token`, which cannot read the private
+    # `msgmate-io/open-chat-go-ci` mirror -> "403 User permission denied".
+    secrets: inherit
     with:
+      # The public sandbox suite is opt-in through the `sandbox-test` label; an
+      # ordinary `test` PR must skip it (the gate accepts `skipped` when the
+      # label is absent). Forgejo cannot read `needs.*.outputs` in a job-level
+      # `if:`, so the reusable workflow gates itself on this input.
+      enabled: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '' }}
       target_ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
       backend_image: ${{ needs.build-backend-image-once.outputs.image_url }}
       # Plain `sandbox-test` runs all tests; `sandbox-test:<tag>` labels narrow
@@ -2922,7 +2993,11 @@ jobs:
               # The checkout above pins the PR head with a depth-1 fetch, so the
               # base commit is not present locally: fetch it before diffing.
               git fetch --depth=1 origin "${BASE_SHA}" >/dev/null 2>&1 || true
-              TESTONLY='^(\.forgejo/|\.github/|development/|scripts/|test/|backend/.*_test\.go|go\.mod$|go\.sum$|backend/go\.mod$|backend/go\.sum$)'
+              # CI/build-tooling-only PRs do not implement a product leaf.
+              # Include Dockerfiles (and their variants) alongside the workflow,
+              # dev-script and test paths: a base-image or build-layer fix has
+              # no product tracker issue to link.
+              TESTONLY='^(\.forgejo/|\.github/|development/|scripts/|test/|Dockerfile$|.*\.dockerfile$|backend/.*_test\.go|go\.mod$|go\.sum$|backend/go\.mod$|backend/go\.sum$)'
               FILES="$(git diff --name-only "${BASE_SHA}" "${HEAD_SHA}" 2>/dev/null || \
                 git diff --name-only "origin/${{ github.event.pull_request.base.ref }}...${HEAD_SHA}" 2>/dev/null || true)"
               if printf '%s\n' "$FILES" | grep -qE "$TESTONLY"; then
@@ -3720,7 +3795,7 @@ jobs:
         run: |
           set -euo pipefail
           go_version="$(awk '/^go /{print $2}' backend/go.mod)"
-          curl -fsSL --retry 3 -o /tmp/go.tar.gz "https://go.dev/dl/go${go_version}.linux-amd64.tar.gz"
+          curl -fsSL --http1.1 --retry 5 --retry-delay 2 --retry-all-errors -o /tmp/go.tar.gz "https://go.dev/dl/go${go_version}.linux-amd64.tar.gz"
           rm -rf /usr/local/go
           tar -C /usr/local -xzf /tmp/go.tar.gz
           echo "/usr/local/go/bin" >> "$GITHUB_PATH"
@@ -4171,6 +4246,7 @@ jobs:
     if: |
       always() && needs.approve-and-dispatch-deploy.result == 'success'
     env:
+      SERVER_URL: ${{ github.server_url }}
       CI_DISPATCH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       DISPATCH_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
       DISPATCH_REF: ${{ needs.approve-and-dispatch-deploy.outputs.dispatch_ref }}
@@ -4452,14 +4528,20 @@ jobs:
                [ "$run_status" != "cancelled" ] &&
                [ "$run_status" != "skipped" ] &&
                [ "$run_status" != "timed_out" ] &&
-               [ "$run_status" != "startup_failure" ]; then
+               [ "$run_status" != "startup_failure" ] &&
+               [ "$run_status" != "startup-failure" ]; then
             # ci#832: GitHub can leave a run's top-level status at in_progress long after
             # every job of that run has finished (observed on the dispatched deploy: the run's
             # single job completed successfully 30+ minutes before the run record settled), so
             # polling only the top-level status timed out at CI_WAIT_MAX_SECONDS and dyed the
             # whole run red although the dispatched deploy had actually succeeded. When the
             # top-level status is stale but every job is already terminal, trust the jobs.
-            jobs_json="$(github_api_get "${{ github.server_url }}/api/v1/repos/${ci_repo}/actions/runs/${run_id}/jobs?per_page=100" || true)"
+            # ci#1207: `${{ github.server_url }}` here is substituted into the
+            # shell text; when it is not expanded bash tries to expand it itself
+            # and the whole line dies with
+            # `.../actions/runs/${run_id}/jobs?per_page=100: bad substitution`.
+            # Read it from the job's SERVER_URL env entry instead.
+            jobs_json="$(github_api_get "${SERVER_URL}/api/v1/repos/${ci_repo}/actions/runs/${run_id}/jobs?per_page=100" || true)"
             jobs_total="$(jq -r '.total_count // 0' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 0)"
             jobs_pending="$(jq -r '[.jobs[]? | select(.status != "completed")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
             jobs_failed="$(jq -r '[.jobs[]? | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "startup_failure")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
@@ -5819,6 +5901,7 @@ jobs:
     environment:
       name: ${{ needs.resolve-merged-deployment.outputs.deployment_name }}
     env:
+      SERVER_URL: ${{ github.server_url }}
       CI_DISPATCH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       CI_REF: ${{ vars.CI_REF || 'main' }}
       DEPLOY_BOT_USER: ${{ vars.DEPLOY_BOT_USER || 'forgejo-admin' }}
@@ -6312,7 +6395,12 @@ jobs:
             # polling only the top-level status timed out at CI_WAIT_MAX_SECONDS and dyed the
             # whole run red although the dispatched deploy had actually succeeded. When the
             # top-level status is stale but every job is already terminal, trust the jobs.
-            jobs_json="$(github_api_get "${{ github.server_url }}/api/v1/repos/${ci_repo}/actions/runs/${run_id}/jobs?per_page=100" || true)"
+            # ci#1207: `${{ github.server_url }}` here is substituted into the
+            # shell text; when it is not expanded bash tries to expand it itself
+            # and the whole line dies with
+            # `.../actions/runs/${run_id}/jobs?per_page=100: bad substitution`.
+            # Read it from the job's SERVER_URL env entry instead.
+            jobs_json="$(github_api_get "${SERVER_URL}/api/v1/repos/${ci_repo}/actions/runs/${run_id}/jobs?per_page=100" || true)"
             jobs_total="$(jq -r '.total_count // 0' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 0)"
             jobs_pending="$(jq -r '[.jobs[]? | select(.status != "completed")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
             jobs_failed="$(jq -r '[.jobs[]? | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "startup_failure")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
