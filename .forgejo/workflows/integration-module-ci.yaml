@@ -116,6 +116,12 @@ jobs:
 
       - name: workflow yaml parses
         run: |
+          # The node:20-bookworm runner has python3 but not PyYAML; install it
+          # (the job runs as root) instead of failing before the check.
+          if ! python3 -c 'import yaml' >/dev/null 2>&1; then
+            apt-get update -qq
+            apt-get install -y -qq python3-yaml
+          fi
           python3 - <<'PY'
           import pathlib
           import yaml
