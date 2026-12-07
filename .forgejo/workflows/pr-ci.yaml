@@ -47,6 +47,20 @@ jobs:
           export PATH="/usr/local/go/bin:$PATH"
           go version
 
+      # The backend job runs `go test ./...` on the full workspace; without a
+      # module cache every PR re-downloads the whole dependency graph. Keep the
+      # rolling build cache too so a new commit only recompiles what changed.
+      - name: Cache Go modules and build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-ci-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            go-ci-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-
+            go-ci-${{ runner.os }}-
+
       - name: Install build tools
         run: |
           set -euo pipefail
