@@ -98,18 +98,6 @@ func BotReplyHasWork(inspector *asynq.Inspector, chatUUID string) bool {
 	if inspector == nil || chatUUID == "" {
 		return false
 	}
-	// The base reply task has a stable id, so look it up directly before the
-	// paginated listings below. `botReplyTasks` scans at most one page (100
-	// tasks); on a busy test queue (many packages share one Redis) the chat's
-	// task can sit beyond that page and the dispatch dedupe guard would miss a
-	// genuinely live interaction. Active tasks still go through the orphan
-	// check below, so this fast path only claims pending/scheduled/retry work.
-	if info, err := inspector.GetTaskInfo(QueueDefault, BotReplyTaskID(chatUUID)); err == nil && info != nil {
-		switch info.State {
-		case asynq.TaskStatePending, asynq.TaskStateScheduled, asynq.TaskStateRetry:
-			return true
-		}
-	}
 	// ci#1195: an active listing whose tasks are all orphaned is dead work. It
 	// must not keep dispatch dedupe (or any other liveness caller) convinced that
 	// a turn is running, or the chat never gets its reply re-dispatched.
