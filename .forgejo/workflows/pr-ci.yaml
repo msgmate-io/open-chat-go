@@ -47,18 +47,16 @@ jobs:
           export PATH="/usr/local/go/bin:$PATH"
           go version
 
-      # The backend job runs `go test ./...` on the full workspace; without a
-      # module cache every PR re-downloads the whole dependency graph. Keep the
-      # rolling build cache too so a new commit only recompiles what changed.
-      - name: Cache Go modules and build cache
+      # Keep the compiled-package cache. Do not cache the 1.46 GB
+      # ~/go/pkg/mod tree here: its upload dwarfed the ~2 min `go mod download`
+      # it replaced. A prebuilt CI base image is the right way to ship the
+      # module cache; this stable key saves once per dependency graph.
+      - name: Cache Go build cache
         uses: actions/cache@v4
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-ci-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-${{ github.sha }}
+          path: ~/.cache/go-build
+          key: go-ci-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}
           restore-keys: |
-            go-ci-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-
             go-ci-${{ runner.os }}-
 
       - name: Install build tools

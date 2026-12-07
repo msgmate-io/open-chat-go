@@ -1123,12 +1123,16 @@ jobs:
       # default-branch cache scope while checking out untrusted PR code, so an
       # in-workspace path (e.g. .ci-cache/go-build) would let that code poison the
       # default-branch cache. $RUNNER_TEMP is not under the checkout.
+      #
+      # Stable key (no github.sha): the cache is saved only when the dependency
+      # graph changes. A per-sha key re-uploaded the ~388 MB archive on every
+      # commit, and the registry layer cache now covers the rest.
       - name: Restore Go build cache
         if: steps.guard.outputs.should_run == 'true'
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/open-chat-go-build-cache
-          key: docker-go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-${{ github.sha }}
+          key: docker-go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}
           restore-keys: |
             docker-go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-
             docker-go-build-${{ runner.os }}-
@@ -1428,37 +1432,24 @@ jobs:
           export PATH="/usr/local/go/bin:$PATH"
           go version
 
-      # Two independent caches, restored by every shard but saved by ONE shard
-      # only (the save steps below are gated on matrix.shard == 1).
+      # The Go build cache is restored by every shard but saved by ONE shard
+      # only (`matrix.shard == 4`, the lightest group, so the save is off the
+      # critical path). The key is stable per dependency graph: a missing cache
+      # is saved once, then every run restores it. A per-sha key made every
+      # commit upload a fresh 388 MB archive (133s) for no benefit.
       #
-      # * module cache: the `go mod download` in the materialize step was ~2 min
-      #   per shard; the key only changes with the dependency graph, so most PRs
-      #   restore it instead of re-downloading the world.
-      # * build cache: rolling per-commit key + restore-keys, so every run starts
-      #   from the previous run's compiled packages. setup-go only saves while
-      #   backend/go.sum is unchanged, which leaves its cache frozen.
-      #
-      # `actions/cache` saves in a post step, so all four shards used to write
-      # the same (large) archive and the loser paid ~133s for nothing.
-      - name: Restore Go module cache
-        id: go-mod-cache
-        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}
-          restore-keys: |
-            go-mod-${{ runner.os }}-
-
+      # Do NOT cache `~/go/pkg/mod` here: the full workspace module tree is
+      # ~1.46 GB and its upload took over 8 minutes, dwarfing the ~2 min
+      # `go mod download` it replaced. A prebuilt CI base image is the right
+      # fix for that; an actions/cache archive is not.
       - name: Restore Go build cache
         id: go-build-cache
         if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-${{ github.sha }}
+          key: go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}
           restore-keys: |
-            go-build-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}-
             go-build-${{ runner.os }}-
 
       - name: Cache integration checkouts
@@ -1518,7 +1509,9 @@ jobs:
       # during the migration an integration the baseline does not pin is reported
       # as still-migrating, never failed.
       - name: Dependency-surface gate
-        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 1
+        # Run on the lightest group, not on shard 1 with api/chats: the gate is
+        # a single workspace-wide check and must not extend the critical shard.
+        if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 4
         run: |
           set -euo pipefail
           bash development/scripts/check_dep_surface_gate.sh
@@ -1613,17 +1606,11 @@ jobs:
           docker compose -f docker-compose.ci.yaml logs redis || true
           docker compose -f docker-compose.ci.yaml down -v || true
 
-      # One writer per key: the first shard to finish refreshes the caches; the
-      # other three used to race it and pay the upload cost for nothing.
-      - name: Save Go module cache
-        if: always() && steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 1 && steps.go-mod-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
-
+      # One writer per key, on the lightest shard, and only when the stable key
+      # missed. A re-run of the same dependency graph hits the cache and skips
+      # the upload entirely.
       - name: Save Go build cache
-        if: always() && steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 1 && steps.go-build-cache.outputs.cache-hit != 'true'
+        if: always() && steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 4 && steps.go-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/go-build
