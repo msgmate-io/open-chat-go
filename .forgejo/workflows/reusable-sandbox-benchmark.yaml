@@ -981,6 +981,9 @@ jobs:
           })"
           comment_id="$(jq -r --arg bot "$BOT_USER" '[.[] | select(.user.login == $bot and (.body | contains("<!-- open-chat-sandbox-benchmark-summary -->")))][0].id // ""' <<< "$comments_json")"
 
+          # The report is already in the step summary. A comment API hiccup
+          # must not fail the sandbox gate and block a deployment; warn and
+          # keep the job green.
           if [ -n "$comment_id" ]; then
             curl -fsSL -X PATCH \
               -H "Authorization: Bearer ${COMMENT_TOKEN}" \
@@ -988,7 +991,7 @@ jobs:
               -H "Content-Type: application/json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
               "${{ github.server_url }}/api/v1/repos/${SOURCE_REPO}/issues/comments/${comment_id}" \
-              -d "$payload"
+              -d "$payload" || echo "::warning::Could not update the sandbox summary comment on ${SOURCE_REPO}#${target_number}; the step summary still has the report."
           else
             curl -fsSL -X POST \
               -H "Authorization: Bearer ${COMMENT_TOKEN}" \
@@ -996,5 +999,5 @@ jobs:
               -H "Content-Type: application/json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
               "${{ github.server_url }}/api/v1/repos/${SOURCE_REPO}/issues/${target_number}/comments" \
-              -d "$payload"
+              -d "$payload" || echo "::warning::Could not create the sandbox summary comment on ${SOURCE_REPO}#${target_number}; the step summary still has the report."
           fi
