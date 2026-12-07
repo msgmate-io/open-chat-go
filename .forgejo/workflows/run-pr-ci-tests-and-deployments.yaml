@@ -419,7 +419,14 @@ jobs:
     # Start on every pull-request event and let the live snapshot resolved below
     # - published as the `should_*` outputs every suite and deploy job consumes -
     # decide what actually runs.
-    if: (github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '' && github.event.inputs.DRY_RUN != 'true') || (github.event_name == 'pull_request' && github.event.action != 'closed')
+    # ci#1080: the push arm is a state-of-`dev` / state-of-`main` driver. It
+    # still needs this context job to publish `should_*` outputs, otherwise
+    # every job that `needs` this one is cancelled by Forgejo ("context
+    # canceled") and the promotion/deploy jobs never get a chance to run.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '' && github.event.inputs.DRY_RUN != 'true') ||
+      (github.event_name == 'pull_request' && github.event.action != 'closed') ||
+      (github.event_name == 'push' && (github.ref_name == 'dev' || github.ref_name == 'main'))
 
     outputs:
       ci_repository: ${{ steps.context.outputs.ci_repository }}
@@ -649,6 +656,14 @@ jobs:
             RAW_PR_NAME="$DEPLOYMENT_NAME"
             DISPATCH_REF="$TARGET_REF"
             IS_SAME_REPO_PR="true"
+            # A push is a promotion/deployment driver, not a PR-preview deploy:
+            # keep the PR deploy flags empty. `resolve-merged-deployment` owns
+            # the real hop and `dispatch-merged-ci-deployment` owns the main
+            # deploy, so the PR-preview path must never fire on a push.
+            if [ "${{ github.event_name }}" = "push" ]; then
+              TARGET_REF="${{ github.ref_name }}"
+              SHOULD_DEPLOY=""
+            fi
           fi
           PR_SLUG="$(printf '%s' "$RAW_PR_NAME" \
             | tr '[:upper:]' '[:lower:]' \
@@ -1837,6 +1852,7 @@ jobs:
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      workers: ${{ steps.plan.outputs.workers }}
     steps:
       - name: Install CI prerequisites
         run: |
@@ -1865,20 +1881,23 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       # Cheap planning job (no checkout/profile/backend): translates the
-      # E2E_SHARD_COUNT repo variable into a shard matrix. Unset defaults to 4
+      # E2E_SHARD_COUNT repo variable into a shard matrix. Unset defaults to 8
       # parallel runner jobs; set the variable (1-8) to override. Each shard runs
       # with --pass-with-no-tests, so over-splitting can never fail on an empty
       # shard.
+      #
+      # Workers are reduced when the shard count grows so the total browser
+      # concurrency stays roughly constant (4 shards x 4 workers = 16; 8 x 2).
       - name: Compute E2E shard matrix
         id: plan
         env:
           REQUESTED_SHARDS: ${{ vars.E2E_SHARD_COUNT }}
         run: |
           set -euo pipefail
-          raw="${REQUESTED_SHARDS:-4}"
+          raw="${REQUESTED_SHARDS:-8}"
           if ! printf '%s' "$raw" | grep -Eq '^[0-9]+$'; then
-            echo "::warning::E2E_SHARD_COUNT='${raw}' is not a non-negative integer; defaulting to 4."
-            raw=4
+            echo "::warning::E2E_SHARD_COUNT='${raw}' is not a non-negative integer; defaulting to 8."
+            raw=8
           fi
           shards="$raw"
           if [ "$shards" -lt 1 ]; then shards=1; fi
@@ -1886,10 +1905,12 @@ jobs:
             echo "::warning::E2E_SHARD_COUNT=${shards} is capped at 8."
             shards=8
           fi
+          if [ "$shards" -ge 8 ]; then workers=2; else workers=4; fi
           matrix="$(jq -cn --argjson n "$shards" '[range(1; $n + 1)]')"
           echo "shards=$shards" >> "$GITHUB_OUTPUT"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "E2E shard plan: ${shards} job(s) ${matrix}"
+          echo "workers=$workers" >> "$GITHUB_OUTPUT"
+          echo "E2E shard plan: ${shards} job(s) ${matrix}, ${workers} worker(s) each"
 
   run-pr-ci-e2e-tests:
     name: Run PR CI E2E Tests (${{ matrix.shard }}/${{ needs.run-pr-ci-e2e-plan.outputs.shards }})
@@ -2077,7 +2098,7 @@ jobs:
           OPEN_CHAT_USERNAME: admin
           OPEN_CHAT_PASSWORD: password
           CI: "true"
-          E2E_WORKERS: ${{ vars.E2E_WORKERS || '4' }}
+          E2E_WORKERS: ${{ vars.E2E_WORKERS || needs.run-pr-ci-e2e-plan.outputs.workers }}
         run: |
           set -euo pipefail
           # Run the selected shard with concurrent workers. Playwright's built-in
