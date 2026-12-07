@@ -205,6 +205,8 @@ jobs:
     name: smoke build an integration module
     if: github.event_name == 'workflow_dispatch'
     uses: ./.forgejo/workflows/reusable-integration-module-ci.yaml
+    # ci#1207: secrets are not implicit for a reusable workflow.
+    secrets: inherit
     with:
       integration_repository: ${{ inputs.integration_repository }}
       integration_ref: ${{ inputs.integration_ref }}

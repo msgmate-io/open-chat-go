@@ -2324,7 +2324,17 @@ jobs:
     if: |
       always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped') && (needs.approve-and-dispatch-deploy.result == 'success' || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'production') || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'main'))
     uses: ./.forgejo/workflows/reusable-sandbox-benchmark.yaml
+    # ci#1207: Forgejo does not hand the caller's secrets to a reusable workflow
+    # implicitly. Without this the reusable `profile-setup` falls back to the
+    # repository-scoped `github.token`, which cannot read the private
+    # `msgmate-io/open-chat-go-ci` mirror -> "403 User permission denied".
+    secrets: inherit
     with:
+      # The public sandbox suite is opt-in through the `sandbox-test` label; an
+      # ordinary `test` PR must skip it (the gate accepts `skipped` when the
+      # label is absent). Forgejo cannot read `needs.*.outputs` in a job-level
+      # `if:`, so the reusable workflow gates itself on this input.
+      enabled: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '' }}
       target_ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
       backend_image: ${{ needs.build-backend-image-once.outputs.image_url }}
       # Plain `sandbox-test` runs all tests; `sandbox-test:<tag>` labels narrow

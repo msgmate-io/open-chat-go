@@ -84,6 +84,8 @@ jobs:
   sandbox-benchmark:
     name: Sandbox Benchmark
     uses: ./.forgejo/workflows/reusable-sandbox-benchmark.yaml
+    # ci#1207: reusable workflows only see secrets that the `uses:` job passes.
+    secrets: inherit
     with:
       target_ref: ${{ inputs.target_ref }}
       backend_image: ${{ inputs.backend_image }}
