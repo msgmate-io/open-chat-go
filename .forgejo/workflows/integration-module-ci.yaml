@@ -105,8 +105,10 @@ jobs:
       - name: shellcheck
         run: |
           if ! command -v shellcheck >/dev/null 2>&1; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq shellcheck
+            # The job container runs as root and has no `sudo`; using it here
+            # failed with "sudo: command not found" before the check ever ran.
+            apt-get update -qq
+            apt-get install -y -qq shellcheck
           fi
           shellcheck development/scripts/integration_module_ci.sh
           shellcheck development/scripts/integration_workspace_path.sh
