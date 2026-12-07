@@ -16,13 +16,21 @@ ARG INTEGRATION_PROFILE=core-only
 # The build context already contains the prepared integration checkouts and the
 # private manifest fragment; never fetch profile repos inside the image.
 ENV OPENCHAT_NO_SETUP=1
-RUN apk add --no-cache python3 py3-pip git
+# ci#1207: alpine python3/py3-pip do NOT bundle setuptools or PyYAML, so a plain
+# `pip install <local dir>` makes pip spin up an isolated build env and download
+# `setuptools>=68` and `PyYAML>=6.0` from files.pythonhosted.org. The CI runner's
+# egress to PyPI times out (ReadTimeoutError, 15s, Max retries exceeded) and the
+# whole build dies before any code is compiled. Install the build/runtime
+# requirements from apk and install the local package with `--no-build-isolation
+# --no-deps` so the step needs no network at all.
+RUN apk add --no-cache python3 py3-pip py3-setuptools py3-yaml git
 WORKDIR /workspace
 COPY integrations.yaml integrations.lock.json /workspace/
 COPY development/ /workspace/development/
 COPY clients/integrations /workspace/clients/integrations
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --break-system-packages /workspace/development/build-tools
+    pip install --break-system-packages --no-build-isolation --no-deps \
+        /workspace/development/build-tools
 COPY frontend/ /workspace/frontend/
 WORKDIR /workspace/frontend
 # Link integration-owned pages (kept in the integration repositories) before
@@ -66,7 +74,10 @@ ENV OPENCHAT_NO_SETUP=1
 
 WORKDIR /backend
 
-RUN apk add --no-cache gcc musl-dev bash libc6-compat python3 py3-pip py3-yaml git
+# ci#1207: py3-setuptools is required so the build-tools install can run with
+# `--no-build-isolation`; without it pip fetches setuptools from PyPI and the
+# runner's egress times out (same failure as the frontend stage above).
+RUN apk add --no-cache gcc musl-dev bash libc6-compat python3 py3-pip py3-setuptools py3-yaml git
 # Warm the Go standard-library build cache once and stash it at /gocache. This
 # layer depends only on the Go toolchain, NOT on the application source, so it
 # survives every source/integration change and is reused from the layer cache
@@ -88,7 +99,8 @@ COPY integrations.yaml /integrations.yaml
 COPY integrations.lock.json /integrations.lock.json
 COPY development/ /development/
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --break-system-packages /development/build-tools
+    pip install --break-system-packages --no-build-isolation --no-deps \
+        /development/build-tools
 COPY --from=manifests /clients /clients
 COPY backend/go.mod backend/go.sum ./
 # Generate the workspace for this profile and download the entire module graph
