@@ -2423,7 +2423,7 @@ jobs:
       # the suite to matching tests (union of all such labels).
       tags: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_tags }}
       opencode_provider: openrouter
-      opencode_model: deepseek/deepseek-v4.1-flash-1017
+      opencode_model: deepseek/deepseek-v4-flash-0731
       sandbox_interaction_timeout: "720"
       upload_artifacts: true
       post_results: true
@@ -4779,7 +4779,7 @@ jobs:
           OPENROUTER_API_HOST: ${{ env.AI_API_HOST }}
           OPENROUTER_API_KEY: ${{ env.AI_API_KEY }}
           AI_TEST_BASELINE_BACKEND: openrouter
-          AI_TEST_BASELINE_MODEL: deepseek/deepseek-v4.1-flash-1017
+          AI_TEST_BASELINE_MODEL: deepseek/deepseek-v4-flash-0731
           AI_PROCESS_TESTS_SKIP_INSTALL: "1"
           AI_PROCESS_TESTS_VERBOSE: "1"
           PYTHONUNBUFFERED: "1"
