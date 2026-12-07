@@ -2996,7 +2996,11 @@ jobs:
               # The checkout above pins the PR head with a depth-1 fetch, so the
               # base commit is not present locally: fetch it before diffing.
               git fetch --depth=1 origin "${BASE_SHA}" >/dev/null 2>&1 || true
-              TESTONLY='^(\.forgejo/|\.github/|development/|scripts/|test/|backend/.*_test\.go|go\.mod$|go\.sum$|backend/go\.mod$|backend/go\.sum$)'
+              # CI/build-tooling-only PRs do not implement a product leaf.
+              # Include Dockerfiles (and their variants) alongside the workflow,
+              # dev-script and test paths: a base-image or build-layer fix has
+              # no product tracker issue to link.
+              TESTONLY='^(\.forgejo/|\.github/|development/|scripts/|test/|Dockerfile$|.*\.dockerfile$|backend/.*_test\.go|go\.mod$|go\.sum$|backend/go\.mod$|backend/go\.sum$)'
               FILES="$(git diff --name-only "${BASE_SHA}" "${HEAD_SHA}" 2>/dev/null || \
                 git diff --name-only "origin/${{ github.event.pull_request.base.ref }}...${HEAD_SHA}" 2>/dev/null || true)"
               if printf '%s\n' "$FILES" | grep -qE "$TESTONLY"; then
