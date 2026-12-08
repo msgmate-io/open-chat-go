@@ -44,7 +44,7 @@ backend/data.db-journal
 backend/.devbin/
 backend/.generated/
 kubeconfig.yaml
-kubeconfig_prod.yaml
+kubeconfig*.yaml
 .playwright-mcp/
 backend/uploads/*
 backend/open-chat.json
