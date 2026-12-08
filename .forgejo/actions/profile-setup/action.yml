@@ -12,8 +12,12 @@ inputs:
     required: false
     default: default
   token:
-    description: GitHub token used for private clones
+    description: Forgejo token used for private clones
     required: true
+  github_token:
+    description: Optional GitHub token for github.com clones (Little World)
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -22,14 +26,11 @@ runs:
       shell: bash
       env:
         PROFILE_TOKEN: ${{ inputs.token }}
-        SERVER_URL: ${{ github.server_url }}
+        PROFILE_GITHUB_TOKEN: ${{ inputs.github_token }}
       run: |
         set -euo pipefail
-        host="${SERVER_URL#https://}"
-        if [ "$host" = "github.com" ]; then
-          git config --global url."https://x-access-token:${PROFILE_TOKEN}@github.com/".insteadOf "https://github.com/"
-        else
-          git config --global url."https://oauth2:${PROFILE_TOKEN}@${host}/".insteadOf "${SERVER_URL}/"
-        fi
+        # One credential helper for both hosts; no URL rewriting and no token
+        # written into .gitconfig or the clone URL.
+        source "${GITHUB_WORKSPACE}/development/scripts/git-credentials.sh" configure "${PROFILE_TOKEN}" "${PROFILE_GITHUB_TOKEN}"
         BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
         "$BUILD_TOOLS" setup --profile "${{ inputs.profile }}"

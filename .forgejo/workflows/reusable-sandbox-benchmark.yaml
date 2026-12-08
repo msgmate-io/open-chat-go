@@ -295,8 +295,7 @@ jobs:
           # ci#1207: same Forgejo rewrite as the sandbox-image-ensure job; the
           # `full-ci` sync clones open-chat-go-ci from git.msgmate.io and needs
           # the token, not just the GitHub rewrite.
-          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
-          git config --global url."https://x-access-token:${{ secrets.BOT_TOKEN || github.token }}@github.com/".insteadOf "https://github.com/"
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile full-ci
 
@@ -391,8 +390,7 @@ jobs:
           # Install the Forgejo rewrite too, using the same token the full-suite
           # job already uses (see `Materialize full integrations` in
           # run-pr-ci-tests-and-deployments.yaml).
-          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
-          git config --global url."https://x-access-token:${{ secrets.BOT_TOKEN || github.token }}@github.com/".insteadOf "https://github.com/"
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile full-ci
 
@@ -579,8 +577,7 @@ jobs:
           set -euo pipefail
           # ci#1207: the `full-ci` sync clones open-chat-go-ci from git.msgmate.io;
           # the GitHub-only rewrite leaves that clone unauthenticated -> 403.
-          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
-          git config --global url."https://x-access-token:${{ secrets.BOT_TOKEN || github.token }}@github.com/".insteadOf "https://github.com/"
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile full-ci
 
