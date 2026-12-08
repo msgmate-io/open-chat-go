@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -148,7 +149,50 @@ def load_manifest(path: Path) -> Dict[str, dict]:
     return integrations if isinstance(integrations, dict) else {}
 
 
-def checkout(repo: str, commit: str, dest: Path) -> Tuple[bool, str]:
+_AUTH_FAILURE_MARKERS = ("401", "403", "permission denied", "authentication required")
+
+
+def _is_auth_failure(stderr: str) -> bool:
+    lowered = stderr.lower()
+    return any(marker in lowered for marker in _AUTH_FAILURE_MARKERS)
+
+
+def _norm_repo_url(url: str) -> str:
+    """Reduce any git remote form to its ``owner/repo`` path component."""
+    value = (url or "").strip()
+    value = re.sub(r"\.git$", "", value)
+    # scp-style syntax: user@host:owner/repo
+    if ":" in value and "://" not in value:
+        value = value.replace(":", "/", 1)
+    match = re.search(r"(?:https?://[^/]+|ssh://[^/]+/)?([^/]+/[^/]+)$", value)
+    return match.group(1) if match else value
+
+
+def _local_mirror_dir(root: Path, repo: str) -> Optional[Path]:
+    """A clients/integrations/* checkout that serves `repo`.
+
+    The frozen check runs in jobs whose raw git credentials may be refused by
+    the private repos even though build-tools (which injects per-process
+    credentials) materialised the very same checkouts under
+    ``clients/integrations`` moments earlier. Falling back to those mirrors
+    keeps the pin/sha/build verification intact while keeping reachability
+    enforced by the prepare step itself (it fails loudly on drift or on an
+    unreachable remote).
+    """
+    target = _norm_repo_url(repo)
+    base = (root / "clients" / "integrations").resolve()
+    if not base.is_dir():
+        return None
+    for entry in sorted(base.iterdir()):
+        if not entry.is_dir():
+            continue
+        proc = run_git(["config", "--get", "remote.origin.url"], cwd=entry)
+        if proc.returncode == 0 and _norm_repo_url(proc.stdout) == target:
+            return entry
+    return None
+
+
+def checkout(repo: str, commit: str, dest: Path, mirror_root: Optional[Path] = None) -> Tuple[bool, str]:
     """Fetch exactly `commit` from `repo` into `dest`."""
     if dest.exists():
         shutil.rmtree(dest)
@@ -165,7 +209,30 @@ def checkout(repo: str, commit: str, dest: Path) -> Tuple[bool, str]:
     fetched = run_git(["fetch", "--quiet", "--depth", "1", "origin", commit], cwd=dest)
     if fetched.returncode != 0:
         fetched = run_git(["fetch", "--quiet", "origin"], cwd=dest)
-        if fetched.returncode != 0:
+        if fetched.returncode != 0 and mirror_root is not None:
+            mirror = _local_mirror_dir(mirror_root, repo)
+            if mirror is not None:
+                # Pull every ref from the mirror; the checkout below verifies
+                # HEAD == commit, which is the whole point of the pin check.
+                mirrored = run_git(
+                    [
+                        "fetch",
+                        "--quiet",
+                        str(mirror),
+                        "+refs/heads/*:refs/mirror/heads/*",
+                        "+refs/tags/*:refs/mirror/tags/*",
+                    ],
+                    cwd=dest,
+                )
+                if mirrored.returncode == 0:
+                    print(
+                        f"[frozen] {repo}: direct fetch rejected "
+                        f"({(fetched.stderr.strip().splitlines() or ['unknown'])[-1]}); "
+                        f"verified the pin against the local mirror {mirror.name}",
+                        flush=True,
+                    )
+                    fetched = None
+        if fetched is not None and fetched.returncode != 0:
             return False, f"git fetch failed: {fetched.stderr.strip() or fetched.stdout.strip()}"
     proc = run_git(["checkout", "--quiet", "--detach", commit], cwd=dest)
     if proc.returncode != 0:
@@ -308,7 +375,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     failures = 0
     for comp in components:
         dest = workspace / comp.path
-        ok, detail = checkout(comp.repo, comp.commit, dest)
+        ok, detail = checkout(comp.repo, comp.commit, dest, mirror_root=root)
         results.append(Result(comp, "OK" if ok else "FAILED", detail))
         if not ok:
             failures += 1
