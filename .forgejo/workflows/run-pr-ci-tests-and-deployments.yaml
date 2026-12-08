@@ -1081,7 +1081,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
-          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile full
 
@@ -1244,7 +1244,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
-          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile core-only
 
@@ -1477,7 +1477,7 @@ jobs:
         run: |
           set -euo pipefail
           # Private integration repos require auth for git clone.
-          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN }}@${host}/".insteadOf "${{ github.server_url }}/"
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           # This step runs on all four Go-test shards (plus the image build)
           # concurrently, so a transient pip/git/module-proxy hiccup on one
           # runner must not fail that shard before tests even start. Every
@@ -2203,7 +2203,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
-          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile full
 
@@ -2338,7 +2338,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
-          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           # The sandbox build runs with OPENCHAT_SKIP_INTEGRATION_PREPARE=1, so
           # resolve here: this writes backend/go.work, imports_gen.go and
