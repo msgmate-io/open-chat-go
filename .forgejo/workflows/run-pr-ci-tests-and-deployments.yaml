@@ -6488,15 +6488,31 @@ jobs:
           set -euo pipefail
           should_deploy="${{ needs.resolve-merged-deployment.outputs.should_deploy }}"
           merge_target="${{ needs.resolve-merged-deployment.outputs.merge_target }}"
+          target_ref="${{ needs.resolve-merged-deployment.outputs.target_ref }}"
+          # Forgejo does not reliably expose needs.*.outputs to this job (the
+          # dispatch was silently skipped on the first main promotion). Derive
+          # the values from the event for the two main-deployment paths.
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_name }}" = "main" ]; then
+            should_deploy=true
+            merge_target=main
+            target_ref="${{ github.sha }}"
+          elif [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ github.event.action }}" = "closed" ] && [ "${{ github.event.pull_request.merged }}" = "true" ] && [ "${{ github.event.pull_request.base.ref }}" = "main" ]; then
+            should_deploy=true
+            merge_target=main
+            target_ref="${{ github.event.pull_request.merge_commit_sha }}"
+          fi
           if [ "$should_deploy" != "true" ] || [ "$merge_target" != "main" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "target_ref=" >> "$GITHUB_OUTPUT"
             echo "Not a main deployment (should_deploy=${should_deploy:-<empty>}, merge_target=${merge_target:-<empty>}); skipping."
             exit 0
           fi
           echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "target_ref=${target_ref}" >> "$GITHUB_OUTPUT"
+          echo "Dispatching main deployment for ${target_ref}."
 
       - name: Install CI prerequisites
-        if: steps.guard.outputs.should_run == 'true' && steps.guard.outputs.run == 'true'
+        if: steps.guard.outputs.run == 'true'
         run: |
           set -euo pipefail
           # This job only dispatches and polls the CI deployment; it does not
@@ -6510,7 +6526,7 @@ jobs:
           jq --version
 
       - name: Cancel superseded CI deployment runs for this branch
-        if: steps.guard.outputs.should_run == 'true' && steps.guard.outputs.run == 'true'
+        if: steps.guard.outputs.run == 'true'
         run: |
           # Forgejo's public API exposes no run-cancel endpoint. The CI repo's
           # per-deployment concurrency group supersedes stale deploys, so this
@@ -6518,14 +6534,14 @@ jobs:
           echo "::notice::Forgejo has no run-cancel API; relying on the CI repository concurrency group to supersede stale deploys."
 
       - name: Dispatch deployment workflow in CI repository
-        if: steps.guard.outputs.should_run == 'true' && steps.guard.outputs.run == 'true'
+        if: steps.guard.outputs.run == 'true'
         run: |
           set -euo pipefail
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \
               --arg deploymentName "${{ env.DEPLOYMENT_CI }}" \
-              --arg targetRef "${{ needs.resolve-merged-deployment.outputs.target_ref }}" \
+              --arg targetRef "${{ steps.guard.outputs.target_ref }}" \
               --arg sourceRepository "${{ github.repository }}" \
               --arg botUser "$DEPLOY_BOT_USER" \
               --arg dispatchRunId "$DISPATCH_RUN_ID" \
@@ -6555,7 +6571,7 @@ jobs:
           fi
 
       - name: Report the dispatched CI deployment
-        if: steps.guard.outputs.should_run == 'true' && steps.guard.outputs.run == 'true'
+        if: steps.guard.outputs.run == 'true'
         run: |
           # The dispatched CI deployment run is the source of truth and reports
           # its own status. Forgejo's runner terminates this job's long poll with
