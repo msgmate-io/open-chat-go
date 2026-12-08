@@ -1,9 +1,13 @@
 ## Open Chat Go
 
-> 10th generation of Open Chat, written in Go. Without [federation](https://github.com/msgmate-io/open-chat-go) for now; [would love to add it again though](https://blog.t1m.me/blog/designing-a-decentral-vpn-protocol-w-libp2p).
+> 10th generation of Open Chat, written in Go. Without [federation](https://git.msgmate.io/open-chat/open-chat-go) for now; [would love to add it again though](https://blog.t1m.me/blog/designing-a-decentral-vpn-protocol-w-libp2p).
 
-- Production: [`msgmate.io`](https://msgmate.io) ( branch [`production`](https://github.com/msgmate-io/open-chat-go/tree/production) ) — [latest stable binary](https://github.com/msgmate-io/open-chat-go/releases/download/open-chat-0.0.565/open-chat-0.0.566-linux-amd64)
-- Staging: [`stage.msgmate.io`](https://stage.msgmate.io) ( branch [`main`](https://github.com/msgmate-io/open-chat-go) ) — [latest unstable binary](https://github.com/msgmate-io/open-chat-go/releases/download/open-chat-staging-0.0.595/open-chat-0.0.596-linux-amd64)
+The source of truth is the Forgejo repository
+[`open-chat/open-chat-go`](https://git.msgmate.io/open-chat/open-chat-go); the
+GitHub mirror is read-only.
+
+- Production: [`msgmate.io`](https://msgmate.io) ( branch [`production`](https://git.msgmate.io/open-chat/open-chat-go/src/branch/production) )
+- Staging: [`stage.msgmate.io`](https://stage.msgmate.io) ( branch [`main`](https://git.msgmate.io/open-chat/open-chat-go/src/branch/main) )
 - Docs: [`msgmate.io/docs`](https://msgmate.io/docs)
 - Getting started: [`msgmate.io/docs#getting-started`](https://msgmate.io/docs#getting-started)
 - Development: [`msgmate.io/docs#development`](https://msgmate.io/docs#development)

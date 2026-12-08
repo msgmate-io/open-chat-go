@@ -47,7 +47,7 @@ jobs:
 
       - name: Dispatch full build and release workflow
         env:
-          CI_DISPATCH_TOKEN: ${{ secrets.GITHUB_BOT_TOKEN || secrets.BOT_TOKEN || github.token }}
+          CI_DISPATCH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
           TARGET_REF: ${{ github.ref_name }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
