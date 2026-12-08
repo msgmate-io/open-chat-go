@@ -5117,6 +5117,15 @@ jobs:
       - name: Cancel superseded merged-deployment runs
         run: |
           set -euo pipefail
+          # Forgejo has no GitHub-shaped `pull_requests` association on a run and
+          # no `per_page` listing; running this filter there would cancel live
+          # PR runs owned by other pull requests. The workflow-level concurrency
+          # group already serialises merged runs on Forgejo, so this
+          # GitHub-only cleanup is a no-op here.
+          if [ "${{ github.server_url }}" != "https://github.com" ]; then
+            echo "Forgejo: superseded merged-deployment runs are handled by the workflow concurrency group; skipping the GitHub-only run cancellation."
+            exit 0
+          fi
           repo="${{ github.repository }}"
           workflow="run-pr-ci-tests-and-deployments.yaml"
           current_run="${{ github.run_id }}"
@@ -5127,7 +5136,11 @@ jobs:
               -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
               -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${repo}/actions/workflows/${workflow}/runs?event=pull_request&status=${status}&per_page=50")"
+              "${{ github.server_url }}/api/v1/repos/${repo}/actions/workflows/${workflow}/runs?event=pull_request&status=${status}&per_page=50" || true)"
+            if [ -z "${runs_json}" ]; then
+              echo "::warning::Could not list ${status} runs; skipping this status."
+              continue
+            fi
 
             # A merged/closed PR run no longer carries a `pull_requests` entry,
             # whereas an open-PR run does. Guard with a short age threshold so a

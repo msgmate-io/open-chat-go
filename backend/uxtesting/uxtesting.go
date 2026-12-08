@@ -201,6 +201,10 @@ type Profile struct {
 	Publish   PublishSpec
 }
 
+// DefaultSandboxImage is the UX testing sandbox image. It is published to the
+// Forgejo registry (git.msgmate.io), not GHCR.
+const DefaultSandboxImage = "git.msgmate.io/open-chat/open-chat-ux-testing-sandbox:latest"
+
 // DefaultProfile is the general profile every repository configured for
 // ci.msgmate.io can run without per-repository tuning: bring the repository up
 // in the standard UX testing sandbox, drive it with the sandbox-local
@@ -209,7 +213,7 @@ func DefaultProfile() Profile {
 	return Profile{
 		Name: "default",
 		Sandbox: SandboxSpec{
-			Image:        "ghcr.io/msgmate-io/open-chat-ux-testing-sandbox:latest",
+			Image:        DefaultSandboxImage,
 			Workspace:    "/workspace/repo",
 			CPULimit:     "4",
 			MemoryLimit:  "8g",

@@ -458,19 +458,82 @@ jobs:
           echo "Created code.zip including the in-tree frontend source"
           ls -la code.zip
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      # Forgejo-native release publishing. `softprops/action-gh-release` talks
+      # to api.github.com, so on git.msgmate.io it created the tag but never a
+      # release (all `open-chat-*` tags exist with zero releases). Publish
+      # through the Forgejo API instead and upload every artifact explicitly.
+      - name: Publish release (Forgejo API)
         if: always()
-        with:
-          tag_name: ${{ steps.release_meta.outputs.tag_name }}
-          name: ${{ steps.release_meta.outputs.release_name }}
-          draft: false
-          prerelease: ${{ steps.release_meta.outputs.prerelease == 'true' }}
-          files: |
-            all-artifacts/**/*
-            code.zip
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG_NAME: ${{ steps.release_meta.outputs.tag_name }}
+          RELEASE_NAME: ${{ steps.release_meta.outputs.release_name }}
+          PRERELEASE: ${{ steps.release_meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          api="${{ github.server_url }}/api/v1"
+          auth=(-H "Authorization: Bearer ${RELEASE_TOKEN}" -H "Accept: application/json")
+          target_commitish="$(git rev-parse HEAD)"
+          prerelease_json=false
+          if [ "${PRERELEASE}" = "true" ]; then prerelease_json=true; fi
+          payload="$(jq -n \
+            --arg tag "${TAG_NAME}" \
+            --arg name "${RELEASE_NAME}" \
+            --arg sha "${target_commitish}" \
+            --argjson prerelease "${prerelease_json}" \
+            '{tag_name: $tag, target_commitish: $sha, name: $name, body: "", draft: false, prerelease: $prerelease}')"
+
+          release_json="$(curl -sS \
+            -H "Authorization: Bearer ${RELEASE_TOKEN}" \
+            -H "Accept: application/json" \
+            "${api}/repos/${REPOSITORY}/releases/tags/${TAG_NAME}" || true)"
+          release_id="$(printf '%s' "${release_json:-}" | jq -r '.id // empty' 2>/dev/null || true)"
+          if [ -n "${release_id}" ]; then
+            echo "Updating existing release ${TAG_NAME} (id ${release_id})."
+            curl -fsSL -X PATCH "${auth[@]}" -H "Content-Type: application/json" \
+              "${api}/repos/${REPOSITORY}/releases/${release_id}" -d "${payload}" > /tmp/release.json
+          else
+            echo "Creating release ${TAG_NAME} at ${target_commitish}."
+            curl -fsSL -X POST "${auth[@]}" -H "Content-Type: application/json" \
+              "${api}/repos/${REPOSITORY}/releases" -d "${payload}" > /tmp/release.json
+            release_id="$(jq -r '.id // empty' /tmp/release.json)"
+          fi
+          if [ -z "${release_id}" ]; then
+            echo "::error::Forgejo did not return a release id for ${TAG_NAME}."
+            exit 1
+          fi
+
+          # Re-uploading an existing asset name is rejected, so drop same-named
+          # assets first (a re-run of the same tag is idempotent).
+          existing_assets="$(curl -fsSL "${auth[@]}" \
+            "${api}/repos/${REPOSITORY}/releases/${release_id}/assets")"
+          find all-artifacts -type f -print0 | while IFS= read -r -d '' file; do
+            name="$(basename "${file}")"
+            asset_id="$(printf '%s' "${existing_assets}" | jq -r --arg n "${name}" '.[] | select(.name == $n) | .id' | head -n1)"
+            if [ -n "${asset_id}" ]; then
+              curl -fsSL -X DELETE "${auth[@]}" \
+                "${api}/repos/${REPOSITORY}/releases/${release_id}/assets/${asset_id}" >/dev/null
+            fi
+            echo "Uploading ${name}"
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer ${RELEASE_TOKEN}" -H "Accept: application/json" \
+              -F "attachment=@${file}" \
+              "${api}/repos/${REPOSITORY}/releases/${release_id}/assets?name=${name}" >/dev/null
+          done
+          if [ -f code.zip ]; then
+            asset_id="$(printf '%s' "${existing_assets}" | jq -r --arg n "code.zip" '.[] | select(.name == $n) | .id' | head -n1)"
+            if [ -n "${asset_id}" ]; then
+              curl -fsSL -X DELETE "${auth[@]}" \
+                "${api}/repos/${REPOSITORY}/releases/${release_id}/assets/${asset_id}" >/dev/null
+            fi
+            echo "Uploading code.zip"
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer ${RELEASE_TOKEN}" -H "Accept: application/json" \
+              -F "attachment=@code.zip" \
+              "${api}/repos/${REPOSITORY}/releases/${release_id}/assets?name=code.zip" >/dev/null
+          fi
+          echo "Published ${TAG_NAME} with $(find all-artifacts -type f | wc -l) artifacts."
 
       - name: Update PR progress comment from template
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.source_pr_number != ''

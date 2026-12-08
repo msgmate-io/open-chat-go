@@ -232,7 +232,7 @@ clients and the build-tools). Private profiles materialize their own checkouts o
 demand during profile setup.
 
 ```bash
-git clone --recurse-submodules https://github.com/msgmate-io/open-chat-go.git
+git clone --recurse-submodules https://git.msgmate.io/open-chat/open-chat-go.git
 # existing clone:
 git submodule update --init --recursive
 ```
@@ -245,7 +245,7 @@ Additional profiles and private integrations are supplied by the deployment's
 private integration source and merged in by the profile setup step.
 
 The manager is the `openchat-integrations` CLI from
-[`open-chat-go-build-tools`](https://github.com/msgmate-io/open-chat-go-build-tools),
+[`open-chat-go-build-tools`](https://git.msgmate.io/open-chat/open-chat-go-build-tools),
 vendored at `development/build-tools` and installed into `.venv` on first use:
 
 ```bash
