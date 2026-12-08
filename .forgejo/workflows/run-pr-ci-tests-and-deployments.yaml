@@ -2412,6 +2412,15 @@ jobs:
       pr_number: ${{ steps.resolve.outputs.pr_number }}
       source_repo: ${{ steps.resolve.outputs.source_repo }}
     steps:
+      - name: Install CI prerequisites
+        run: |
+          set -euo pipefail
+          if ! command -v jq >/dev/null 2>&1; then
+            apt-get update -qq
+            apt-get install -y -qq jq
+          fi
+          jq --version
+
       - name: Resolve sandbox benchmark inputs
         id: resolve
         env:
