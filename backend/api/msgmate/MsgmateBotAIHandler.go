@@ -212,6 +212,32 @@ func toolAskPayload(toolCall map[string]interface{}) (map[string]interface{}, bo
 		return nil, false
 	}
 
+	// The canonical coder_ask schema (msgmate_coder tools.go coderAskInput)
+	// nests the question under `questions[]`; the flat reads below must also
+	// see a schema-compliant call, or the promoted widget drops the very
+	// options ci#945 fixed carrying (and the sandbox suite's
+	// "the coder_ask question did not carry the expected options" assertion
+	// fails for compliant models). Lift the first question's fields onto the
+	// flat keys; explicit flat keys win when both shapes are present.
+	if questions, ok := args["questions"].([]interface{}); ok && len(questions) > 0 {
+		if q, ok := questions[0].(map[string]interface{}); ok {
+			merged := make(map[string]interface{}, len(args)+len(q))
+			for k, v := range q {
+				merged[k] = v
+			}
+			for k, v := range args {
+				merged[k] = v
+			}
+			if question, ok := q["question"].(string); ok && merged["question"] == nil {
+				merged["question"] = question
+			}
+			if header, ok := q["header"].(string); ok && merged["title"] == nil {
+				merged["title"] = header
+			}
+			args = merged
+		}
+	}
+
 	payload := map[string]interface{}{
 		"type":       askPayloadType,
 		"status":     "pending",
