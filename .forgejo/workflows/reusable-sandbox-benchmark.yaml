@@ -498,7 +498,7 @@ jobs:
       # Scratch dir on host so the bot's own git clone can never land inside a
       # tracked checkout (avoids the accidental-submodule footgun).
       SANDBOX_WORKSPACE_HOST_PATH: ${{ github.workspace }}/.sandbox-scratch
-      SANDBOX_RESULTS_DIR: ${{ github.workspace }}/.sandbox-results
+      SANDBOX_RESULTS_DIR: ${{ github.workspace }}/sandbox-results
       SANDBOX_INTERACTION_TIMEOUT: ${{ inputs.sandbox_interaction_timeout }}
       SANDBOX_TEST_TIMEOUT: ${{ inputs.sandbox_test_timeout }}
       # Model/provider pin for the opencode runtime. Only the openrouter API
@@ -745,17 +745,17 @@ jobs:
         with:
           name: sandbox-result-${{ matrix.test }}
           path: |
-            ${{ github.workspace }}/.sandbox-results/${{ matrix.test }}.tsv
-            ${{ github.workspace }}/.sandbox-results/${{ matrix.test }}.out
-            ${{ github.workspace }}/.sandbox-results/*.last_bot.json
-            ${{ github.workspace }}/.sandbox-results/*.provider_account_failure
-            ${{ github.workspace }}/.sandbox-results/*.provider_unreachable
-            ${{ github.workspace }}/.sandbox-results/*.empty_reply_failure
-            ${{ github.workspace }}/.sandbox-results/*.turn_stall
-            ${{ github.workspace }}/.sandbox-results/${{ matrix.test }}.backend-logs.txt
-            ${{ github.workspace }}/.sandbox-results/basic_smoke.probe.out
-            ${{ github.workspace }}/.sandbox-results/*.run_config.json
-            ${{ github.workspace }}/.sandbox-results/*.interaction.json
+            ${{ github.workspace }}/sandbox-results/${{ matrix.test }}.tsv
+            ${{ github.workspace }}/sandbox-results/${{ matrix.test }}.out
+            ${{ github.workspace }}/sandbox-results/*.last_bot.json
+            ${{ github.workspace }}/sandbox-results/*.provider_account_failure
+            ${{ github.workspace }}/sandbox-results/*.provider_unreachable
+            ${{ github.workspace }}/sandbox-results/*.empty_reply_failure
+            ${{ github.workspace }}/sandbox-results/*.turn_stall
+            ${{ github.workspace }}/sandbox-results/${{ matrix.test }}.backend-logs.txt
+            ${{ github.workspace }}/sandbox-results/basic_smoke.probe.out
+            ${{ github.workspace }}/sandbox-results/*.run_config.json
+            ${{ github.workspace }}/sandbox-results/*.interaction.json
           include-hidden-files: true
           if-no-files-found: warn
 
@@ -802,7 +802,7 @@ jobs:
       - name: Download sandbox test results
         uses: actions/download-artifact@v3
         with:
-          path: ${{ github.workspace }}/.sandbox-results
+          path: ${{ github.workspace }}/sandbox-results
           pattern: sandbox-result-*
 
       - name: Build and post summary table
@@ -810,7 +810,7 @@ jobs:
           RENDERER_BASE: ${{ vars.INTERACTION_RENDERER_BASE || 'https://stage.msgmate.io' }}
         run: |
           set -euo pipefail
-          results_dir="${{ github.workspace }}/.sandbox-results"
+          results_dir="${{ github.workspace }}/sandbox-results"
 
           header="| Test | Status | Model | Runtime | Interaction | Notes |"
           sep="|---|---|---|---|---|---|"
