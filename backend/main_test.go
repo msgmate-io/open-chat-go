@@ -103,7 +103,7 @@ func TestToRuntimeCustomProvidersDerivesEnvNames(t *testing.T) {
 	if out[0].APIKeyEnv != "" || out[0].HostEnv != "" {
 		t.Fatalf("expected derived env names to be left to the registry: %+v", out[0])
 	}
-	if out[1].Name != "custom1" || out[1].APIHostEnv != "CUSTOM1_ENDPOINT" || out[1].APIKeyEnv != "CUSTOM1_SECRET" {
+	if out[1].Name != "custom1" || out[1].HostEnv != "CUSTOM1_ENDPOINT" || out[1].APIKeyEnv != "CUSTOM1_SECRET" {
 		t.Fatalf("unexpected custom1 registration: %+v", out[1])
 	}
 	if out[2].Name != "openai" || out[2].HostEnv != "OPENAI_GATEWAY_URL" {
