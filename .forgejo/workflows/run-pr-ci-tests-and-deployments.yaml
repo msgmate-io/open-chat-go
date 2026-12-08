@@ -2667,12 +2667,12 @@ jobs:
           comment_id="$(jq -r '[.[] | select((.body // "") | contains("<!-- open-chat-private-sandbox -->"))][0].id // ""' <<< "$comments_json")"
           if [ -n "$comment_id" ]; then
             curl -fsSL -X PATCH \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" -H "Accept: application/json" \
+              -H "Authorization: Bearer ${COMMENT_TOKEN}" -H "Accept: application/json" -H "Content-Type: application/json" \
               "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/comments/${comment_id}" \
               -d "$payload" >/dev/null
           else
             curl -fsSL -X POST \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" -H "Accept: application/json" \
+              -H "Authorization: Bearer ${COMMENT_TOKEN}" -H "Accept: application/json" -H "Content-Type: application/json" \
               "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
               -d "$payload" >/dev/null
           fi
