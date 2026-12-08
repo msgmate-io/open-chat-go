@@ -76,7 +76,7 @@ func TestResolveProviderEndpointOpenRouterDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got != "https://openrouter.ai/api/v1/" {
+	if got != "https://openrouter.ai/api/v1" {
 		t.Fatalf("expected default openrouter endpoint, got %q", got)
 	}
 }
@@ -86,7 +86,7 @@ func TestResolveProviderEndpointIonosDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got != "https://openai.inference.de-txl.ionos.com/v1/" {
+	if got != "https://openai.inference.de-txl.ionos.com/v1" {
 		t.Fatalf("expected default ionos endpoint, got %q", got)
 	}
 }
