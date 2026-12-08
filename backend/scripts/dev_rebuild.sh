@@ -90,7 +90,7 @@ if [[ -f ./docs/swagger.json ]]; then
 fi
 
 mkdir -p ./.devbin
-run_step "backend build" go build -o ./.devbin/backend .
+run_step "backend build" go build -o ./.devbin/backend ./cmd/server/...
 
 # ci#756: restore the tracked snapshot (see above) so the build does not leave
 # server/swagger.json modified in the developer's worktree.

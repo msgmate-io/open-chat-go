@@ -40,26 +40,50 @@ jobs:
           set -euo pipefail
           go_version="$(awk '/^go /{print $2}' backend/go.mod)"
           echo "Installing Go ${go_version}"
-          curl -fsSL --retry 3 -o /tmp/go.tar.gz "https://go.dev/dl/go${go_version}.linux-amd64.tar.gz"
+          curl -fsSL --http1.1 --retry 5 --retry-delay 2 --retry-all-errors -o /tmp/go.tar.gz "https://go.dev/dl/go${go_version}.linux-amd64.tar.gz"
           rm -rf /usr/local/go
           tar -C /usr/local -xzf /tmp/go.tar.gz
           echo "/usr/local/go/bin" >> "$GITHUB_PATH"
           export PATH="/usr/local/go/bin:$PATH"
           go version
 
+      # Keep the compiled-package cache. Do not cache the 1.46 GB
+      # ~/go/pkg/mod tree here: its upload dwarfed the ~2 min `go mod download`
+      # it replaced. A prebuilt CI base image is the right way to ship the
+      # module cache; this stable key saves once per dependency graph.
+      - name: Cache Go build cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-ci-${{ runner.os }}-${{ hashFiles('backend/go.sum', 'integrations.lock.json') }}
+          restore-keys: |
+            go-ci-${{ runner.os }}-
+
       - name: Install build tools
         run: |
           set -euo pipefail
           apt-get update -qq
-          apt-get install -y -qq python3-venv python3-pip redis-server
+          apt-get install -y -qq python3-venv python3-pip
           python3 -m venv .venv
           .venv/bin/pip install --quiet --upgrade pip
-          .venv/bin/pip install --quiet ./development/build-tools
+          # ci#1207: a fresh venv has no setuptools/PyYAML, so a bare
+          # `pip install ./development/build-tools` fetches both from
+          # files.pythonhosted.org. Egress to PyPI is unreliable on the runners
+          # (ReadTimeoutError -> Max retries exceeded), so install the build and
+          # runtime requirements explicitly and build the local package with
+          # --no-build-isolation --no-deps to keep the step deterministic.
+          .venv/bin/pip install --quiet "setuptools>=68" "PyYAML>=6.0"
+          .venv/bin/pip install --quiet --no-build-isolation --no-deps \
+            ./development/build-tools
           .venv/bin/openchat-integrations --help >/dev/null
 
       - name: Materialize core-only workspace
         run: |
           set -euo pipefail
+          # ci#1207: even `core-only` clones the `community_coder` integration
+          # from git.msgmate.io, so install the Forgejo credential rewrite the
+          # same way the reusable workflows do before syncing.
+          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
           .venv/bin/openchat-integrations sync --frozen --profile core-only
           .venv/bin/openchat-integrations resolve --profile core-only
           echo "GOWORK=$PWD/backend/go.work" >> "$GITHUB_ENV"
@@ -68,29 +92,18 @@ jobs:
             echo "GOFLAGS=-tags=$tags" >> "$GITHUB_ENV"
           fi
 
-      - name: Start Redis
-        run: |
-          set -euo pipefail
-          redis-server --daemonize yes --port 6380
-          for i in $(seq 1 30); do
-            if redis-cli -p 6380 ping >/dev/null 2>&1; then
-              echo "Redis is ready."
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "::error::Redis did not start on port 6380"
-          exit 1
-
-      - name: Run Go tests
+      # This job is the public core-only *compile* contract: it proves the
+      # public repo still builds without the private integrations. The full Go
+      # test suite runs in the sharded `run-pr-ci-tests-and-deployments`
+      # workflow, so running `go test ./...` again here only duplicated minutes
+      # of compute (and needed a Redis service that the build does not).
+      - name: Build core-only backend
         env:
           GOTOOLCHAIN: local
-          REDIS_URL: redis://127.0.0.1:6380/0
-          ASYNQ_REDIS_ADDR: 127.0.0.1:6380
         run: |
           set -euo pipefail
           cd backend
-          go test -count=1 ./...
+          go build ./...
 
   frontend:
     name: Frontend build

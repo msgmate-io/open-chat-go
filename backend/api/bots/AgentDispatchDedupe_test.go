@@ -1,6 +1,7 @@
 package bots
 
 import (
+	"backend/workqueue"
 	"encoding/json"
 	"testing"
 )
@@ -40,6 +41,19 @@ func TestAgentDispatchDedupeKeyReturnsLiveInteraction(t *testing.T) {
 
 	client, inspector, cleanup := setupAsynqTest(t)
 	defer cleanup()
+	// This package shares one Redis across its tests. Drop queued work from
+	// earlier tests so the live-interaction scan cannot miss this chat's task
+	// behind a full page of unrelated jobs (the test is about dedupe, not
+	// queue history).
+	for _, drop := range []func(string) (int, error){
+		inspector.DeleteAllPendingTasks,
+		inspector.DeleteAllScheduledTasks,
+		inspector.DeleteAllRetryTasks,
+	} {
+		if _, err := drop(workqueue.QueueDefault); err != nil {
+			t.Fatalf("reset asynq queue: %v", err)
+		}
+	}
 	hr := &BotsHandler{}
 
 	dispatch := func(req AgentDispatchRequest) map[string]interface{} {
