@@ -2391,17 +2391,94 @@ jobs:
             .android-ci-results/android_build.tsv
           if-no-files-found: warn
 
+  resolve-sandbox-benchmark-inputs:
+    name: Resolve Sandbox Benchmark Inputs
+    runs-on: ubuntu-latest
+    # ci#1216: Forgejo evaluates a reusable workflow's `with:` at run-planning
+    # time, before any job runs. When a job in `needs` was skipped (the PR
+    # context job is skipped on `pull_request: closed`), its outputs do not
+    # exist and Forgejo aborts the *entire* run with
+    #   Unable to evaluate `with` of job run-pr-ci-sandbox-tests-after-deploy:
+    #   job run-pr-ci-tests-and-deployments is missing output source_repository.
+    # That killed the merged-deployment run for promotion #19, so staging was
+    # never dispatched. Publish the reusable caller's inputs from a job that
+    # always runs and never reference a skipped job's outputs in `with:`.
+    if: always()
+    outputs:
+      enabled: ${{ steps.resolve.outputs.enabled }}
+      target_ref: ${{ steps.resolve.outputs.target_ref }}
+      backend_image: ${{ steps.resolve.outputs.backend_image }}
+      tags: ${{ steps.resolve.outputs.tags }}
+      pr_number: ${{ steps.resolve.outputs.pr_number }}
+      source_repo: ${{ steps.resolve.outputs.source_repo }}
+    steps:
+      - name: Resolve sandbox benchmark inputs
+        id: resolve
+        env:
+          LABEL_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_ACTION: ${{ github.event.action }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          enabled=false
+          tags=""
+          pr_number="${PR_NUMBER:-}"
+          target_ref="${{ github.sha }}"
+          source_repo="${REPOSITORY}"
+          backend_image=""
+          # Only a live (non-closed) pull request can request the sandbox suite:
+          # a merged run already ran it before the merge gate.
+          if [ -n "${PR_NUMBER:-}" ] && [ "${EVENT_ACTION:-}" != "closed" ]; then
+            target_ref="${HEAD_SHA:-${{ github.sha }}}"
+            labels="$(curl -fsSL \
+              -H "Authorization: Bearer ${LABEL_TOKEN}" \
+              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
+              "${{ github.server_url }}/api/v1/repos/${REPOSITORY}/issues/${PR_NUMBER}/labels?per_page=100" \
+              | jq -r '.[].name')"
+            sandbox_label="$(printf '%s\n' "$labels" | grep -E -x 'sandbox-test(:.*)?' | head -n1 || true)"
+            if [ -n "$sandbox_label" ]; then
+              enabled=true
+              tags="$(printf '%s\n' "$labels" \
+                | sed -n 's/^sandbox-test://p' \
+                | tr '\n' ',' | sed 's/,\+/,/g; s/^,//; s/,$//' || true)"
+              # A plain `sandbox-test` means the whole suite and must win over
+              # any `sandbox-test:<tag>` selectors.
+              if printf '%s\n' "$labels" | grep -qx 'sandbox-test'; then
+                tags=""
+              fi
+              # PR CI builds the backend image under this deterministic tag
+              # (see `Set image metadata` in the context job).
+              short_sha="${HEAD_SHA:0:12}"
+              backend_image="git.msgmate.io/$(printf '%s' "$REPOSITORY" | tr '[:upper:]' '[:lower:]'):pr-${PR_NUMBER}-${short_sha}"
+            fi
+          fi
+          {
+            echo "enabled=${enabled}"
+            echo "target_ref=${target_ref}"
+            echo "backend_image=${backend_image}"
+            echo "tags=${tags}"
+            echo "pr_number=${pr_number}"
+            echo "source_repo=${source_repo}"
+          } >> "$GITHUB_OUTPUT"
+
   run-pr-ci-sandbox-tests-after-deploy:
     name: Sandbox Benchmark (after deploy)
     # Reusable sandbox benchmark suite: tag-filtered discovery, sandbox/backend
     # image resolution, the per-test matrix and summary posting all live in
     # reusable-sandbox-benchmark.yaml.
-    needs: [run-pr-ci-tests-and-deployments, build-backend-image-once, approve-and-dispatch-deploy]
+    #
+    # ci#1216: never reference a `needs.*.outputs` value from a job that can be
+    # skipped inside a reusable workflow's `with:`; Forgejo fails the whole run
+    # at planning time. `resolve-sandbox-benchmark-inputs` always runs and is
+    # the only output source used here.
+    needs: [resolve-sandbox-benchmark-inputs, build-backend-image-once, approve-and-dispatch-deploy]
     # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
     # (it fails the job with "'runs-on' key not defined"). Gate on results here;
     # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped') && (needs.approve-and-dispatch-deploy.result == 'success' || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'production') || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'main'))
+      always() && github.event.action != 'closed' && needs.resolve-sandbox-benchmark-inputs.result == 'success' && (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped') && (needs.approve-and-dispatch-deploy.result == 'success' || needs.approve-and-dispatch-deploy.result == 'skipped')
     uses: ./.forgejo/workflows/reusable-sandbox-benchmark.yaml
     # ci#1207: Forgejo does not hand the caller's secrets to a reusable workflow
     # implicitly. Without this the reusable `profile-setup` falls back to the
@@ -2411,25 +2488,24 @@ jobs:
     with:
       # The public sandbox suite is opt-in through the `sandbox-test` label; an
       # ordinary `test` PR must skip it (the gate accepts `skipped` when the
-      # label is absent). Forgejo cannot read `needs.*.outputs` in a job-level
-      # `if:`, so the reusable workflow gates itself on this input.
-      enabled: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '' }}
-      target_ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
-      backend_image: ${{ needs.build-backend-image-once.outputs.image_url }}
+      # label is absent).
+      enabled: ${{ needs.resolve-sandbox-benchmark-inputs.outputs.enabled == 'true' }}
+      target_ref: ${{ needs.resolve-sandbox-benchmark-inputs.outputs.target_ref }}
+      backend_image: ${{ needs.resolve-sandbox-benchmark-inputs.outputs.backend_image }}
       # Plain `sandbox-test` runs all tests; `sandbox-test:<tag>` labels narrow
       # the suite to matching tests (union of all such labels).
-      tags: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_tags }}
+      tags: ${{ needs.resolve-sandbox-benchmark-inputs.outputs.tags }}
       opencode_provider: openrouter
       opencode_model: deepseek/deepseek-v4-flash-0731
       sandbox_interaction_timeout: "720"
       upload_artifacts: true
       post_results: true
       results_target: pr
-      pr_number: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
-      source_repo: ${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}
+      pr_number: ${{ needs.resolve-sandbox-benchmark-inputs.outputs.pr_number }}
+      source_repo: ${{ needs.resolve-sandbox-benchmark-inputs.outputs.source_repo }}
       bot_user: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
       gh_pr_repo: ${{ github.repository }}
-      gh_pr_number: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
+      gh_pr_number: ${{ needs.resolve-sandbox-benchmark-inputs.outputs.pr_number }}
 
   dispatch-private-sandbox-tests:
     name: Dispatch Private Sandbox Tests
