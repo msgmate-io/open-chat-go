@@ -3828,6 +3828,27 @@ jobs:
           export PATH="/usr/local/go/bin:$PATH"
           go version
 
+      # The frozen check (and the materialisation below) fetches every pinned
+      # private repo itself. Authenticate that step as the dedicated
+      # pinned-reader user, which holds an explicit read grant on every
+      # msgmate-io private repository and a full-scope token; BOT_TOKEN's
+      # narrower token was rejected cross-repo even with collaboration rows.
+      - name: Switch the frozen-check credential to the pinned reader
+        run: |
+          set -euo pipefail
+          source development/scripts/git-credentials.sh configure \
+            "${{ secrets.PINNED_READER_TOKEN || secrets.BOT_TOKEN }}" ""
+
+      # Materialise the closure first so the check can also fall back to
+      # these local mirrors when a direct fetch is refused; prepare --frozen
+      # still fails loudly on drift or an unreachable remote, so reachability
+      # stays enforced.
+      - name: Materialize the pinned integrations for the frozen check
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(bash development/scripts/build_tools.sh)"
+          "$BUILD_TOOLS" prepare --frozen --profile full-ci
+
       # A pin can be perfectly fresh and still not satisfy its consumers
       # (ci#600/#601): materialise the pinned tree and build it, so a lock bump
       # cannot merge a workspace that does not compile.
