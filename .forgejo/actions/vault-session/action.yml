@@ -1,0 +1,86 @@
+name: Vault session
+description: >-
+  Unlock the Vaultwarden vault and export BW_SESSION for the rest of the job.
+  Application tokens (Forgejo/GitHub tokens, API keys) live in Vaultwarden and
+  are read with `development/scripts/vault-get.sh`; only the vault machine-account
+  bootstrap values stay in repository secrets.
+
+inputs:
+  client_id:
+    description: Bitwarden machine-account client id (VAULT_CLIENT_ID secret)
+    required: true
+  client_secret:
+    description: Bitwarden machine-account client secret (VAULT_CLIENT_SECRET secret)
+    required: true
+  user:
+    description: Vault user the machine account acts for (VAULT_USER secret)
+    required: true
+  password:
+    description: Vault master password for that user (VAULT_USER_PASSWORD secret)
+    required: true
+  server:
+    description: Vaultwarden base URL
+    required: false
+    default: https://vault.t1m.me
+  secretspec_version:
+    description: Pinned SecretSpec release
+    required: false
+    default: "0.20.0"
+  bitwarden_cli_version:
+    description: Pinned Bitwarden CLI (2026.9+ needs an endpoint Vaultwarden lacks)
+    required: false
+    default: "2026.4.2"
+
+runs:
+  using: composite
+  steps:
+    - name: Install the Bitwarden CLI and SecretSpec
+      shell: bash
+      env:
+        SECRETSPEC_VERSION: ${{ inputs.secretspec_version }}
+        BITWARDEN_CLI_VERSION: ${{ inputs.bitwarden_cli_version }}
+      run: |
+        set -euo pipefail
+        if ! command -v bw >/dev/null 2>&1; then
+          npm install --global "@bitwarden/cli@${BITWARDEN_CLI_VERSION}" >/dev/null
+        fi
+        if ! command -v secretspec >/dev/null 2>&1; then
+          archive="secretspec-x86_64-unknown-linux-musl.tar.xz"
+          url="https://github.com/cachix/secretspec/releases/download/v${SECRETSPEC_VERSION}/${archive}"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "$url"
+          tar -xJf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          install -m 0755 "$RUNNER_TEMP/secretspec" /usr/local/bin/secretspec
+        fi
+        mkdir -p "$HOME/.config/secretspec"
+        printf '%s\n' '[audit]' 'enabled = false' >"$HOME/.config/secretspec/config.toml"
+        chmod 600 "$HOME/.config/secretspec/config.toml"
+        bw --version
+        secretspec --version
+
+    - name: Unlock the vault
+      shell: bash
+      env:
+        VAULT_CLIENT_ID: ${{ inputs.client_id }}
+        VAULT_CLIENT_SECRET: ${{ inputs.client_secret }}
+        VAULT_USER: ${{ inputs.user }}
+        VAULT_USER_PASSWORD: ${{ inputs.password }}
+        BW_EXPECTED_SERVER: ${{ inputs.server }}
+        BW_CLIENTID: ${{ inputs.client_id }}
+        BW_CLIENTSECRET: ${{ inputs.client_secret }}
+        BW_CLIENT_EMAIL: ${{ inputs.user }}
+      run: |
+        set -euo pipefail
+        password_file="$(mktemp)"
+        trap 'rm -f "$password_file"' EXIT
+        chmod 600 "$password_file"
+        printf '%s' "$VAULT_USER_PASSWORD" >"$password_file"
+        unset VAULT_USER_PASSWORD
+
+        bw config server "$BW_EXPECTED_SERVER" >/dev/null
+        bw login --apikey >/dev/null 2>&1 || true
+        session="$(bw unlock --passwordfile "$password_file" --raw)"
+        : "${session:?vault unlock returned no session}"
+        printf '::add-mask::%s\n' "$session"
+        bw sync --session "$session" >/dev/null
+        printf 'BW_SESSION=%s\n' "$session" >>"$GITHUB_ENV"
+        echo "Vault unlocked ($(bw status --session "$session" | jq -r .status))."
