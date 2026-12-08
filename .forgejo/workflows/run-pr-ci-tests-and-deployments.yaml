@@ -6075,9 +6075,9 @@ jobs:
               "${{ github.server_url }}/api/v1/repos/${CI_REPO}/actions/workflows/test-api-deploy.yaml/runs?status=${status}&per_page=30")"
             jq -r --arg deployment "$DEPLOYMENT_NAME" --arg dispatch_id "$DISPATCH_RUN_ID" \
               '.workflow_runs[]
-              | select((.display_title // "") | startswith("Deploy " + $deployment))
-              | select((.display_title // "") | contains("PR#") | not)
-              | select((.display_title // "") | endswith($dispatch_id) | not)
+              | select((.title // .display_title // .name // "") | startswith("Deploy " + $deployment))
+              | select((.title // .display_title // .name // "") | contains("PR#") | not)
+              | select((.title // .display_title // .name // "") | endswith($dispatch_id) | not)
               | .id' <<< "$runs_json" | while read -r run_id; do
               if [ -n "$run_id" ]; then
                 echo "Cancelling superseded CI deployment run ${run_id} (${status})."
@@ -6426,23 +6426,35 @@ jobs:
               continue
             fi
 
+            # Forgejo renders workflow_dispatch inputs into `event_payload`, not
+            # into the run `title` (every dispatched deploy is titled with the
+            # workflow name, e.g. "Deploy Staging"), and names the timestamp
+            # `created` rather than `created_at`. Match the deployment name and
+            # dispatch id from the payload, keeping title/head fallbacks for
+            # GitHub.
             run_line="$(jq -r --arg dispatch_id "$DISPATCH_RUN_ID" --arg deployment "$DEPLOYMENT_NAME" --argjson since "$match_since" '
-              [
-                ( [
+              def payload_inputs: ((.event_payload // "{}") | try fromjson catch {}) | .inputs // {};
+              def title: (.title // .display_title // .name // "");
+              def created_at: (.created // .created_at // "");
+              def deployment_ok:
+                ((payload_inputs.DEPLOYMENT_NAME // "") == $deployment)
+                or ((title) | startswith("Deploy " + $deployment));
+              def dispatch_ok:
+                ((payload_inputs.DISPATCH_RUN_ID // "") == $dispatch_id)
+                or ((title) | endswith($dispatch_id));
+              def candidates:
+                (( [
                     .workflow_runs[]?
-                    | select((.display_title // .name // "") | endswith($dispatch_id))
-                    | select((.display_title // .name // "") | startswith("Deploy " + $deployment))
+                    | select(deployment_ok)
+                    | select(dispatch_ok)
                   ]
                   + [
                     .workflow_runs[]?
-                    | select((.display_title // .name // "") | startswith("Deploy " + $deployment))
-                    | select((((.created_at // "") | try fromdateiso8601 catch 0) >= $since))
-                  ] )
-                | unique_by(.id)
-                | .[]
-                | [.id, .status, .html_url, (.display_title // .name // ""), (.conclusion // "")]
-                | @tsv
-              ][0] // ""
+                    | select(deployment_ok)
+                    | select(((created_at) | try fromdateiso8601 catch 0) >= $since)
+                  ] ) | unique_by(.id));
+              ((candidates | max_by(.id)) // null)
+              | if . == null then "" else [.id, .status, .html_url, (title), (.conclusion // "")] | @tsv end
             ' <<< "$runs_json")"
 
             if [ -z "$run_line" ]; then
@@ -6465,7 +6477,7 @@ jobs:
               if [ -z "$first_miss_at" ]; then
                 first_miss_at="$(date +%s)"
                 echo "Recent CI workflow titles (for diagnosis):"
-                jq -r '.workflow_runs[:8][] | "- \(.display_title // .name // "unknown")"' <<< "$runs_json"
+                jq -r '.workflow_runs[:8][] | "- \(.title // .display_title // .name // "unknown")"' <<< "$runs_json"
               fi
               miss_seconds=$(( $(date +%s) - first_miss_at ))
               echo "Attempt ${attempt}: waiting for CI workflow run '${expected_title_prefix}...' (dispatch id '${DISPATCH_RUN_ID}'); ${miss_seconds}s without a matching run."
