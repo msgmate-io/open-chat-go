@@ -2630,6 +2630,54 @@ jobs:
           fi
           echo "Dispatched private sandbox tests in ${CI_REPO} (tags=${PRIVATE_SANDBOX_TAGS:-<all>})."
 
+      # The private run lives in the private CI repository and its own report
+      # job can only post once it finishes (and may not have write access to
+      # this public repository). Post the overview link from here, with this
+      # repository's token, so the PR always has a way to reach the private
+      # results. The private report job updates the same marker comment with
+      # the direct report link when it completes.
+      - name: Link the private results overview
+        if: steps.guard.outputs.should_run == 'true'
+        env:
+          COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
+          PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
+          CI_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}
+          PRIVATE_SANDBOX_TAGS: ${{ vars.PRIVATE_SANDBOX_TAGS || 'lw' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PR_NUMBER:-}" ] || [ -z "${CI_REPO:-}" ]; then
+            echo "Not a PR run; skipping the private results link."
+            exit 0
+          fi
+          results_url="${{ github.server_url }}/${CI_REPO}/src/branch/ci/sandbox-results/sandbox_tests/results"
+          actions_url="${{ github.server_url }}/${CI_REPO}/actions?workflow=private-sandbox-tests.yaml"
+          body="$(cat <<EOF
+          <!-- open-chat-private-sandbox -->
+          **Private sandbox tests** (extended suite) were dispatched with \`tags=${PRIVATE_SANDBOX_TAGS:-lw}\`. Results are kept in the private CI repository:
+          [private results overview](${results_url}) · [private CI runs](${actions_url})
+
+          The direct report for this PR is linked here when the run finishes.
+          EOF
+          )"
+          payload="$(jq -n --arg body "$body" '{body: $body}')"
+          comments_json="$(curl -fsSL \
+            -H "Authorization: Bearer ${COMMENT_TOKEN}" \
+            -H "Accept: application/json" \
+            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/comments")"
+          comment_id="$(jq -r '[.[] | select((.body // "") | contains("<!-- open-chat-private-sandbox -->"))][0].id // ""' <<< "$comments_json")"
+          if [ -n "$comment_id" ]; then
+            curl -fsSL -X PATCH \
+              -H "Authorization: Bearer ${COMMENT_TOKEN}" -H "Accept: application/json" \
+              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/comments/${comment_id}" \
+              -d "$payload" >/dev/null
+          else
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer ${COMMENT_TOKEN}" -H "Accept: application/json" \
+              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+              -d "$payload" >/dev/null
+          fi
+          echo "Linked the private results overview on PR #${PR_NUMBER}."
+
   update-progress-comment-after-tests:
     name: Update Progress Comment After Tests
     runs-on: ubuntu-latest
