@@ -226,6 +226,7 @@ jobs:
       - name: Update PR progress comment with release details
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           SOURCE_REPOSITORY="${{ github.event.inputs.source_repository || github.repository }}"
           SOURCE_PR_NUMBER="${{ github.event.inputs.source_pr_number }}"
           RELEASE_TAG="${{ github.event.inputs.release_tag }}"
@@ -243,13 +244,7 @@ jobs:
           TPL_SOURCE_REPOSITORY="$SOURCE_REPOSITORY"
           TPL_BINARY_NAME="$BINARY_NAME"
           DEPLOY_URL="${{ github.event.inputs.deploy_url || '' }}"
-          comments_json="$({
-            curl -fsSL \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${SOURCE_REPOSITORY}/issues/${SOURCE_PR_NUMBER}/comments"
-          })"
+          comments_json="$(forgejo_comment_list "${SOURCE_REPOSITORY}" "${SOURCE_PR_NUMBER}")"
           comment_id="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].id // ""' <<< "$comments_json")"
           if [ -z "$comment_id" ]; then
             echo "::error::Could not find existing progress comment to update."
@@ -287,12 +282,7 @@ jobs:
           export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_TEST TPL_STEP_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/007-release-complete.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
-          curl -fsSL -X PATCH \
-            -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${SOURCE_REPOSITORY}/issues/comments/${comment_id}" \
-            -d "$payload" >/dev/null
+          forgejo_comment_edit "${SOURCE_REPOSITORY}" "$comment_id" "$(jq -r .body <<< "$payload")" >/dev/null
 
   no_labels_guidance:
     name: Label Guidance
@@ -343,20 +333,12 @@ jobs:
           BOT_USER: ${{ env.BOT_USER }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           comments="$(
-            curl -fsSL \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
-              | jq -r --arg bot_user "$BOT_USER" '.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")) or (.body | contains("<!-- open-chat-pr-ci-no-label-guidance -->")) or (.body | contains("<!-- open-chat-ci-deploy-comment -->"))) | .id'
+            forgejo_comment_list "${{ github.repository }}" "${{ github.event.pull_request.number }}" | jq -r --arg bot_user "$BOT_USER" '.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")) or (.body | contains("<!-- open-chat-pr-ci-no-label-guidance -->")) or (.body | contains("<!-- open-chat-ci-deploy-comment -->"))) | .id'
           )"
           for comment in $comments; do
-            curl -fsSL -X DELETE \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/comments/${comment}"
+            forgejo_api_delete "repos/${{ github.repository }}/issues/comments/${comment}"
           done
 
       - name: Post no-label guidance comment
@@ -365,30 +347,16 @@ jobs:
           BOT_USER: ${{ env.BOT_USER }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           body="$(cat development/ci/bot_message_templates/001-no-label-guidance.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
-            curl -fsSL \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
-              | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-no-label-guidance -->")))][0].id // ""'
+            forgejo_comment_list "${{ github.repository }}" "${{ github.event.pull_request.number }}" | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-no-label-guidance -->")))][0].id // ""'
           )"
           if [ -n "$comment_id" ]; then
-            curl -fsSL -X PATCH \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/comments/${comment_id}" \
-              -d "$payload"
+            forgejo_comment_edit "${{ github.repository }}" "$comment_id" "$(jq -r .body <<< "$payload")"
           else
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
-              -d "$payload"
+            forgejo_comment_add "${{ github.repository }}" "${{ github.event.pull_request.number }}" "$(jq -r .body <<< "$payload")"
           fi
 
       - name: Add default test label
@@ -396,12 +364,8 @@ jobs:
           LABEL_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
         run: |
           set -euo pipefail
-          curl -fsSL -X POST \
-            -H "Authorization: Bearer ${LABEL_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels" \
-            -d '{"labels":["test"]}'
+          source development/scripts/forgejo-api.sh
+          forgejo_labels_add "${{ github.repository }}" "${{ github.event.pull_request.number }}" 'test'
 
   run-pr-ci-tests-and-deployments:
     name: Run PR CI Tests and Deployments
@@ -537,17 +501,13 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           if [ -z "${PR_NUMBER:-}" ]; then
             echo "Not a pull request event; no labels to resolve."
             : > "${RUNNER_TEMP}/pr-labels.txt"
             exit 0
           fi
-          curl -fsSL \
-            -H "Authorization: Bearer ${LABEL_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/labels?per_page=100" \
-            | jq -r '.[].name' > "${RUNNER_TEMP}/pr-labels.txt"
+          forgejo_labels_list "${{ github.repository }}" "${PR_NUMBER}" > "${RUNNER_TEMP}/pr-labels.txt"
           echo "Live PR labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt")"
 
       - name: Resolve context and label actions
@@ -776,12 +736,8 @@ jobs:
               }'
           })"
 
-          status_code="$(curl -s -o /tmp/android_release_dispatch.json -w "%{http_code}" -X POST \
-            -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${MOBILE_RELEASE_REPO}/actions/workflows/${MOBILE_RELEASE_WORKFLOW}/dispatches" \
-            -d "$payload")"
+          status_code="204"
+          forgejo_dispatch_payload "${MOBILE_RELEASE_REPO}" "${MOBILE_RELEASE_WORKFLOW}" "$payload" 2>/tmp/android_release_dispatch.json || status_code="000"
           if [ "$status_code" != "204" ]; then
             echo "::error::Failed to dispatch Android release workflow (status $status_code)."
             cat /tmp/android_release_dispatch.json || true
@@ -818,20 +774,12 @@ jobs:
           BOT_USER: ${{ env.BOT_USER }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           comments="$(
-            curl -fsSL \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ steps.context.outputs.pr_number }}/comments" \
-              | jq -r --arg bot_user "$BOT_USER" '.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")) or (.body | contains("<!-- open-chat-pr-ci-no-label-guidance -->")) or (.body | contains("<!-- open-chat-ci-deploy-comment -->"))) | .id'
+            forgejo_comment_list "${{ github.repository }}" "${{ steps.context.outputs.pr_number }}" | jq -r --arg bot_user "$BOT_USER" '.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")) or (.body | contains("<!-- open-chat-pr-ci-no-label-guidance -->")) or (.body | contains("<!-- open-chat-ci-deploy-comment -->"))) | .id'
           )"
           for comment in $comments; do
-            curl -fsSL -X DELETE \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/comments/${comment}"
+            forgejo_api_delete "repos/${{ github.repository }}/issues/comments/${comment}"
           done
 
       - name: Create initial progress comment
@@ -841,6 +789,7 @@ jobs:
           BOT_USER: ${{ env.BOT_USER }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ steps.context.outputs.should_deploy != '' && '- [ ] `(2) build` `running`' || '- [ ] ~~`(2) build` `skipped`~~' }}'
           TPL_STEP_DEPLOY='${{ steps.context.outputs.should_deploy != '' && format('- [ ] `(3) deploy` [`url={0}`]({0}) [`approve here`]({1})', steps.context.outputs.pr_deploy_url, format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id)) || '- [ ] ~~`(3) deploy` `skipped`~~' }}'
@@ -851,27 +800,12 @@ jobs:
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/002-progress-initial.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
-            curl -fsSL \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ steps.context.outputs.pr_number }}/comments" \
-              | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].id // ""'
+            forgejo_comment_list "${{ github.repository }}" "${{ steps.context.outputs.pr_number }}" | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].id // ""'
           )"
           if [ -n "$comment_id" ]; then
-            curl -fsSL -X PATCH \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/comments/${comment_id}" \
-              -d "$payload"
+            forgejo_comment_edit "${{ github.repository }}" "$comment_id" "$(jq -r .body <<< "$payload")"
           else
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ steps.context.outputs.pr_number }}/comments" \
-              -d "$payload"
+            forgejo_comment_add "${{ github.repository }}" "${{ steps.context.outputs.pr_number }}" "$(jq -r .body <<< "$payload")"
           fi
 
       - name: Resolve build image metadata
@@ -899,6 +833,7 @@ jobs:
           BOT_USER: ${{ env.BOT_USER }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ steps.context.outputs.should_deploy != '' && format('- [x] `(2) build` `image={0}`', steps.image.outputs.image_url) || '- [ ] ~~`(2) build` `skipped`~~' }}'
           TPL_STEP_DEPLOY='${{ steps.context.outputs.should_deploy != '' && format('- [ ] `(3) deploy` [`url={0}`]({0}) [`approve here`]({1})', steps.context.outputs.pr_deploy_url, format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id)) || '- [ ] ~~`(3) deploy` `skipped`~~' }}'
@@ -909,27 +844,12 @@ jobs:
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/003-progress-after-build.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
-            curl -fsSL \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ steps.context.outputs.pr_number }}/comments" \
-              | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].id // ""'
+            forgejo_comment_list "${{ github.repository }}" "${{ steps.context.outputs.pr_number }}" | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].id // ""'
           )"
           if [ -n "$comment_id" ]; then
-            curl -fsSL -X PATCH \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/comments/${comment_id}" \
-              -d "$payload"
+            forgejo_comment_edit "${{ github.repository }}" "$comment_id" "$(jq -r .body <<< "$payload")"
           else
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ steps.context.outputs.pr_number }}/comments" \
-              -d "$payload"
+            forgejo_comment_add "${{ github.repository }}" "${{ steps.context.outputs.pr_number }}" "$(jq -r .body <<< "$payload")"
           fi
 
       - name: Skip deploy dispatch when deploy label is missing
@@ -943,6 +863,7 @@ jobs:
           BOT_USER: ${{ env.BOT_USER }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ steps.context.outputs.should_deploy != '' && format('- [x] `(2) build` `image={0}`', steps.image.outputs.image_url) || '- [ ] ~~`(2) build` `skipped`~~' }}'
           TPL_STEP_DEPLOY='${{ steps.context.outputs.should_deploy != '' && format('- [ ] `(3) deploy` [`url={0}`]({0}) [`approve here`]({1})', steps.context.outputs.pr_deploy_url, format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id)) || '- [ ] ~~`(3) deploy` `skipped`~~' }}'
@@ -953,27 +874,12 @@ jobs:
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/004-progress-after-dispatch.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
-            curl -fsSL \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ steps.context.outputs.pr_number }}/comments" \
-              | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].id // ""'
+            forgejo_comment_list "${{ github.repository }}" "${{ steps.context.outputs.pr_number }}" | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].id // ""'
           )"
           if [ -n "$comment_id" ]; then
-            curl -fsSL -X PATCH \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/comments/${comment_id}" \
-              -d "$payload"
+            forgejo_comment_edit "${{ github.repository }}" "$comment_id" "$(jq -r .body <<< "$payload")"
           else
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ steps.context.outputs.pr_number }}/comments" \
-              -d "$payload"
+            forgejo_comment_add "${{ github.repository }}" "${{ steps.context.outputs.pr_number }}" "$(jq -r .body <<< "$payload")"
           fi
 
   build-backend-image-once:
@@ -1396,17 +1302,13 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           if [ -z "${PR_NUMBER:-}" ]; then
             echo "Not a pull request event; no labels to resolve."
             : > "${RUNNER_TEMP}/pr-labels.txt"
             exit 0
           fi
-          curl -fsSL \
-            -H "Authorization: Bearer ${LABEL_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/labels?per_page=100" \
-            | jq -r '.[].name' > "${RUNNER_TEMP}/pr-labels.txt"
+          forgejo_labels_list "${{ github.repository }}" "${PR_NUMBER}" > "${RUNNER_TEMP}/pr-labels.txt"
           echo "Live PR labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt")"
 
       - name: Resolve context and label actions
@@ -1701,17 +1603,13 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           if [ -z "${PR_NUMBER:-}" ]; then
             echo "Not a pull request event; no labels to resolve."
             : > "${RUNNER_TEMP}/pr-labels.txt"
             exit 0
           fi
-          curl -fsSL \
-            -H "Authorization: Bearer ${LABEL_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/labels?per_page=100" \
-            | jq -r '.[].name' > "${RUNNER_TEMP}/pr-labels.txt"
+          forgejo_labels_list "${{ github.repository }}" "${PR_NUMBER}" > "${RUNNER_TEMP}/pr-labels.txt"
           echo "Live PR labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt")"
 
       - name: Resolve context and label actions
@@ -2535,6 +2433,11 @@ jobs:
       CI_DISPATCH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       CI_REF: ${{ vars.CI_REF || 'main' }}
     steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Evaluate job guard
         id: guard
         run: |
@@ -2619,12 +2522,7 @@ jobs:
                 }
               }'
           )"
-          if ! curl -fsSL -X POST \
-            -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${CI_REPO}/actions/workflows/private-sandbox-tests.yaml/dispatches" \
-            -d "$payload"; then
+          if ! forgejo_dispatch_payload "${CI_REPO}" "private-sandbox-tests.yaml" "$payload"; then
             echo "::warning::Could not dispatch private sandbox tests (is private-sandbox-tests.yaml on ${CI_REF}?)."
             exit 0
           fi
@@ -2645,6 +2543,7 @@ jobs:
           PRIVATE_SANDBOX_TAGS: ${{ vars.PRIVATE_SANDBOX_TAGS || 'lw' }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           if [ -z "${PR_NUMBER:-}" ] || [ -z "${CI_REPO:-}" ]; then
             echo "Not a PR run; skipping the private results link."
             exit 0
@@ -2666,15 +2565,9 @@ jobs:
             "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/comments")"
           comment_id="$(jq -r '[.[] | select((.body // "") | contains("<!-- open-chat-private-sandbox -->"))][0].id // ""' <<< "$comments_json")"
           if [ -n "$comment_id" ]; then
-            curl -fsSL -X PATCH \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" -H "Accept: application/json" -H "Content-Type: application/json" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/comments/${comment_id}" \
-              -d "$payload" >/dev/null
+            forgejo_api_delete "repos/${{ github.repository }}/issues/comments/${comment_id}"
           else
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" -H "Accept: application/json" -H "Content-Type: application/json" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
-              -d "$payload" >/dev/null
+            forgejo_comment_add "${{ github.repository }}" "${PR_NUMBER}" "$(jq -r .body <<< "$payload")" >/dev/null
           fi
           echo "Linked the private results overview on PR #${PR_NUMBER}."
 
@@ -2746,6 +2639,7 @@ jobs:
           API_URL: ${{ github.server_url }}/api/v1
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           # ci#745 fail-safe: never 404-loop on an empty comment target.
           if [ -z "${SOURCE_REPOSITORY:-}" ] || [ -z "${PR_NUMBER:-}" ]; then
             echo "::warning::Skipping test-complete progress comment: repository='${SOURCE_REPOSITORY:-}' pr_number='${PR_NUMBER:-}' are empty."
@@ -2771,27 +2665,12 @@ jobs:
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/004-progress-after-dispatch.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$({
-            curl -fsSL \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${SOURCE_REPOSITORY}/issues/${PR_NUMBER}/comments" \
-              | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].id // ""'
+            forgejo_comment_list "${SOURCE_REPOSITORY}" "${PR_NUMBER}" | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].id // ""'
           })"
           if [ -n "$comment_id" ]; then
-            curl -fsSL -X PATCH \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${SOURCE_REPOSITORY}/issues/comments/${comment_id}" \
-              -d "$payload"
+            forgejo_comment_edit "${SOURCE_REPOSITORY}" "$comment_id" "$(jq -r .body <<< "$payload")"
           else
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${SOURCE_REPOSITORY}/issues/${PR_NUMBER}/comments" \
-              -d "$payload"
+            forgejo_comment_add "${SOURCE_REPOSITORY}" "${PR_NUMBER}" "$(jq -r .body <<< "$payload")"
           fi
 
   # ci#734: the planner no longer creates fix-plan sessions on every failed PR.
@@ -3061,17 +2940,13 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           if [ -z "${PR_NUMBER:-}" ]; then
             echo "Not a pull request event; no labels to resolve."
             : > "${RUNNER_TEMP}/pr-labels.txt"
             exit 0
           fi
-          curl -fsSL \
-            -H "Authorization: Bearer ${LABEL_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/labels?per_page=100" \
-            | jq -r '.[].name' > "${RUNNER_TEMP}/pr-labels.txt"
+          forgejo_labels_list "${{ github.repository }}" "${PR_NUMBER}" > "${RUNNER_TEMP}/pr-labels.txt"
           echo "Live PR labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt")"
 
       - name: Require a linked open-chat-go-ci leaf issue
@@ -4208,12 +4083,8 @@ jobs:
           else
             echo "Dispatching approved deploy from CI ref '${CI_REF}' @ ${dispatch_ref_sha}."
           fi
-          status_code="$(curl -s -o /tmp/ci_deploy_dispatch.json -w "%{http_code}" -X POST \
-            -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}/actions/workflows/test-api-deploy.yaml/dispatches" \
-            -d "$payload")"
+          status_code="204"
+          forgejo_dispatch_payload "${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}" "test-api-deploy.yaml" "$payload" 2>/tmp/ci_deploy_dispatch.json || status_code="000"
           if [ "$status_code" != "204" ]; then
             echo "::error::Failed to dispatch CI deploy workflow (status $status_code)."
             cat /tmp/ci_deploy_dispatch.json || true
@@ -4299,12 +4170,8 @@ jobs:
                 }
               }'
           )"
-          status_code="$(curl -s -o /tmp/build_dispatch.json -w "%{http_code}" -X POST \
-            -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}/actions/workflows/build.yaml/dispatches" \
-            -d "$payload")"
+          status_code="204"
+          forgejo_dispatch_payload "${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}" "build.yaml" "$payload" 2>/tmp/build_dispatch.json || status_code="000"
           if [ "$status_code" != "204" ]; then
             echo "::error::Failed to dispatch build workflow (status $status_code)."
             cat /tmp/build_dispatch.json || true
@@ -4380,12 +4247,7 @@ jobs:
                 }
               }'
           )"
-          curl -fsSL -X POST \
-            -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}/actions/workflows/tag-python-client-release.yaml/dispatches" \
-            -d "$payload"
+          forgejo_dispatch_payload "${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}" "tag-python-client-release.yaml" "$payload"
 
   wait-for-approved-deploy:
     name: Wait For Approved Deploy
@@ -4406,6 +4268,11 @@ jobs:
       DISPATCH_RESPONSE: ${{ needs.approve-and-dispatch-deploy.outputs.dispatch_response }}
       DISPATCH_TARGET_REF: ${{ needs.approve-and-dispatch-deploy.outputs.dispatch_target_ref }}
     steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Evaluate job guard
         id: guard
         run: |
@@ -4452,6 +4319,7 @@ jobs:
           CI_WAIT_MAX_SECONDS: "1500"
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           trap 'echo "::notice::Cancelled — exiting CI wait loop."; exit 130' INT TERM
 
           interruptible_sleep() {
@@ -4462,13 +4330,7 @@ jobs:
             done
           }
 
-          github_api_get() {
-            curl -fsSL --connect-timeout 10 --max-time 30 \
-              -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "$1"
-          }
+          github_api_get() { forgejo_api_get_url "$1"; }
 
           ci_repo="${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}"
           run_id=""
@@ -5432,6 +5294,7 @@ jobs:
           STAGING_DEPLOY_URL: ${{ needs.resolve-merged-deployment.outputs.deployment_url }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           compare_json="$(curl -fsSL \
             -H "Authorization: Bearer ${PR_TOKEN}" \
             -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
@@ -5489,12 +5352,7 @@ jobs:
               -H "X-GitHub-Api-Version: 2022-11-28" \
               "${{ github.server_url }}/api/v1/repos/${REPOSITORY}/pulls/${existing_pr_number}" \
               -d '{"state":"closed"}'
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${PR_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${REPOSITORY}/issues/${existing_pr_number}/comments" \
-              -d "$(jq -n --arg body 'Superseded by a newer merge to `main`. A fresh production promotion PR is being opened.' '{body: $body}')"
+            forgejo_comment_add "${REPOSITORY}" "${existing_pr_number}" "$(jq -r .body <<< "$payload")"
           fi
 
           echo "Creating production promotion PR from main to production."
@@ -5513,12 +5371,7 @@ jobs:
               | jq -r '.number'
           )"
 
-          curl -fsSL -X POST \
-            -H "Authorization: Bearer ${PR_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${REPOSITORY}/issues/${pr_number}/labels" \
-            -d '{"labels":["ai-test-mock","ai-test-real","build","test","e2e","test-e2e","test-core-only","sandbox-test","release-android","slow-android-build-test"]}'
+          forgejo_labels_add "${REPOSITORY}" "${pr_number}" 'ai-test-mock,ai-test-real,build,test,e2e,test-e2e,test-core-only,sandbox-test,release-android,slow-android-build-test'
 
           echo "Production promotion PR: ${GITHUB_SERVER_URL}/${REPOSITORY}/pull/${pr_number}"
 
@@ -5959,6 +5812,7 @@ jobs:
           MERGED_PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           TPL_DEPLOYMENT_NAME="$DEPLOYMENT_NAME"
           TPL_DEPLOYMENT_URL="$DEPLOYMENT_URL"
           TPL_HELM_VALUES_FILE="$HELM_VALUES_FILE"
@@ -5967,27 +5821,12 @@ jobs:
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/008-merged-deploy-approval-link.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
-            curl -fsSL \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${MERGED_PR_NUMBER}/comments" \
-              | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-merged-deploy-comment -->")))][0].id // ""'
+            forgejo_comment_list "${{ github.repository }}" "${MERGED_PR_NUMBER}" | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-merged-deploy-comment -->")))][0].id // ""'
           )"
           if [ -n "$comment_id" ]; then
-            curl -fsSL -X PATCH \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/comments/${comment_id}" \
-              -d "$payload"
+            forgejo_comment_edit "${{ github.repository }}" "$comment_id" "$(jq -r .body <<< "$payload")"
           else
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${MERGED_PR_NUMBER}/comments" \
-              -d "$payload"
+            forgejo_comment_add "${{ github.repository }}" "${MERGED_PR_NUMBER}" "$(jq -r .body <<< "$payload")"
           fi
 
       - name: Create or update deployment approval issue
@@ -6071,6 +5910,11 @@ jobs:
       DEPLOY_BOT_USER: ${{ vars.DEPLOY_BOT_USER || 'forgejo-admin' }}
       DISPATCH_RUN_ID: merged-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Evaluate job guard
         id: guard
         run: |
@@ -6189,12 +6033,8 @@ jobs:
               }'
           )"
           echo "Dispatching CI deploy with run id suffix: ${DISPATCH_RUN_ID}"
-          status_code="$(curl -s -o /tmp/merged_ci_deploy_dispatch.json -w "%{http_code}" -X POST \
-            -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ needs.resolve-merged-deployment.outputs.ci_repository }}/actions/workflows/test-api-deploy.yaml/dispatches" \
-            -d "$payload")"
+          status_code="204"
+          forgejo_dispatch_payload "${{ needs.resolve-merged-deployment.outputs.ci_repository }}" "test-api-deploy.yaml" "$payload" 2>/tmp/merged_ci_deploy_dispatch.json || status_code="000"
           if [ "$status_code" != "204" ]; then
             echo "::error::Failed to dispatch merged CI deploy workflow (status $status_code)."
             cat /tmp/merged_ci_deploy_dispatch.json || true
@@ -6285,12 +6125,8 @@ jobs:
                 }
               }'
           )"
-          status_code="$(curl -s -o /tmp/merged_build_dispatch.json -w "%{http_code}" -X POST \
-            -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/actions/workflows/build.yaml/dispatches" \
-            -d "$payload")"
+          status_code="204"
+          forgejo_dispatch_payload "${{ github.repository }}" "build.yaml" "$payload" 2>/tmp/merged_build_dispatch.json || status_code="000"
           if [ "$status_code" != "204" ]; then
             echo "::error::Failed to dispatch merged build workflow (status $status_code)."
             cat /tmp/merged_build_dispatch.json || true
@@ -6391,12 +6227,8 @@ jobs:
                 }
               }'
           )"
-          status_code="$(curl -s -o /tmp/merged_py_tag_dispatch.json -w "%{http_code}" -X POST \
-            -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/actions/workflows/tag-python-client-release.yaml/dispatches" \
-            -d "$payload")"
+          status_code="204"
+          forgejo_dispatch_payload "${{ github.repository }}" "tag-python-client-release.yaml" "$payload" 2>/tmp/merged_py_tag_dispatch.json || status_code="000"
           if [ "$status_code" != "204" ]; then
             echo "::error::Failed to dispatch merged python tag workflow (status $status_code)."
             cat /tmp/merged_py_tag_dispatch.json || true
@@ -6412,6 +6244,7 @@ jobs:
           CI_WAIT_MAX_SECONDS: "1500"
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           trap 'echo "::notice::Cancelled — exiting CI wait loop."; exit 130' INT TERM
 
           interruptible_sleep() {
@@ -6422,13 +6255,7 @@ jobs:
             done
           }
 
-          github_api_get() {
-            curl -fsSL --connect-timeout 10 --max-time 30 \
-              -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "$1"
-          }
+          github_api_get() { forgejo_api_get_url "$1"; }
 
           ci_repo="${{ needs.resolve-merged-deployment.outputs.ci_repository }}"
           run_id=""
@@ -6716,12 +6543,8 @@ jobs:
               }'
           )"
           echo "Dispatching CI deploy with run id suffix: ${DISPATCH_RUN_ID}"
-          status_code="$(curl -s -o /tmp/merged_ci_deploy_dispatch.json -w "%{http_code}" -X POST \
-            -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ needs.resolve-merged-deployment.outputs.ci_repository }}/actions/workflows/test-api-deploy.yaml/dispatches" \
-            -d "$payload")"
+          status_code="204"
+          forgejo_dispatch_payload "${{ needs.resolve-merged-deployment.outputs.ci_repository }}" "test-api-deploy.yaml" "$payload" 2>/tmp/merged_ci_deploy_dispatch.json || status_code="000"
           if [ "$status_code" != "204" ]; then
             echo "::error::Failed to dispatch merged CI deploy workflow (status $status_code)."
             cat /tmp/merged_ci_deploy_dispatch.json || true
@@ -6793,6 +6616,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           marker="<!-- open-chat-merged-deploy-approval-issue run:${GITHUB_RUN_ID} -->"
 
           issue_number="$({
@@ -6821,12 +6645,7 @@ jobs:
               ;;
           esac
 
-          curl -fsSL -X POST \
-            -H "Authorization: Bearer ${ISSUE_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${issue_number}/comments" \
-            -d "$(jq -n --arg body "$closing_note" '{body: $body}')" >/dev/null
+          forgejo_comment_add "${{ github.repository }}" "${issue_number}" "$(jq -r .body <<< "$payload")"
 
           curl -fsSL -X PATCH \
             -H "Authorization: Bearer ${ISSUE_TOKEN}" \
@@ -6915,6 +6734,7 @@ jobs:
           PROFILE_SETUP_OUTCOME: ${{ steps.profile_setup.outcome }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           PR="${{ github.event.pull_request.number }}"
           REPO="${{ github.repository }}"
           CI_REPO=msgmate-io/open-chat-go-ci
@@ -6933,13 +6753,7 @@ jobs:
             echo "::warning::Linked-issue close did not complete for ${list} (${reason})."
             local body
             body="$(jq -n --arg body "⚠️ Linked-issue close did not complete for: ${list} (reason: ${reason}) — please close manually." '{body: $body}')"
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${LINK_TOKEN:-}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${REPO}/issues/${PR}/comments" \
-              -d "${body}" >/dev/null \
-              || echo "::warning::Could not post the linked-issue report comment on ${REPO}#${PR}."
+            forgejo_comment_add "${REPO}" "${PR}" "$(jq -r .body <<< "$payload")"
           }
           # ci#1117: a failed `Profile setup` is the reason the parser is
           # missing, so name it in the report instead of leaving the reader to
