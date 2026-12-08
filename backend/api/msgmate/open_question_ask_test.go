@@ -65,6 +65,36 @@ func TestCollectAskActions(t *testing.T) {
 	}
 }
 
+// TestCollectAskActionsNestedSchema supplies the canonical coder_ask schema
+// (questions[] with header/question/options objects): the promoted widget must
+// carry the nested options verbatim, otherwise a schema-compliant model loses
+// its options and the sandbox suite fails the "expected options" assertion.
+func TestCollectAskActionsNestedSchema(t *testing.T) {
+	toolCall := map[string]interface{}{
+		"name":      "coder_ask",
+		"type":      "function",
+		"status":    "pending",
+		"id":        "call_ask_nested",
+		"arguments": `{"questions":[{"header":"Strategy","question":"which deployment strategy?","options":[{"label":"Blue-green (Recommended)","description":"Deploy to a staging slot first"},{"label":"Rolling","description":"Replace instances gradually"}]}]}`,
+	}
+
+	actions := collectAskActions([]interface{}{toolCall})
+	if len(actions) != 1 {
+		t.Fatalf("expected 1 promoted ask action, got %d", len(actions))
+	}
+	action := actions[0].(map[string]interface{})
+	options, ok := action["options"].([]interface{})
+	if !ok || len(options) != 2 {
+		t.Fatalf("nested options must be carried verbatim, got %#v", action["options"])
+	}
+	if action["title"] != "Strategy" {
+		t.Fatalf("nested header must become the title, got %#v", action["title"])
+	}
+	if action["prompt"] != "which deployment strategy?" {
+		t.Fatalf("nested question must become the prompt, got %#v", action["prompt"])
+	}
+}
+
 // TestCollectAskActionsObjectArguments supplies the arguments as an already
 // decoded map (the shape buildToolCallRepr keeps at the call site) to prove the
 // promotion works for both representations.
