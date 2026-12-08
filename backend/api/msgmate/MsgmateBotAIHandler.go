@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -93,11 +94,36 @@ func resolveChatProviderEndpoint(backend, endpoint string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	resolved = normalizeOpenAICompatibleBase(resolved)
 	resolved = strings.TrimRight(strings.TrimSpace(resolved), "/")
 	if resolved == "" {
 		resolved = "http://localai:8080"
 	}
 	return resolved, nil
+}
+
+// normalizeOpenAICompatibleBase adds the `/v1` segment to a base URL that is
+// just a host (or the canonical `/api` root). This chat path appends
+// `/chat/completions` directly, so a deployment that configured e.g.
+// `OPENROUTER_API_HOST=https://openrouter.ai/api` (a shape the opencode runtime
+// tolerates because it appends the version itself) produced an empty-body HTTP
+// 404 for every legacy/attachment chat while opencode kept working. A path that
+// already carries a version (or any other custom path) is left untouched.
+func normalizeOpenAICompatibleBase(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return raw
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return raw
+	}
+	switch strings.TrimRight(parsed.Path, "/") {
+	case "", "/api":
+		parsed.Path = strings.TrimRight(parsed.Path, "/") + "/v1"
+		return parsed.String()
+	}
+	return raw
 }
 
 func buildConfirmableActionFromToolCall(toolCall map[string]interface{}) map[string]interface{} {
