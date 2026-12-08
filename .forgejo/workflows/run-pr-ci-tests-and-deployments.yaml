@@ -3828,37 +3828,19 @@ jobs:
           export PATH="/usr/local/go/bin:$PATH"
           go version
 
-      # Credentials come from Vaultwarden: the vault-session action unlocks it
-      # with the machine-account bootstrap secrets and vault-get.sh reads the
-      # token by name. The repository secret is only a fallback so the gate
-      # keeps working before the vault item exists.
-      - name: Unlock the credential vault
-        id: vault
-        continue-on-error: true
-        uses: ./.forgejo/actions/vault-session
-        with:
-          client_id: ${{ secrets.VAULT_CLIENT_ID }}
-          client_secret: ${{ secrets.VAULT_CLIENT_SECRET }}
-          user: ${{ secrets.VAULT_USER }}
-          password: ${{ secrets.VAULT_USER_PASSWORD }}
-
-      # The frozen check fetches every pinned private repo itself. The ambient
-      # GITHUB_TOKEN run token and BOT_TOKEN are both refused cross-repo ("User
-      # permission denied"), and build-tools prefers GITHUB_TOKEN, so that path
-      # 403s regardless of grants. The pinned-reader user has an explicit read
-      # grant on every msgmate-io private repository.
+      # The frozen check fetches every pinned private repo itself. Authenticate
+      # that step as the dedicated pinned-reader user, which holds an explicit
+      # read grant on every msgmate-io private repository and a full-scope
+      # token: the job's ambient GITHUB_TOKEN run token and BOT_TOKEN are both
+      # refused cross-repo ("User permission denied"), and build-tools prefers
+      # GITHUB_TOKEN, so anything routed through it would 403 regardless of
+      # grants. Plain git in this step consults the credential helper that the
+      # switch below points at the reader.
       - name: Switch the frozen-check credential to the pinned reader
         run: |
           set -euo pipefail
-          token=""
-          if [ "${{ steps.vault.outcome }}" = "success" ]; then
-            token="$(development/scripts/vault-get.sh PINNED_READER_TOKEN || true)"
-          fi
-          if [ -z "$token" ]; then
-            echo "::warning::vault unavailable; falling back to the PINNED_READER_TOKEN repository secret"
-            token="${{ secrets.PINNED_READER_TOKEN || secrets.BOT_TOKEN }}"
-          fi
-          source development/scripts/git-credentials.sh configure "$token" ""
+          source development/scripts/git-credentials.sh configure \
+            "${{ secrets.PINNED_READER_TOKEN || secrets.BOT_TOKEN }}" ""
 
       # A pin can be perfectly fresh and still not satisfy its consumers
       # (ci#600/#601): materialise the pinned tree and build it, so a lock bump
