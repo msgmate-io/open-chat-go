@@ -2562,7 +2562,6 @@ jobs:
             fi
           fi
           echo "Private suite selection: tags=${LABEL_TAGS}"
-          echo "dispatch token len=${#CI_DISPATCH_TOKEN}"
           echo "forgejo token len=$(printf '%s' "$(forgejo_token)" | wc -c)"
           curl -sS -o /dev/null -w 'repo probe (dispatch token) %{http_code}\n' \
             -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
@@ -2599,6 +2598,14 @@ jobs:
                 }
               }'
           )"
+          echo "dispatch ref=${CI_REF} workflow=private-sandbox-tests.yaml repo=${CI_REPO}"
+          echo "payload=${payload}"
+          inline_code="$(curl -sS -o /tmp/inline.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
+            -H 'Content-Type: application/json' \
+            "${GITHUB_SERVER_URL}/api/v1/repos/${CI_REPO}/actions/workflows/private-sandbox-tests.yaml/dispatches" \
+            --data-binary "$payload" || echo 000)"
+          echo "inline dispatch status=${inline_code} body=$(head -c 300 /tmp/inline.json)"
           if ! forgejo_dispatch_payload "${CI_REPO}" "private-sandbox-tests.yaml" "$payload"; then
             echo "::warning::Could not dispatch private sandbox tests (is private-sandbox-tests.yaml on ${CI_REF}?)."
             exit 0
