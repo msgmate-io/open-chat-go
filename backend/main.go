@@ -87,6 +87,9 @@ type openChatProviderConfig struct {
 	// MaxCompletionTokens marks providers that accept max_completion_tokens
 	// instead of max_tokens.
 	MaxCompletionTokens bool `json:"max_completion_tokens,omitempty"`
+	// AnthropicDialect marks providers that speak the Anthropic messages
+	// dialect (no penalties, no trailing assistant prefill).
+	AnthropicDialect bool `json:"anthropic_dialect,omitempty"`
 }
 
 type openChatBootstrapConfig struct {
@@ -1042,6 +1045,7 @@ func toRuntimeCustomProviders(in map[string]openChatProviderConfig) []runtimecfg
 			OpenAICompatible:    entry.OpenAICompatible,
 			StreamUsage:         entry.StreamUsage,
 			MaxCompletionTokens: entry.MaxCompletionTokens,
+			AnthropicDialect:    entry.AnthropicDialect,
 		})
 	}
 	return out

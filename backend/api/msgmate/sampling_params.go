@@ -246,7 +246,7 @@ func applySamplingParamsToRequestBody(requestBody map[string]interface{}, params
 	if params.TopP != nil && !disabled["top_p"] {
 		requestBody["top_p"] = *params.TopP
 	}
-	if backend == "anthropic" {
+	if providerregistry.Default().UsesAnthropicDialect(backend) {
 		return
 	}
 	if params.PresencePenalty != nil && !disabled["presence_penalty"] {

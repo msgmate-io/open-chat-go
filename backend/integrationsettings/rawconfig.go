@@ -416,6 +416,7 @@ var providerRegistrationKeys = map[string]struct{}{
 	"openai_compatible":     {},
 	"stream_usage":          {},
 	"max_completion_tokens": {},
+	"anthropic_dialect":     {},
 }
 
 // providerRegistrations returns the `providers:` block of a config document.

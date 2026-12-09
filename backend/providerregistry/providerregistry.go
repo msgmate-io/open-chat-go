@@ -56,6 +56,10 @@ type Provider struct {
 	// MaxCompletionTokens marks providers that accept the newer
 	// max_completion_tokens parameter instead of max_tokens.
 	MaxCompletionTokens bool
+	// AnthropicDialect marks providers that speak the Anthropic messages
+	// dialect: they reject presence_penalty/frequency_penalty and must not be
+	// sent a trailing assistant message (prefill).
+	AnthropicDialect bool
 	// Custom is true for providers registered by the deployment rather than
 	// shipped as built-ins.
 	Custom bool
@@ -105,7 +109,7 @@ func NewWithEnv(lookup EnvLookup, environ func() []string) *Registry {
 func builtinProviders() []Provider {
 	return []Provider{
 		{Name: "openai", APIKeyEnv: "OPENAI_API_KEY", HostEnv: "OPENAI_API_HOST", OpenAICompatible: true, StreamUsage: true, MaxCompletionTokens: true},
-		{Name: "anthropic", APIKeyEnv: "ANTHROPIC_API_KEY", HostEnv: "ANTHROPIC_API_HOST", BaseURL: "https://api.anthropic.com/v1"},
+		{Name: "anthropic", APIKeyEnv: "ANTHROPIC_API_KEY", HostEnv: "ANTHROPIC_API_HOST", BaseURL: "https://api.anthropic.com/v1", AnthropicDialect: true},
 		{Name: "deepinfra", APIKeyEnv: "DEEPINFRA_API_KEY"},
 		{Name: "groq", APIKeyEnv: "GROQ_API_KEY"},
 		{Name: "litellm", APIKeyEnv: "LITELLM_API_KEY", HostEnv: "LITELLM_API_HOST", RequiresHost: true},
@@ -260,6 +264,15 @@ func (r *Registry) SupportsMaxCompletionTokens(name string) bool {
 	return ok && provider.MaxCompletionTokens
 }
 
+// UsesAnthropicDialect reports whether the provider speaks the Anthropic
+// messages dialect. Callers use it instead of comparing the backend name
+// against "anthropic", so a custom provider (eg a self-hosted Anthropic-compatible
+// gateway) can opt in through the open-chat.yaml `providers:` block.
+func (r *Registry) UsesAnthropicDialect(name string) bool {
+	provider, ok := r.Lookup(name)
+	return ok && provider.AnthropicDialect
+}
+
 // ProviderNames is a convenience wrapper around Default().Names() for callers
 // that only need the registered backend identifiers.
 func ProviderNames() []string { return Default().Names() }
@@ -373,6 +386,7 @@ func (r *Registry) ensureEnvDiscovery() {
 			OpenAICompatible:    custom.OpenAICompatible,
 			StreamUsage:         custom.StreamUsage,
 			MaxCompletionTokens: custom.MaxCompletionTokens,
+			AnthropicDialect:    custom.AnthropicDialect,
 			Custom:              true,
 		}
 		if provider.HostEnv == "" {

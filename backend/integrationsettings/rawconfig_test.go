@@ -274,6 +274,7 @@ func TestValidateConfigDocumentProviders(t *testing.T) {
 				"openai_compatible":     true,
 				"stream_usage":          true,
 				"max_completion_tokens": true,
+				"anthropic_dialect":     true,
 			},
 		},
 	}, defs); len(errs) != 0 {

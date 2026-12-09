@@ -202,6 +202,12 @@ func TestCapabilityFlagsReplaceProviderNameSwitches(t *testing.T) {
 	if registry.SupportsMaxCompletionTokens("openrouter") {
 		t.Fatal("expected openrouter to keep max_tokens")
 	}
+	if !registry.UsesAnthropicDialect("anthropic") {
+		t.Fatal("expected the built-in anthropic provider to declare the anthropic dialect")
+	}
+	if registry.UsesAnthropicDialect("openai") || registry.UsesAnthropicDialect("not-registered") {
+		t.Fatal("expected only the anthropic dialect provider to declare it")
+	}
 }
 
 // TestCustomProviderCapabilitiesFromRuntimeConfig verifies that a custom
@@ -228,6 +234,20 @@ func TestCustomProviderCapabilitiesFromRuntimeConfig(t *testing.T) {
 	}
 	if !registry.SupportsMaxCompletionTokens("custom gateway") {
 		t.Fatal("expected the configured max_completion_tokens flag to be honoured")
+	}
+
+	// An Anthropic-compatible gateway can opt into that dialect by config, so
+	// the sampling/message normalisation is no longer keyed on the name.
+	runtimecfg.SetCustomProviders([]runtimecfg.CustomProvider{{
+		Name:             "custom anthropic gateway",
+		BaseURL:          "https://claude.internal/v1",
+		AnthropicDialect: true,
+	}})
+	if !registry.UsesAnthropicDialect("custom anthropic gateway") {
+		t.Fatal("expected the configured anthropic dialect flag to be honoured")
+	}
+	if registry.UsesAnthropicDialect("custom gateway") {
+		t.Fatal("expected providers without the flag to keep the OpenAI-style defaults")
 	}
 
 	// A provider discovered purely from `<NAME>_API_KEY` keeps the conservative

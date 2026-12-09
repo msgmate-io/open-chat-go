@@ -229,7 +229,13 @@ providers:
     openai_compatible: true       # files API + OpenAI request dialect
     stream_usage: true            # accepts stream_options.include_usage
     max_completion_tokens: true   # accepts max_completion_tokens over max_tokens
+    anthropic_dialect: false      # Anthropic messages dialect (no penalties/prefill)
 ```
+
+`anthropic_dialect` is how a self-hosted Anthropic-compatible gateway gets the
+built-in `anthropic` treatment: penalties are not sent and a trailing assistant
+message is dropped. Set it on a custom provider instead of renaming the backend
+to `anthropic`.
 
 Every field is optional, and config entries win over the built-ins of the same
 name. Prefer `api_key_env` (or your secret store) over an inline `api_key`.

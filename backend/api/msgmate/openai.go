@@ -1656,7 +1656,7 @@ func processStreamingRequest(
 }
 
 func normalizeMessagesForBackend(messages []map[string]interface{}, backend string) []map[string]interface{} {
-	if backend != "anthropic" {
+	if !providerregistry.Default().UsesAnthropicDialect(backend) {
 		return messages
 	}
 

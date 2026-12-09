@@ -113,6 +113,9 @@ type CustomProvider struct {
 	// MaxCompletionTokens marks providers that accept max_completion_tokens
 	// instead of max_tokens.
 	MaxCompletionTokens bool
+	// AnthropicDialect marks providers speaking the Anthropic messages dialect
+	// (no penalties, no trailing assistant prefill).
+	AnthropicDialect bool
 }
 
 // SetCustomProviders replaces the explicitly configured custom providers.
