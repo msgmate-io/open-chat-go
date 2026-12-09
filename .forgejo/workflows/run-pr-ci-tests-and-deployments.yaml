@@ -430,6 +430,13 @@ jobs:
       AI_API_HOST: ${{ secrets.AI_API_HOST }}
       AI_API_KEY: ${{ secrets.AI_API_KEY }}
     steps:
+      - name: Checkout source repository (with submodules)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.context.outputs.target_ref }}
+          token: ${{ secrets.BOT_TOKEN || github.token }}
+          submodules: recursive
+
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
@@ -501,13 +508,25 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          source development/scripts/forgejo-api.sh
+          # This step may run before the job's checkout (the labels decide which
+          # later steps exist at all), so the shared helper may not be on disk
+          # yet: fall back to an inline authenticated call in that case.
           if [ -z "${PR_NUMBER:-}" ]; then
             echo "Not a pull request event; no labels to resolve."
             : > "${RUNNER_TEMP}/pr-labels.txt"
             exit 0
           fi
-          forgejo_labels_list "${{ github.repository }}" "${PR_NUMBER}" > "${RUNNER_TEMP}/pr-labels.txt"
+          if [ -f development/scripts/forgejo-api.sh ]; then
+            # shellcheck disable=SC1091
+            source development/scripts/forgejo-api.sh
+            forgejo_labels_list "${{ github.repository }}" "${PR_NUMBER}" > "${RUNNER_TEMP}/pr-labels.txt"
+          else
+            curl -fsSL \
+              -H "Authorization: Bearer ${LABEL_TOKEN}" \
+              -H "Accept: application/json" \
+              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/labels?per_page=100" \
+              | jq -r '.[].name' > "${RUNNER_TEMP}/pr-labels.txt"
+          fi
           echo "Live PR labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt")"
 
       - name: Resolve context and label actions
@@ -755,13 +774,6 @@ jobs:
           set -euo pipefail
           echo "release-android label present, but this is a fork PR and cross-repo dispatch is skipped."
 
-      - name: Checkout source repository (with submodules)
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.context.outputs.target_ref }}
-          token: ${{ secrets.BOT_TOKEN || github.token }}
-          submodules: recursive
-
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
@@ -941,7 +953,6 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository
-        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -1145,7 +1156,6 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository (public submodules only)
-        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -1263,6 +1273,13 @@ jobs:
     outputs:
       should_test: ${{ steps.context.outputs.should_test }}
     steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
+          token: ${{ secrets.BOT_TOKEN || github.token }}
+          submodules: recursive
+
       - name: Evaluate job guard
         id: guard
         run: |
@@ -1308,13 +1325,25 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          source development/scripts/forgejo-api.sh
+          # This step may run before the job's checkout (the labels decide which
+          # later steps exist at all), so the shared helper may not be on disk
+          # yet: fall back to an inline authenticated call in that case.
           if [ -z "${PR_NUMBER:-}" ]; then
             echo "Not a pull request event; no labels to resolve."
             : > "${RUNNER_TEMP}/pr-labels.txt"
             exit 0
           fi
-          forgejo_labels_list "${{ github.repository }}" "${PR_NUMBER}" > "${RUNNER_TEMP}/pr-labels.txt"
+          if [ -f development/scripts/forgejo-api.sh ]; then
+            # shellcheck disable=SC1091
+            source development/scripts/forgejo-api.sh
+            forgejo_labels_list "${{ github.repository }}" "${PR_NUMBER}" > "${RUNNER_TEMP}/pr-labels.txt"
+          else
+            curl -fsSL \
+              -H "Authorization: Bearer ${LABEL_TOKEN}" \
+              -H "Accept: application/json" \
+              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/labels?per_page=100" \
+              | jq -r '.[].name' > "${RUNNER_TEMP}/pr-labels.txt"
+          fi
           echo "Live PR labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt")"
 
       - name: Resolve context and label actions
@@ -1328,14 +1357,6 @@ jobs:
             SHOULD_TEST="test"
           fi
           echo "should_test=$SHOULD_TEST" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout source repository
-        if: steps.guard.outputs.should_run == 'true'
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
-          token: ${{ secrets.BOT_TOKEN || github.token }}
-          submodules: recursive
 
       - name: Install Go for tests
         if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
@@ -1564,6 +1585,13 @@ jobs:
       AI_API_HOST: ${{ secrets.AI_API_HOST }}
       AI_API_KEY: ${{ secrets.AI_API_KEY }}
     steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
+          token: ${{ secrets.BOT_TOKEN || github.token }}
+          submodules: recursive
+
       - name: Evaluate job guard
         id: guard
         run: |
@@ -1609,13 +1637,25 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          source development/scripts/forgejo-api.sh
+          # This step may run before the job's checkout (the labels decide which
+          # later steps exist at all), so the shared helper may not be on disk
+          # yet: fall back to an inline authenticated call in that case.
           if [ -z "${PR_NUMBER:-}" ]; then
             echo "Not a pull request event; no labels to resolve."
             : > "${RUNNER_TEMP}/pr-labels.txt"
             exit 0
           fi
-          forgejo_labels_list "${{ github.repository }}" "${PR_NUMBER}" > "${RUNNER_TEMP}/pr-labels.txt"
+          if [ -f development/scripts/forgejo-api.sh ]; then
+            # shellcheck disable=SC1091
+            source development/scripts/forgejo-api.sh
+            forgejo_labels_list "${{ github.repository }}" "${PR_NUMBER}" > "${RUNNER_TEMP}/pr-labels.txt"
+          else
+            curl -fsSL \
+              -H "Authorization: Bearer ${LABEL_TOKEN}" \
+              -H "Accept: application/json" \
+              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/labels?per_page=100" \
+              | jq -r '.[].name' > "${RUNNER_TEMP}/pr-labels.txt"
+          fi
           echo "Live PR labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt")"
 
       - name: Resolve context and label actions
@@ -1627,14 +1667,6 @@ jobs:
           SHOULD_DEPLOY="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'deploy' || true)"
           echo "should_ai_test_mock=$SHOULD_AI_TEST_MOCK" >> "$GITHUB_OUTPUT"
           echo "should_deploy=$SHOULD_DEPLOY" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout source repository
-        if: steps.guard.outputs.should_run == 'true'
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
-          token: ${{ secrets.BOT_TOKEN || github.token }}
-          submodules: recursive
 
       - name: Profile setup
         if: steps.guard.outputs.should_run == 'true'
@@ -1871,7 +1903,6 @@ jobs:
       # phases are the rm -rf of Android/.NET, not just the apt/prune phases).
 
       - name: Checkout source repository
-        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
@@ -2096,7 +2127,6 @@ jobs:
       # the runner's preinstalled toolchains before pulling/building it.
 
       - name: Checkout sandbox-integration submodule
-        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
@@ -2230,7 +2260,6 @@ jobs:
           fi
 
       - name: Checkout source repository
-        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
@@ -2742,7 +2771,6 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout repository
-        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
 
       - name: Profile setup
@@ -2946,13 +2974,25 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          source development/scripts/forgejo-api.sh
+          # This step may run before the job's checkout (the labels decide which
+          # later steps exist at all), so the shared helper may not be on disk
+          # yet: fall back to an inline authenticated call in that case.
           if [ -z "${PR_NUMBER:-}" ]; then
             echo "Not a pull request event; no labels to resolve."
             : > "${RUNNER_TEMP}/pr-labels.txt"
             exit 0
           fi
-          forgejo_labels_list "${{ github.repository }}" "${PR_NUMBER}" > "${RUNNER_TEMP}/pr-labels.txt"
+          if [ -f development/scripts/forgejo-api.sh ]; then
+            # shellcheck disable=SC1091
+            source development/scripts/forgejo-api.sh
+            forgejo_labels_list "${{ github.repository }}" "${PR_NUMBER}" > "${RUNNER_TEMP}/pr-labels.txt"
+          else
+            curl -fsSL \
+              -H "Authorization: Bearer ${LABEL_TOKEN}" \
+              -H "Accept: application/json" \
+              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/labels?per_page=100" \
+              | jq -r '.[].name' > "${RUNNER_TEMP}/pr-labels.txt"
+          fi
           echo "Live PR labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt")"
 
       - name: Require a linked open-chat-go-ci leaf issue
@@ -3940,7 +3980,6 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository for templates
-        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -4664,7 +4703,6 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository
-        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -4882,7 +4920,6 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository for templates
-        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -4973,7 +5010,6 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository for templates
-        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
@@ -5268,6 +5304,10 @@ jobs:
       REPOSITORY: ${{ github.repository }}
       REPO_OWNER: ${{ github.repository_owner }}
     steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
       - name: Evaluate job guard
         id: guard
         run: |
@@ -5809,7 +5849,6 @@ jobs:
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
       - name: Checkout source repository for templates
-        if: steps.guard.outputs.should_run == 'true'
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.resolve-merged-deployment.outputs.target_ref }}
@@ -6596,6 +6635,10 @@ jobs:
       ISSUE_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       DISPATCH_RESULT: ${{ needs.dispatch-merged-deployment.result }}
     steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
       - name: Evaluate job guard
         id: guard
         run: |
