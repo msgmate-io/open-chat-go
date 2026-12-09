@@ -332,6 +332,39 @@ func TestCustomProvidersListedSeparatelyFromBuiltins(t *testing.T) {
 	t.Fatal("expected the built-in providers to stay registered")
 }
 
+func TestReservedServerCredentialIsNotRegisteredAsProvider(t *testing.T) {
+	resetRuntimeConfig(t)
+	registry := newTestRegistry(t, []string{
+		"OPEN_CHAT_API_KEY=server-token",
+		"CUSTOM1_API_KEY=custom-one-key",
+	})
+
+	if _, ok := registry.Lookup("open_chat"); ok {
+		t.Fatalf("OPEN_CHAT_API_KEY is the server token and must not register a provider")
+	}
+	for _, provider := range registry.CustomProviders() {
+		if provider.APIKeyEnv == "OPEN_CHAT_API_KEY" {
+			t.Fatalf("the server token leaked into the provider %q", provider.Name)
+		}
+	}
+	if _, ok := registry.Lookup("custom1"); !ok {
+		t.Fatalf("expected the ordinary custom provider to stay registered")
+	}
+}
+
+func TestReservedServerCredentialIsNotDiscoveredFromRuntimeConfig(t *testing.T) {
+	resetRuntimeConfig(t)
+	registry := newTestRegistry(t, nil)
+	runtimecfg.SetValue("OPEN_CHAT_API_KEY", runtimecfg.Value{Value: "server-token", Sensitive: true})
+
+	if _, ok := registry.Lookup("open_chat"); ok {
+		t.Fatalf("a runtime-config server token must not register a provider")
+	}
+	if names := registry.Names(); len(names) != len(builtinProviders()) {
+		t.Fatalf("expected only the built-in providers, got %v", names)
+	}
+}
+
 func TestRuntimeConfigVersionAdvancesOnMutation(t *testing.T) {
 	resetRuntimeConfig(t)
 

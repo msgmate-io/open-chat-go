@@ -310,6 +310,24 @@ func (r *Registry) Refresh() {
 	r.ensureEnvDiscovery()
 }
 
+// reservedProviderNames lists the `<name>` values that must never become a model
+// provider from a `<NAME>_API_KEY` variable, because that variable carries a
+// credential of the server (or of an integration) rather than a model provider
+// key (ci#1208). `OPEN_CHAT_API_KEY`/`OPEN_CHAT_API_TOKEN` is the server's own
+// API token, so a deployment that sets it must not end up with a bogus
+// `open_chat` model provider holding that token.
+var reservedProviderNames = map[string]struct{}{
+	"open_chat": {},
+	"openchat":  {},
+}
+
+// isReservedProviderName reports whether name belongs to the server itself and
+// therefore cannot be registered as a model provider by env discovery.
+func isReservedProviderName(name string) bool {
+	_, reserved := reservedProviderNames[NormalizeName(name)]
+	return reserved
+}
+
 // ensureEnvDiscovery registers providers implied by the environment exactly
 // once per registry and re-runs when the runtime configuration changed (admin
 // settings can add a `<NAME>_API_KEY` live). A `<NAME>_API_KEY` variable whose
@@ -327,7 +345,7 @@ func (r *Registry) ensureEnvDiscovery() {
 	discovered := map[string]Provider{}
 	for _, entry := range r.environment() {
 		name, ok := providerNameFromEnvKey(entry)
-		if !ok {
+		if !ok || isReservedProviderName(name) {
 			continue
 		}
 		if _, exists := discovered[name]; exists {
@@ -344,7 +362,7 @@ func (r *Registry) ensureEnvDiscovery() {
 	// process environment (admin settings, config file env block).
 	for key := range runtimecfg.GetAll() {
 		name, ok := providerNameFromEnvKey(key + "=")
-		if !ok {
+		if !ok || isReservedProviderName(name) {
 			continue
 		}
 		if _, exists := discovered[name]; exists {
