@@ -2,6 +2,7 @@ package msgmate
 
 import (
 	"backend/logging"
+	"backend/providerregistry"
 	"backend/suspend"
 	"bufio"
 	"bytes"
@@ -1500,10 +1501,10 @@ func buildStreamingRequestBody(backend, model string, normalizedMessages []map[s
 		requestBody["tools"] = tools
 	}
 	// include_usage makes the provider emit a final stream chunk carrying the
-	// token accounting (incl. prompt-cache reads). OpenRouter is OpenAI
-	// compatible and supports it, and without it the cache-hit accounting this
-	// cost optimization depends on is not returned.
-	if backend == "openai" || backend == "openrouter" {
+	// token accounting (incl. prompt-cache reads). Any provider that declares
+	// the capability in the registry gets it; without it the cache-hit
+	// accounting this cost optimization depends on is not returned.
+	if providerregistry.Default().SupportsStreamUsage(backend) {
 		requestBody["stream_options"] = map[string]interface{}{"include_usage": true}
 	}
 	applySamplingParamsToRequestBody(requestBody, samplingParams, backend, model)
@@ -1655,7 +1656,7 @@ func processStreamingRequest(
 }
 
 func normalizeMessagesForBackend(messages []map[string]interface{}, backend string) []map[string]interface{} {
-	if backend != "anthropic" {
+	if !providerregistry.Default().UsesAnthropicDialect(backend) {
 		return messages
 	}
 
