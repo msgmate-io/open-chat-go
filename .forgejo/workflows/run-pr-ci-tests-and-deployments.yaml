@@ -741,6 +741,7 @@ jobs:
           MOBILE_RELEASE_WORKFLOW: release-apk.yml
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           payload="$({
             jq -n \
               --arg ref "main" \
@@ -1083,6 +1084,21 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: docker/setup-buildx-action@v3
 
+      # Only the trunk writes the registry build cache. Exporting `mode=max`
+      # costs ~170s on every build (measured on run 10736), so a per-PR build
+      # pays it for a cache entry that only matters to future runs. dev/main
+      # pushes refresh the cache; every PR reads it via cache-from.
+      - name: Choose the build-cache export policy
+        if: steps.guard.outputs.should_run == 'true'
+        id: cache_policy
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "cache_to=" >> "$GITHUB_OUTPUT"
+          else
+            echo "cache_to=type=registry,ref=${{ steps.image.outputs.cache_ref }},mode=max" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build and push backend image
         if: steps.guard.outputs.should_run == 'true'
         id: build
@@ -1098,7 +1114,7 @@ jobs:
           build-contexts: |
             gobuildcache=${{ runner.temp }}/open-chat-go-build-cache
           cache-from: type=registry,ref=${{ steps.image.outputs.cache_ref }}
-          cache-to: type=registry,ref=${{ steps.image.outputs.cache_ref }},mode=max
+          cache-to: ${{ steps.cache_policy.outputs.cache_to }}
 
       - name: Print built image provenance
         if: steps.guard.outputs.should_run == 'true'
@@ -2524,6 +2540,7 @@ jobs:
           LW_REF: ${{ vars.LITTLE_WORLD_REF || 'main' }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           if [ -z "${CI_REPO:-}" ]; then
             echo "::warning::ci_repository output is empty; skipping private sandbox dispatch."
             exit 0
@@ -4078,6 +4095,7 @@ jobs:
           DISPATCH_PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \
@@ -4173,6 +4191,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true' && needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && needs.run-pr-ci-tests-and-deployments.outputs.is_same_repo_pr == 'true'
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           SOURCE_REPO="${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}"
           BUILD_DISPATCH_REF="$CI_REF"
           TARGET_BUILD_REF="${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}"
@@ -4242,6 +4261,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true' && needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && needs.run-pr-ci-tests-and-deployments.outputs.is_same_repo_pr == 'true'
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           SOURCE_REPO="${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}"
           PRIMARY_REF="$CI_REF"
           SECONDARY_REF="${{ needs.run-pr-ci-tests-and-deployments.outputs.dispatch_ref }}"
@@ -6070,6 +6090,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \
@@ -6107,6 +6128,7 @@ jobs:
           MERGE_TARGET: ${{ needs.resolve-merged-deployment.outputs.merge_target }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           if [ "$MERGE_TARGET" = "production" ]; then
             RELEASE_KIND="production"
           else
@@ -6199,6 +6221,7 @@ jobs:
           MERGE_TARGET: ${{ needs.resolve-merged-deployment.outputs.merge_target }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           workflow_check_status="$(curl -s -o /tmp/python_tag_workflow_check.json -w "%{http_code}" \
             -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
             -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
@@ -6527,6 +6550,10 @@ jobs:
       DEPLOY_BOT_USER: ${{ vars.DEPLOY_BOT_USER || 'forgejo-admin' }}
       DISPATCH_RUN_ID: ci-merged-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
       - name: Check whether this merge deploys the CI environment
         id: guard
         run: |
@@ -6582,6 +6609,7 @@ jobs:
         if: steps.guard.outputs.run == 'true'
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \

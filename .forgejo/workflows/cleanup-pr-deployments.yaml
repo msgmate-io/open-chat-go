@@ -75,6 +75,7 @@ jobs:
       - name: Dispatch cleanup workflow in CI repository
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \

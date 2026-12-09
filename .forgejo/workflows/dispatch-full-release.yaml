@@ -57,6 +57,7 @@ jobs:
           SOURCE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           if [ "${TARGET_REF}" = "production" ]; then
             RELEASE_KIND="production"
             PRERELEASE="false"
