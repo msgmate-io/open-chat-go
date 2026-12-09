@@ -4232,8 +4232,12 @@ jobs:
           else
             echo "Dispatching approved deploy from CI ref '${CI_REF}' @ ${dispatch_ref_sha}."
           fi
-          status_code="204"
-          forgejo_dispatch_payload "${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}" "test-api-deploy.yaml" "$payload" 2>/tmp/ci_deploy_dispatch.json || status_code="000"
+          status_code="$(curl -sS -o /tmp/ci_deploy_dispatch.json -w '%{http_code}' \
+            -X POST \
+            -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
+            -H 'Content-Type: application/json' \
+            "${GITHUB_SERVER_URL}/api/v1/repos/${CI_REPO}/actions/workflows/test-api-deploy.yaml/dispatches" \
+            --data-binary "$payload")" || status_code="000"
           if [ "$status_code" != "204" ]; then
             echo "::error::Failed to dispatch CI deploy workflow (status $status_code)."
             cat /tmp/ci_deploy_dispatch.json || true
