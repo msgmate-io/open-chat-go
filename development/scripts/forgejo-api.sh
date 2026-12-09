@@ -9,10 +9,16 @@
 #     "<!-- open-chat-pr-ci-progress -->" "$body"
 #
 # Token resolution order:
-#   1. $FORGEJO_TOKEN
-#   2. the 0600 token file written by git-credentials.sh
+#   1. $CI_FORGEJO_TOKEN - the name workflows bind a cross-repo credential to.
+#      The runner injects its own $FORGEJO_TOKEN for its internal API access,
+#      so a job-level (or even step-level, on older runner versions) binding of
+#      that name is silently replaced by a token that cannot see other
+#      repositories - which surfaced as HTTP 404 "The target couldn't be found"
+#      from dispatch/run lookups against the private CI repository (ci#1208).
+#   2. $FORGEJO_TOKEN
+#   3. the 0600 token file written by git-credentials.sh
 #      (${RUNNER_TEMP}/git-credentials-forgejo)
-#   3. $FORGEJO_TOKEN_FILE
+#   4. $FORGEJO_TOKEN_FILE
 # The token is only ever sent in the Authorization header, never in a URL.
 #
 # Server resolution: $FORGEJO_SERVER_URL, else $GITHUB_SERVER_URL (Forgejo
@@ -30,6 +36,10 @@ set -euo pipefail
 : "${FORGEJO_API_RETRY_DELAY:=2}"
 
 forgejo_token() {
+  if [ -n "${CI_FORGEJO_TOKEN:-}" ]; then
+    printf '%s' "$CI_FORGEJO_TOKEN"
+    return 0
+  fi
   if [ -n "${FORGEJO_TOKEN:-}" ]; then
     printf '%s' "$FORGEJO_TOKEN"
     return 0
