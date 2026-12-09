@@ -2562,7 +2562,7 @@ jobs:
           fi
           if [ -z "${LABEL_TAGS:-}" ]; then
             if [ "${BASE_REF:-}" = "dev" ]; then
-              LABEL_TAGS="lw,msgmate_coder,attachments"
+              LABEL_TAGS="lw,msgmate_coder,opencode"
             else
               LABEL_TAGS="${PRIVATE_SANDBOX_TAGS:-lw}"
             fi
