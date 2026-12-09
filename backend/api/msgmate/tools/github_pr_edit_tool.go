@@ -19,6 +19,9 @@ package tools
 //   - verified, never claimed: when the read-back does not match the request
 //     the tool returns verified:false plus the concrete mismatches (it does not
 //     fail the call, so the caller can retry or report the drift).
+//   - no silent close (ci#1232): state=closed requires state_reason, the reason
+//     is posted as a comment BEFORE the state PATCH, and a close whose read-back
+//     shows zero comments and zero reviews is reported verified:false.
 
 import (
 	"bytes"
@@ -67,6 +70,12 @@ type GitHubPREditInput struct {
 	Body  string `json:"body,omitempty"`
 	// State is "open" or "closed".
 	State string `json:"state,omitempty"`
+	// StateReason is the comment explaining why the pull request is closed. It
+	// is REQUIRED for state=closed (ci#1232): a close with no recorded reason
+	// is exactly the silent, unreviewable write this tool must not allow. It is
+	// posted as a comment before the state change, so the reason survives a
+	// failed PATCH.
+	StateReason string `json:"state_reason,omitempty"`
 	// Base retargets the PR onto another base branch; refused away from
 	// githubTrunkBranch unless AllowBaseRetarget is set.
 	Base string `json:"base,omitempty"`
@@ -91,7 +100,8 @@ var GitHubPREditToolDef = ToolDefinition{
 		"pull_number":         map[string]interface{}{"type": "integer", "description": "Pull request number to edit."},
 		"title":               map[string]interface{}{"type": "string", "description": "New title; omitted leaves it unchanged."},
 		"body":                map[string]interface{}{"type": "string", "description": "New body; omitted leaves it unchanged."},
-		"state":               map[string]interface{}{"type": "string", "enum": []string{"open", "closed"}, "description": "New state; omitted leaves it unchanged."},
+		"state":               map[string]interface{}{"type": "string", "enum": []string{"open", "closed"}, "description": "New state; omitted leaves it unchanged. Closing REQUIRES state_reason."},
+		"state_reason":        map[string]interface{}{"type": "string", "description": "Required when state=closed: the comment explaining why the pull request is closed. Posted as a comment before the state change, so the reason is on the record even if closing fails."},
 		"base":                map[string]interface{}{"type": "string", "description": "New base branch. Away from `dev` this is refused unless allow_base_retarget is true."},
 		"allow_base_retarget": map[string]interface{}{"type": "boolean", "description": "Explicitly allow a base retarget off the trunk branch `dev`."},
 		"add_labels":          map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Labels to add."},
@@ -136,6 +146,11 @@ type githubPREditPull struct {
 	Labels []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
+	// Comments/Reviews count the read-back evidence of the close (ci#1232).
+	// They are not part of the pull payload: the tool fills them from the
+	// issues comments and pulls reviews endpoints.
+	Comments int `json:"-"`
+	Reviews  int `json:"-"`
 }
 
 // runGitHubPREdit performs the edit, then the read-back, and returns the
@@ -162,6 +177,14 @@ func runGitHubPREdit(client *http.Client, apiBase, token string, in GitHubPREdit
 			return nil, fmt.Errorf("state must be \"open\" or \"closed\", got %q", in.State)
 		}
 		patch["state"] = state
+	}
+	closeReason := strings.TrimSpace(in.StateReason)
+	if closeReason != "" && patch["state"] != "closed" {
+		return nil, fmt.Errorf("state_reason only applies to a close: set state=closed (the pull request %s#%d keeps its state otherwise)", repo, in.PullNumber)
+	}
+	if patch["state"] == "closed" && closeReason == "" {
+		return nil, fmt.Errorf("refusing to close %s#%d without a reason: pass state_reason with the comment that explains the close, so the decision is on the record (a silent close is not a reviewable write)",
+			repo, in.PullNumber)
 	}
 	if base := strings.TrimSpace(in.Base); base != "" {
 		if base != githubTrunkBranch && !in.AllowBaseRetarget {
@@ -191,7 +214,18 @@ func runGitHubPREdit(client *http.Client, apiBase, token string, in GitHubPREdit
 		return nil, fmt.Errorf("nothing to change: %s#%d already targets %q", repo, in.PullNumber, before.Base.Ref)
 	}
 
-	applied := make([]string, 0, len(patch)+2)
+	applied := make([]string, 0, len(patch)+3)
+	// ci#1232: the closing reason is posted BEFORE the state PATCH, so the
+	// reason exists on the pull request even when the PATCH itself fails. A
+	// close that would leave no trace is never attempted.
+	commentsURL := fmt.Sprintf("%s/repos/%s/issues/%d/comments", strings.TrimRight(apiBase, "/"), repo, in.PullNumber)
+	if closeReason != "" {
+		payload := map[string]interface{}{"body": closeReason}
+		if err := githubPREditRequest(client, http.MethodPost, commentsURL, token, payload, http.StatusCreated, http.StatusOK); err != nil {
+			return nil, fmt.Errorf("could not post the closing reason comment (the pull request was not closed): %w", err)
+		}
+		applied = append(applied, "comment_reason")
+	}
 	if len(patch) > 0 {
 		if err := githubPREditRequest(client, http.MethodPatch, pullURL, token, patch, http.StatusOK); err != nil {
 			return nil, err
@@ -221,10 +255,22 @@ func runGitHubPREdit(client *http.Client, apiBase, token string, in GitHubPREdit
 	if err != nil {
 		return nil, err
 	}
+	// ci#1232: a close must leave a trace. When the pull request reads back
+	// closed, count the comments and reviews too, so the report can say
+	// whether the close is backed by a recorded reason.
+	if after.State == "closed" {
+		if evidence, evidenceErr := countGitHubPRCloseEvidence(client, apiBase, repo, in.PullNumber, token); evidenceErr == nil {
+			after.Comments = evidence.Comments
+			after.Reviews = evidence.Reviews
+		}
+	}
 	verified, problems := verifyGitHubPREdit(patch, addLabels, removeLabels, after)
 
-	requested := make([]string, 0, len(patch)+2)
+	requested := make([]string, 0, len(patch)+3)
 	requested = append(requested, sortedGitHubKeys(patch)...)
+	if closeReason != "" {
+		requested = append(requested, "comment_reason")
+	}
 	if len(addLabels) > 0 {
 		requested = append(requested, "add_labels: "+strings.Join(addLabels, ","))
 	}
@@ -242,11 +288,13 @@ func runGitHubPREdit(client *http.Client, apiBase, token string, in GitHubPREdit
 		"weblink":      after.HTMLURL,
 		"state_before": before.State,
 		"read_back": map[string]interface{}{
-			"title":  after.Title,
-			"state":  after.State,
-			"merged": after.Merged,
-			"base":   after.Base.Ref,
-			"labels": githubPREditLabelNames(after),
+			"title":    after.Title,
+			"state":    after.State,
+			"merged":   after.Merged,
+			"base":     after.Base.Ref,
+			"labels":   githubPREditLabelNames(after),
+			"comments": after.Comments,
+			"reviews":  after.Reviews,
 		},
 	}
 	if !verified {
@@ -269,6 +317,11 @@ func verifyGitHubPREdit(patch map[string]interface{}, addLabels, removeLabels []
 	if want, ok := patch["state"]; ok && want != after.State {
 		problems = append(problems, fmt.Sprintf("state is %q, expected %q", after.State, want))
 	}
+	// ci#1232: a closed pull request with no comment and no review is a silent
+	// close. Even when the state itself landed, that is not a verified write.
+	if want, ok := patch["state"]; ok && want == "closed" && after.State == "closed" && after.Comments == 0 && after.Reviews == 0 {
+		problems = append(problems, "the pull request is closed but the read-back shows 0 comments and 0 reviews: the close left no recorded reason")
+	}
 	if want, ok := patch["base"]; ok && want != after.Base.Ref {
 		problems = append(problems, fmt.Sprintf("base is %q, expected %q", after.Base.Ref, want))
 	}
@@ -287,6 +340,46 @@ func verifyGitHubPREdit(patch map[string]interface{}, addLabels, removeLabels []
 		}
 	}
 	return len(problems) == 0, problems
+}
+
+// githubPRCloseEvidence counts the trace a close leaves behind (ci#1232).
+type githubPRCloseEvidence struct {
+	Comments int
+	Reviews  int
+}
+
+// countGitHubPRCloseEvidence reads the issue comments and the pull reviews so
+// the verification can tell a reasoned close from a silent one. A read error is
+// returned to the caller, which then reports the counts as unknown (0) rather
+// than failing the edit.
+func countGitHubPRCloseEvidence(client *http.Client, apiBase, repo string, pullNumber int, token string) (githubPRCloseEvidence, error) {
+	var evidence githubPRCloseEvidence
+	root := fmt.Sprintf("%s/repos/%s", strings.TrimRight(apiBase, "/"), repo)
+	comments, err := countGitHubPREditList(client, fmt.Sprintf("%s/issues/%d/comments", root, pullNumber), token)
+	if err != nil {
+		return evidence, err
+	}
+	reviews, err := countGitHubPREditList(client, fmt.Sprintf("%s/pulls/%d/reviews", root, pullNumber), token)
+	if err != nil {
+		return evidence, err
+	}
+	evidence.Comments = comments
+	evidence.Reviews = reviews
+	return evidence, nil
+}
+
+// countGitHubPREditList counts the entries of a list endpoint (comments or
+// reviews), tolerating a paginated payload larger than the read limit.
+func countGitHubPREditList(client *http.Client, endpoint, token string) (int, error) {
+	body, err := githubPREditDo(client, http.MethodGet, endpoint, token, nil, http.StatusOK)
+	if err != nil {
+		return 0, err
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(body, &entries); err != nil {
+		return 0, fmt.Errorf("could not decode %s: %w", redactGitHubURL(endpoint), err)
+	}
+	return len(entries), nil
 }
 
 // readGitHubPREditPull re-reads the pull request (the verification half).
