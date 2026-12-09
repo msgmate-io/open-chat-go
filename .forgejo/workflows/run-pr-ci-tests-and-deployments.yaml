@@ -2577,7 +2577,7 @@ jobs:
             LABEL_TAGS="all"
           fi
           echo "Private suite selection: tags=${LABEL_TAGS}"
-          echo "forgejo token len=$(printf '%s' "$(forgejo_token)" | wc -c)"
+          echo "forgejo token len=$(printf '%s' "$(forgejo_token)" | wc -c) fp=$(printf '%s' "$(forgejo_token)" | sha256sum | cut -c1-12)"
           curl -sS -o /dev/null -w 'repo probe (dispatch token) %{http_code}\n' \
             -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
             "${GITHUB_SERVER_URL}/api/v1/repos/${CI_REPO}" || true
