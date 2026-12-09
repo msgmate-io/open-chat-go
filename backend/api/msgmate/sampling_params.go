@@ -1,6 +1,7 @@
 package msgmate
 
 import (
+	"backend/providerregistry"
 	"encoding/json"
 	"math"
 	"strings"
@@ -193,7 +194,7 @@ func openAIModelUsesMaxCompletionTokens(model string) bool {
 }
 
 func useMaxCompletionTokens(backend, model string, override *bool) bool {
-	if !strings.EqualFold(strings.TrimSpace(backend), "openai") {
+	if !providerregistry.Default().SupportsMaxCompletionTokens(backend) {
 		return false
 	}
 	if override != nil {
@@ -245,7 +246,7 @@ func applySamplingParamsToRequestBody(requestBody map[string]interface{}, params
 	if params.TopP != nil && !disabled["top_p"] {
 		requestBody["top_p"] = *params.TopP
 	}
-	if backend == "anthropic" {
+	if providerregistry.Default().UsesAnthropicDialect(backend) {
 		return
 	}
 	if params.PresencePenalty != nil && !disabled["presence_penalty"] {
