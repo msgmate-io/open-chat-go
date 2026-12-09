@@ -2569,7 +2569,10 @@ jobs:
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \
-              --arg targetRef "$TARGET_REF" \
+              # Build exactly the PR head: target_ref is the deploy target
+              # ("main"), not the source revision, and the private suite must
+              # check out the code under test.
+              --arg targetRef "${SOURCE_SHA:-$TARGET_REF}" \
               --arg imageUrl "$IMAGE_URL" \
               --arg tags "$LABEL_TAGS" \
               --arg sourceRepo "$SOURCE_REPO" \
