@@ -221,7 +221,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Update PR progress comment with release details
         run: |
@@ -325,7 +325,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Delete previous workflow comments
         env:
@@ -778,7 +778,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Delete previous workflow comments
         if: github.event_name == 'pull_request'
@@ -1688,7 +1688,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Install Python AI process test dependencies
         if: steps.guard.outputs.should_run == 'true'
@@ -1929,7 +1929,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Install Node.js for E2E tests
         if: steps.guard.outputs.should_run == 'true'
@@ -2694,7 +2694,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Render test-complete progress comment
         env:
@@ -2811,7 +2811,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       - name: Collect failing job details
@@ -2913,7 +2913,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       - name: Build the synthetic CI-failure event
@@ -2998,7 +2998,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       - name: Resolve the pull request's live labels
@@ -3564,7 +3564,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       # ci#734: unit-test the CI-failure relay so the quiet-by-default policy
@@ -3844,7 +3844,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       # ci#722: the coder-sandbox readiness gate (ci#666) reported the redis
@@ -4062,7 +4062,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       - name: Cancel superseded CI deployment runs for this PR
@@ -4788,7 +4788,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Print checked-out revisions
         if: steps.guard.outputs.should_run == 'true'
@@ -5005,7 +5005,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Update progress comment after approved dispatch
         if: steps.guard.outputs.should_run == 'true'
@@ -5095,7 +5095,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Render final progress comment with AI real result
         if: steps.guard.outputs.should_run == 'true'
@@ -5953,7 +5953,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Comment deployment approval link on merged PR
         if: steps.guard.outputs.should_run == 'true'
@@ -6888,7 +6888,7 @@ jobs:
         continue-on-error: true
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: core-only
+          profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       - name: Close every linked leaf issue
