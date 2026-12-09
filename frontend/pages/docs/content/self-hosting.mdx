@@ -215,14 +215,42 @@ providers:
     base_url: https://openai-gateway.internal/v1
 ```
 
+`<NAME>_HOST_URL` is accepted as an alias of `<NAME>_API_HOST` for both
+discovered and configured providers, so existing deployments keep working.
+
+A custom provider declares its OpenAI-dialect capabilities instead of being
+special-cased by name. The built-ins ship with the right defaults, so this is
+only needed when a custom gateway behaves like OpenAI (or should not):
+
+```yaml
+providers:
+  custom2:
+    base_url: https://custom2.internal/v1
+    openai_compatible: true       # files API + OpenAI request dialect
+    stream_usage: true            # accepts stream_options.include_usage
+    max_completion_tokens: true   # accepts max_completion_tokens over max_tokens
+    anthropic_dialect: false      # Anthropic messages dialect (no penalties/prefill)
+```
+
+`anthropic_dialect` is how a self-hosted Anthropic-compatible gateway gets the
+built-in `anthropic` treatment: penalties are not sent and a trailing assistant
+message is dropped. Set it on a custom provider instead of renaming the backend
+to `anthropic`.
+
 Every field is optional, and config entries win over the built-ins of the same
 name. Prefer `api_key_env` (or your secret store) over an inline `api_key`.
+Providers discovered from the environment alone keep the conservative defaults
+and are not assumed to be OpenAI compatible.
 
 Custom provider variables are mirrored into the runtime configuration at start
 up, so they can also be supplied through the config `env:` block (or the admin
 settings API) like the built-in provider keys, and they resolve through the same
 lookup used for `OPENAI_API_KEY` and friends. The server logs only the names of
 the registered custom providers, never their key or host values.
+
+`OPEN_CHAT_API_KEY` is the server's own API token, so it never registers an
+`open_chat` model provider; the same holds for a token supplied through the
+runtime configuration. Everything else follows the `<NAME>_API_KEY` rule.
 
 ## Bootstrap configuration
 
