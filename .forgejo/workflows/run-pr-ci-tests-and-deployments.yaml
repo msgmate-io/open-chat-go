@@ -5658,12 +5658,31 @@ jobs:
               -H "X-GitHub-Api-Version: 2022-11-28" \
               "${api}/repos/${REPOSITORY}/pulls/${existing_pr_number}" \
               -d "$promotion_patch_payload" >/dev/null
-            curl -fsSL -X POST \
+            # Only write the labels that are actually missing. Re-posting the
+            # full set on every dev push makes Forgejo emit one `label_updated`
+            # event per label, and each event starts another `pull_request` run
+            # of this workflow - four cancelled duplicates per push (measured on
+            # run 65b58484, ci#1078 class).
+            current_labels="$(curl -fsSL \
               -H "Authorization: Bearer ${PR_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${api}/repos/${REPOSITORY}/issues/${existing_pr_number}/labels" \
-              -d "$labels_payload" >/dev/null
+              -H "Accept: application/vnd.github+json" \
+              "${api}/repos/${REPOSITORY}/issues/${existing_pr_number}/labels?per_page=100" \
+              | jq -r '[.[].name] | join(",")')"
+            missing_labels=""
+            for wanted in test e2e deploy sandbox-test; do
+              case ",${current_labels}," in
+                *",${wanted},"*) ;;
+                *) missing_labels="${missing_labels:+${missing_labels},}${wanted}" ;;
+              esac
+            done
+            if [ -n "$missing_labels" ]; then
+              curl -fsSL -X POST \
+                -H "Authorization: Bearer ${PR_TOKEN}" \
+                -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "${api}/repos/${REPOSITORY}/issues/${existing_pr_number}/labels" \
+                -d "$(jq -n --arg labels "$missing_labels" '{labels: ($labels | split(","))}')" >/dev/null
+            fi
             echo "Promotion PR: ${GITHUB_SERVER_URL}/${REPOSITORY}/pull/${existing_pr_number}"
             # ci#1066: the promotion hop is deliberately NOT armed unattended.
             # Arming `--auto` here is unsound in *both* protection states: with
