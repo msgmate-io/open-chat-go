@@ -2543,6 +2543,12 @@ jobs:
       - name: Dispatch private sandbox workflow in CI repository
         if: steps.guard.outputs.should_run == 'true'
         env:
+          # ci#1208: a job-level `env:` value built from `secrets.*` is not
+          # reliably injected in this Forgejo's reusable-workflow jobs, so the
+          # helper fell back to the checkout's run token (which cannot see the
+          # private repository) and every dispatch was rejected with a 404.
+          # Bind the credential on the step itself, where it does resolve.
+          FORGEJO_TOKEN: ${{ secrets.PRIVATE_CI_DISPATCH_TOKEN }}
           CI_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}
           TARGET_REF: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
           IMAGE_URL: ${{ needs.build-backend-image-once.outputs.image_url }}
