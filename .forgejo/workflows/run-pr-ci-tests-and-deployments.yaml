@@ -2561,7 +2561,12 @@ jobs:
               LABEL_TAGS="${PRIVATE_SANDBOX_TAGS:-lw}"
             fi
           fi
-          echo "Private suite selection: tags=${LABEL_TAGS}" 
+          echo "Private suite selection: tags=${LABEL_TAGS}"
+          echo "dispatch token len=${#CI_DISPATCH_TOKEN}"
+          echo "forgejo token len=$(printf '%s' "$(forgejo_token)" | wc -c)"
+          curl -sS -o /dev/null -w 'repo probe (dispatch token) %{http_code}\n' \
+            -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
+            "${GITHUB_SERVER_URL}/api/v1/repos/${CI_REPO}" || true
           # The private suite builds the full-profile image itself: the public
           # run only ever builds core-only, and the private repo is where the
           # full integration closure and its credentials live.
