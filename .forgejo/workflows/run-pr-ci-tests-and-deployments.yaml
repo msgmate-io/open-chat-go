@@ -2492,7 +2492,11 @@ jobs:
       # forgejo-api.sh reads FORGEJO_TOKEN; bind the same credential so the
       # helper cannot fall back to the run token (which cannot see the repo).
       FORGEJO_TOKEN: ${{ secrets.PRIVATE_CI_DISPATCH_TOKEN }}
-      CI_REF: ${{ vars.CI_REF || 'main' }}
+      # The `||` operator is not reliable in this Forgejo's expression
+      # evaluator (an undefined variable can evaluate to the empty string
+      # instead of the fallback), and an empty dispatch `ref` is rejected with
+      # HTTP 404 "The target couldn't be found". Resolve the default in shell.
+      CI_REF_INPUT: ${{ vars.CI_REF }}
     steps:
       - name: Checkout source repository
         uses: actions/checkout@v4
@@ -2546,28 +2550,27 @@ jobs:
           PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BOT_USER: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
-          # Explicit `sandbox-test:<tag>` labels select the private suites; when
-          # none are present a dev PR gets the standard dev set and any other
-          # PR only lw. PRIVATE_SANDBOX_TAGS stays the override for forks.
+          # Explicit `sandbox-test:<tag>` labels select the private suites. An
+          # EMPTY tag set means the whole suite: it is what a plain
+          # `sandbox-test` label asks for (the promotion PR carries it), and the
+          # private workflow discovers every test when no tags are given.
+          # PRIVATE_SANDBOX_TAGS stays the explicit override for forks.
           LABEL_TAGS: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_tags }}
           PRIVATE_SANDBOX_TAGS: ${{ vars.PRIVATE_SANDBOX_TAGS }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          LW_REF: ${{ vars.LITTLE_WORLD_REF || 'main' }}
+          LW_REF_INPUT: ${{ vars.LITTLE_WORLD_REF }}
         run: |
           set -euo pipefail
           source development/scripts/forgejo-api.sh
+          CI_REF="${CI_REF_INPUT:-main}"
+          LW_REF="${LW_REF_INPUT:-main}"
           if [ -z "${CI_REPO:-}" ]; then
             echo "::warning::ci_repository output is empty; skipping private sandbox dispatch."
             exit 0
           fi
-          if [ -z "${LABEL_TAGS:-}" ]; then
-            if [ "${BASE_REF:-}" = "dev" ]; then
-              LABEL_TAGS="lw,msgmate_coder,attachments"
-            else
-              LABEL_TAGS="${PRIVATE_SANDBOX_TAGS:-lw}"
-            fi
+          if [ -z "${LABEL_TAGS:-}" ] && [ -n "${PRIVATE_SANDBOX_TAGS:-}" ]; then
+            LABEL_TAGS="${PRIVATE_SANDBOX_TAGS}"
           fi
-          echo "Private suite selection: tags=${LABEL_TAGS}"
+          echo "Private suite selection: tags=${LABEL_TAGS:-<all>}"
           echo "forgejo token len=$(printf '%s' "$(forgejo_token)" | wc -c)"
           curl -sS -o /dev/null -w 'repo probe (dispatch token) %{http_code}\n' \
             -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
@@ -2604,9 +2607,16 @@ jobs:
                 }
               }'
           )"
+          # A rejected dispatch is not retried by the helper (a duplicate would
+          # double-run the suite), but one retry after a short pause is safe
+          # here: a rejection never created a run.
           if ! forgejo_dispatch_payload "${CI_REPO}" "private-sandbox-tests.yaml" "$payload"; then
-            echo "::warning::Could not dispatch private sandbox tests (is private-sandbox-tests.yaml on ${CI_REF}?)."
-            exit 0
+            echo "::warning::Dispatch rejected; retrying once in 10s (ref=${CI_REF})."
+            sleep 10
+            if ! forgejo_dispatch_payload "${CI_REPO}" "private-sandbox-tests.yaml" "$payload"; then
+              echo "::error::Could not dispatch the private sandbox suite (is private-sandbox-tests.yaml on ${CI_REF}?), so the private test status can never appear for this head."
+              exit 1
+            fi
           fi
           echo "Dispatched private sandbox tests in ${CI_REPO} (tags=${LABEL_TAGS:-<all>})."
 
