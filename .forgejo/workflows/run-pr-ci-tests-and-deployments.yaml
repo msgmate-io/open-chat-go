@@ -2566,12 +2566,12 @@ jobs:
           # run only ever builds core-only, and the private repo is where the
           # full integration closure and its credentials live.
           IMAGE_URL=""
+          # Build exactly the PR head: target_ref is the deploy target
+          # ("main"), not the source revision, and the private suite must check
+          # out the code under test.
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \
-              # Build exactly the PR head: target_ref is the deploy target
-              # ("main"), not the source revision, and the private suite must
-              # check out the code under test.
               --arg targetRef "${SOURCE_SHA:-$TARGET_REF}" \
               --arg imageUrl "$IMAGE_URL" \
               --arg tags "$LABEL_TAGS" \
