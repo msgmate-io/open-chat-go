@@ -221,7 +221,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Update PR progress comment with release details
         run: |
@@ -325,7 +325,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Delete previous workflow comments
         env:
@@ -778,7 +778,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Delete previous workflow comments
         if: github.event_name == 'pull_request'
@@ -1007,7 +1007,7 @@ jobs:
           set -euo pipefail
           source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
-          "$BUILD_TOOLS" sync --frozen --profile full
+          "$BUILD_TOOLS" sync --frozen --profile core-only
 
       - name: Stage integration checkouts for the cache
         if: always() && steps.guard.outputs.should_run == 'true' && steps.integrations-cache.outputs.cache-hit != 'true'
@@ -1110,7 +1110,7 @@ jobs:
           push: true
           tags: ${{ steps.image.outputs.image_url }}
           build-args: |
-            INTEGRATION_PROFILE=full
+            INTEGRATION_PROFILE=core-only
           build-contexts: |
             gobuildcache=${{ runner.temp }}/open-chat-go-build-cache
           cache-from: type=registry,ref=${{ steps.image.outputs.cache_ref }}
@@ -1442,8 +1442,8 @@ jobs:
           }
           download_modules() { (cd backend && go mod download); }
           BUILD_TOOLS="$(retry bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
-          retry "$BUILD_TOOLS" sync --frozen --profile full
-          retry "$BUILD_TOOLS" resolve --profile full
+          retry "$BUILD_TOOLS" sync --frozen --profile core-only
+          retry "$BUILD_TOOLS" resolve --profile core-only
           echo "GOWORK=${GITHUB_WORKSPACE}/backend/go.work" >> "$GITHUB_ENV"
           TAGS="$(cat backend/.generated/build_tags 2>/dev/null || true)"
           if [ -n "$TAGS" ]; then
@@ -1688,7 +1688,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Install Python AI process test dependencies
         if: steps.guard.outputs.should_run == 'true'
@@ -1929,7 +1929,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Install Node.js for E2E tests
         if: steps.guard.outputs.should_run == 'true'
@@ -2474,12 +2474,16 @@ jobs:
     # workflow links the report from a PR comment (and, on a `main` run, from a
     # commit status -- never on a PR head, so an informational status can never
     # make GitHub report `mergeable_state: blocked`, ci#683).
-    needs: [run-pr-ci-tests-and-deployments, build-backend-image-once, approve-and-dispatch-deploy]
+    #
+    # Runs in parallel with the public core-only pipeline: the private suite
+    # builds the full-profile image itself and needs none of the public build or
+    # deploy.
+    needs: [run-pr-ci-tests-and-deployments]
     # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
     # (it fails the job with "'runs-on' key not defined"). Gate on results here;
     # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped') && (needs.approve-and-dispatch-deploy.result == 'success' || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'production') || (needs.approve-and-dispatch-deploy.result == 'skipped' && github.event.pull_request.base.ref == 'main'))
+      always() && needs.run-pr-ci-tests-and-deployments.result == 'success'
     env:
       CI_DISPATCH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       CI_REF: ${{ vars.CI_REF || 'main' }}
@@ -2536,7 +2540,12 @@ jobs:
           PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BOT_USER: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
-          PRIVATE_SANDBOX_TAGS: ${{ vars.PRIVATE_SANDBOX_TAGS || 'lw' }}
+          # Explicit `sandbox-test:<tag>` labels select the private suites; when
+          # none are present a dev PR gets the standard dev set and any other
+          # PR only lw. PRIVATE_SANDBOX_TAGS stays the override for forks.
+          LABEL_TAGS: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_tags }}
+          PRIVATE_SANDBOX_TAGS: ${{ vars.PRIVATE_SANDBOX_TAGS }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           LW_REF: ${{ vars.LITTLE_WORLD_REF || 'main' }}
         run: |
           set -euo pipefail
@@ -2545,16 +2554,24 @@ jobs:
             echo "::warning::ci_repository output is empty; skipping private sandbox dispatch."
             exit 0
           fi
-          if [ -z "${IMAGE_URL:-}" ]; then
-            echo "::warning::No backend image available; skipping private sandbox dispatch."
-            exit 0
+          if [ -z "${LABEL_TAGS:-}" ]; then
+            if [ "${BASE_REF:-}" = "dev" ]; then
+              LABEL_TAGS="lw,msgmate_coder"
+            else
+              LABEL_TAGS="${PRIVATE_SANDBOX_TAGS:-lw}"
+            fi
           fi
+          echo "Private suite selection: tags=${LABEL_TAGS}" 
+          # The private suite builds the full-profile image itself: the public
+          # run only ever builds core-only, and the private repo is where the
+          # full integration closure and its credentials live.
+          IMAGE_URL=""
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \
               --arg targetRef "$TARGET_REF" \
               --arg imageUrl "$IMAGE_URL" \
-              --arg tags "$PRIVATE_SANDBOX_TAGS" \
+              --arg tags "$LABEL_TAGS" \
               --arg sourceRepo "$SOURCE_REPO" \
               --arg prNumber "$PR_NUMBER" \
               --arg sourceSha "$SOURCE_SHA" \
@@ -2578,7 +2595,7 @@ jobs:
             echo "::warning::Could not dispatch private sandbox tests (is private-sandbox-tests.yaml on ${CI_REF}?)."
             exit 0
           fi
-          echo "Dispatched private sandbox tests in ${CI_REPO} (tags=${PRIVATE_SANDBOX_TAGS:-<all>})."
+          echo "Dispatched private sandbox tests in ${CI_REPO} (tags=${LABEL_TAGS:-<all>})."
 
       # The private run lives in the private CI repository and its own report
       # job can only post once it finishes (and may not have write access to
@@ -2677,7 +2694,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Render test-complete progress comment
         env:
@@ -2794,7 +2811,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       - name: Collect failing job details
@@ -2896,7 +2913,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       - name: Build the synthetic CI-failure event
@@ -2981,7 +2998,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       - name: Resolve the pull request's live labels
@@ -3011,6 +3028,44 @@ jobs:
               | jq -r '.[].name' > "${RUNNER_TEMP}/pr-labels.txt"
           fi
           echo "Live PR labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt")"
+
+      # The private repository owns the full-profile build and the extended
+      # suites (Little World, msgmate_coder, rest_api_tool). It records its
+      # verdict as the `private-sandbox-tests` commit status on this PR's head;
+      # that status is the gate signal, so a private failure blocks the merge
+      # without leaking any private result into this repository.
+      - name: Require the private full-profile suite
+        env:
+          STATUS_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          PRIVATE_STATUS_WAIT_SECONDS: "5400"
+        run: |
+          set -euo pipefail
+          if ! grep -qE '^sandbox-test(:.*)?$' "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
+            echo "No sandbox-test label: the private suite was not requested; skipping."
+            exit 0
+          fi
+          deadline=$(( $(date +%s) + PRIVATE_STATUS_WAIT_SECONDS ))
+          while :; do
+            statuses="$(curl -fsSL \
+              -H "Authorization: Bearer ${STATUS_TOKEN}" \
+              -H "Accept: application/json" \
+              "${GITHUB_SERVER_URL}/api/v1/repos/${REPO}/statuses/${HEAD_SHA}?limit=50" || echo '[]')"
+            state="$(jq -r '[.[] | select(.context == "private-sandbox-tests")][0].state // ""' <<< "$statuses" 2>/dev/null || true)"
+            case "$state" in
+              success) echo "Private full-profile suite: success"; exit 0 ;;
+              failure | error)
+                echo "::error::The private full-profile suite finished '${state}'; see the private results comment on this PR."
+                exit 1 ;;
+            esac
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Timed out waiting for the private full-profile suite status (state='${state:-missing}')."
+              exit 1
+            fi
+            echo "Waiting for the private suite status (state='${state:-missing}')..."
+            sleep 30
+          done
 
       - name: Require a linked open-chat-go-ci leaf issue
         # ci#813: every feature/bugfix PR implements exactly one leaf issue in
@@ -3509,7 +3564,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       # ci#734: unit-test the CI-failure relay so the quiet-by-default policy
@@ -3789,7 +3844,7 @@ jobs:
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       # ci#722: the coder-sandbox readiness gate (ci#666) reported the redis
@@ -4007,7 +4062,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       - name: Cancel superseded CI deployment runs for this PR
@@ -4733,7 +4788,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Print checked-out revisions
         if: steps.guard.outputs.should_run == 'true'
@@ -4950,7 +5005,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Update progress comment after approved dispatch
         if: steps.guard.outputs.should_run == 'true'
@@ -5040,7 +5095,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Render final progress comment with AI real result
         if: steps.guard.outputs.should_run == 'true'
@@ -5898,7 +5953,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
       - name: Comment deployment approval link on merged PR
         if: steps.guard.outputs.should_run == 'true'
@@ -6833,7 +6888,7 @@ jobs:
         continue-on-error: true
         uses: ./.forgejo/actions/profile-setup
         with:
-          profile: full-ci
+          profile: core-only
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       - name: Close every linked leaf issue
