@@ -2570,7 +2570,13 @@ jobs:
           if [ -z "${LABEL_TAGS:-}" ] && [ -n "${PRIVATE_SANDBOX_TAGS:-}" ]; then
             LABEL_TAGS="${PRIVATE_SANDBOX_TAGS}"
           fi
-          echo "Private suite selection: tags=${LABEL_TAGS:-<all>}"
+          # A plain `sandbox-test` label (empty tag set here) means the whole
+          # private suite. The private workflow's `tags` input defaults to `lw`
+          # when empty, so the explicit `all` sentinel is required.
+          if [ -z "${LABEL_TAGS:-}" ]; then
+            LABEL_TAGS="all"
+          fi
+          echo "Private suite selection: tags=${LABEL_TAGS}"
           echo "forgejo token len=$(printf '%s' "$(forgejo_token)" | wc -c)"
           curl -sS -o /dev/null -w 'repo probe (dispatch token) %{http_code}\n' \
             -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
