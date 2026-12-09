@@ -215,8 +215,26 @@ providers:
     base_url: https://openai-gateway.internal/v1
 ```
 
+`<NAME>_HOST_URL` is accepted as an alias of `<NAME>_API_HOST` for both
+discovered and configured providers, so existing deployments keep working.
+
+A custom provider declares its OpenAI-dialect capabilities instead of being
+special-cased by name. The built-ins ship with the right defaults, so this is
+only needed when a custom gateway behaves like OpenAI (or should not):
+
+```yaml
+providers:
+  custom2:
+    base_url: https://custom2.internal/v1
+    openai_compatible: true       # files API + OpenAI request dialect
+    stream_usage: true            # accepts stream_options.include_usage
+    max_completion_tokens: true   # accepts max_completion_tokens over max_tokens
+```
+
 Every field is optional, and config entries win over the built-ins of the same
 name. Prefer `api_key_env` (or your secret store) over an inline `api_key`.
+Providers discovered from the environment alone keep the conservative defaults
+and are not assumed to be OpenAI compatible.
 
 Custom provider variables are mirrored into the runtime configuration at start
 up, so they can also be supplied through the config `env:` block (or the admin

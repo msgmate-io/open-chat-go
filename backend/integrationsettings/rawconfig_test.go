@@ -268,9 +268,12 @@ func TestValidateConfigDocumentProviders(t *testing.T) {
 	if errs := ValidateConfigDocument(map[string]interface{}{
 		"providers": map[string]interface{}{
 			"custom1": map[string]interface{}{
-				"api_key":       "sk-custom",
-				"base_url":      "https://custom1.internal/v1",
-				"requires_host": true,
+				"api_key":               "sk-custom",
+				"base_url":              "https://custom1.internal/v1",
+				"requires_host":         true,
+				"openai_compatible":     true,
+				"stream_usage":          true,
+				"max_completion_tokens": true,
 			},
 		},
 	}, defs); len(errs) != 0 {

@@ -79,6 +79,14 @@ type openChatProviderConfig struct {
 	// RequiresHost marks providers without a usable default URL: an empty
 	// endpoint becomes an error instead of falling back to localai.
 	RequiresHost bool `json:"requires_host,omitempty"`
+	// OpenAICompatible marks providers that speak the OpenAI request dialect,
+	// including its non-portable extras (files API, max_completion_tokens).
+	OpenAICompatible bool `json:"openai_compatible,omitempty"`
+	// StreamUsage marks providers that accept stream_options.include_usage.
+	StreamUsage bool `json:"stream_usage,omitempty"`
+	// MaxCompletionTokens marks providers that accept max_completion_tokens
+	// instead of max_tokens.
+	MaxCompletionTokens bool `json:"max_completion_tokens,omitempty"`
 }
 
 type openChatBootstrapConfig struct {
@@ -1025,12 +1033,15 @@ func toRuntimeCustomProviders(in map[string]openChatProviderConfig) []runtimecfg
 			hostEnv = strings.TrimSpace(entry.HostEnv)
 		}
 		out = append(out, runtimecfg.CustomProvider{
-			Name:         name,
-			APIKey:       strings.TrimSpace(entry.APIKey),
-			APIKeyEnv:    strings.TrimSpace(entry.APIKeyEnv),
-			HostEnv:      hostEnv,
-			BaseURL:      strings.TrimSpace(entry.BaseURL),
-			RequiresHost: entry.RequiresHost,
+			Name:                name,
+			APIKey:              strings.TrimSpace(entry.APIKey),
+			APIKeyEnv:           strings.TrimSpace(entry.APIKeyEnv),
+			HostEnv:             hostEnv,
+			BaseURL:             strings.TrimSpace(entry.BaseURL),
+			RequiresHost:        entry.RequiresHost,
+			OpenAICompatible:    entry.OpenAICompatible,
+			StreamUsage:         entry.StreamUsage,
+			MaxCompletionTokens: entry.MaxCompletionTokens,
 		})
 	}
 	return out

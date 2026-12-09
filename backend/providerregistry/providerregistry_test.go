@@ -175,6 +175,96 @@ func TestCustomProvidersFromRuntimeConfig(t *testing.T) {
 	}
 }
 
+// TestCapabilityFlagsReplaceProviderNameSwitches pins the abstraction that lets
+// custom providers opt into the OpenAI dialect: callers ask the registry about a
+// capability instead of comparing the backend name against "openai".
+func TestCapabilityFlagsReplaceProviderNameSwitches(t *testing.T) {
+	registry := newTestRegistry(t, nil)
+
+	if !registry.IsOpenAICompatible("openai") {
+		t.Fatal("expected the built-in openai provider to be OpenAI compatible")
+	}
+	if registry.IsOpenAICompatible("openrouter") {
+		t.Fatal("expected openrouter not to be marked OpenAI compatible (no files API)")
+	}
+	if registry.IsOpenAICompatible("not-registered") {
+		t.Fatal("expected an unregistered provider to be treated as not OpenAI compatible")
+	}
+	if !registry.SupportsStreamUsage("openai") || !registry.SupportsStreamUsage("openrouter") {
+		t.Fatal("expected openai and openrouter to support stream usage accounting")
+	}
+	if registry.SupportsStreamUsage("anthropic") {
+		t.Fatal("expected anthropic not to advertise stream_options.include_usage")
+	}
+	if !registry.SupportsMaxCompletionTokens("openai") {
+		t.Fatal("expected openai to accept max_completion_tokens")
+	}
+	if registry.SupportsMaxCompletionTokens("openrouter") {
+		t.Fatal("expected openrouter to keep max_tokens")
+	}
+}
+
+// TestCustomProviderCapabilitiesFromRuntimeConfig verifies that a custom
+// provider registered through the open-chat.yaml `providers:` block can declare
+// the same capabilities as a built-in one.
+func TestCustomProviderCapabilitiesFromRuntimeConfig(t *testing.T) {
+	resetRuntimeConfig(t)
+	registry := newTestRegistry(t, nil)
+
+	runtimecfg.SetCustomProviders([]runtimecfg.CustomProvider{{
+		Name:                "custom gateway",
+		BaseURL:             "https://gateway.internal/v1",
+		APIKeyEnv:           "CUSTOM_GATEWAY_API_KEY",
+		OpenAICompatible:    true,
+		StreamUsage:         true,
+		MaxCompletionTokens: true,
+	}})
+
+	if !registry.IsOpenAICompatible("custom gateway") {
+		t.Fatal("expected the configured capability flags to register a compatible provider")
+	}
+	if !registry.SupportsStreamUsage("custom gateway") {
+		t.Fatal("expected the configured stream usage flag to be honoured")
+	}
+	if !registry.SupportsMaxCompletionTokens("custom gateway") {
+		t.Fatal("expected the configured max_completion_tokens flag to be honoured")
+	}
+
+	// A provider discovered purely from `<NAME>_API_KEY` keeps the conservative
+	// defaults: no capability is inferred from the name.
+	envRegistry := newTestRegistry(t, []string{"CUSTOM3_API_KEY=custom-three-key"})
+	if envRegistry.IsOpenAICompatible("custom3") || envRegistry.SupportsStreamUsage("custom3") {
+		t.Fatal("expected an env-discovered provider to declare no capabilities")
+	}
+}
+
+// TestHostURLEnvAliasIsHonoured covers the historic `<NAME>_HOST_URL` spelling
+// next to the derived `<NAME>_API_HOST` variable.
+func TestHostURLEnvAliasIsHonoured(t *testing.T) {
+	registry := newTestRegistry(t, []string{"OPENAI_HOST_URL=https://openai-url-alias.internal/v1/"})
+
+	endpoint, err := registry.ResolveEndpoint("openai", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if endpoint != "https://openai-url-alias.internal/v1" {
+		t.Fatalf("expected the _HOST_URL alias to override the endpoint, got %q", endpoint)
+	}
+
+	// The configured host variable still wins over the alias.
+	both := newTestRegistry(t, []string{
+		"OPENAI_API_HOST=https://openai-api-host.internal/v1",
+		"OPENAI_HOST_URL=https://openai-url-alias.internal/v1",
+	})
+	endpoint, err = both.ResolveEndpoint("openai", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if endpoint != "https://openai-api-host.internal/v1" {
+		t.Fatalf("expected _API_HOST to win over the alias, got %q", endpoint)
+	}
+}
+
 func TestCustomProviderRegisteredLiveIsPickedUp(t *testing.T) {
 	resetRuntimeConfig(t)
 	registry := newTestRegistry(t, nil)

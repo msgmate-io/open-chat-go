@@ -1,6 +1,7 @@
 package msgmate
 
 import (
+	"backend/providerregistry"
 	"encoding/json"
 	"math"
 	"strings"
@@ -193,7 +194,7 @@ func openAIModelUsesMaxCompletionTokens(model string) bool {
 }
 
 func useMaxCompletionTokens(backend, model string, override *bool) bool {
-	if !strings.EqualFold(strings.TrimSpace(backend), "openai") {
+	if !providerregistry.Default().SupportsMaxCompletionTokens(backend) {
 		return false
 	}
 	if override != nil {

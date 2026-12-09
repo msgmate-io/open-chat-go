@@ -105,6 +105,14 @@ type CustomProvider struct {
 	BaseURL string
 	// RequiresHost marks providers without a usable default URL.
 	RequiresHost bool
+	// OpenAICompatible marks providers speaking the OpenAI request dialect,
+	// including its non-portable extras (files API, max_completion_tokens).
+	OpenAICompatible bool
+	// StreamUsage marks providers that accept stream_options.include_usage.
+	StreamUsage bool
+	// MaxCompletionTokens marks providers that accept max_completion_tokens
+	// instead of max_tokens.
+	MaxCompletionTokens bool
 }
 
 // SetCustomProviders replaces the explicitly configured custom providers.

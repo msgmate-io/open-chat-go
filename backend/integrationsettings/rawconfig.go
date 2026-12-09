@@ -407,12 +407,15 @@ func deepCopyValue(value interface{}) interface{} {
 // providerRegistrationKeys lists the fields a `providers:` entry may set
 // (ci#1208). Keep in sync with openChatProviderConfig in backend/main.go.
 var providerRegistrationKeys = map[string]struct{}{
-	"api_key":       {},
-	"api_key_env":   {},
-	"api_host_env":  {},
-	"host_env":      {},
-	"base_url":      {},
-	"requires_host": {},
+	"api_key":               {},
+	"api_key_env":           {},
+	"api_host_env":          {},
+	"host_env":              {},
+	"base_url":              {},
+	"requires_host":         {},
+	"openai_compatible":     {},
+	"stream_usage":          {},
+	"max_completion_tokens": {},
 }
 
 // providerRegistrations returns the `providers:` block of a config document.
