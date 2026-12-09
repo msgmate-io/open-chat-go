@@ -884,7 +884,13 @@ jobs:
 
   build-backend-image-once:
     name: Build Backend Image Once
-    runs-on: ubuntu-latest
+    # Pinned to the one runner whose Docker data lives on a persistent volume
+    # (`build-cache` label). The generic runners keep docker-data on an
+    # emptyDir, so a cold buildkit on a different replica recompiled the whole
+    # Go tree and pushed a fresh cache export (ci run 10531: 18 minutes vs 2.5
+    # warm). If this runner is unavailable the job waits rather than silently
+    # falling back to a cold build - check `forgejo-build-runner` first.
+    runs-on: build-cache
     needs: [run-pr-ci-tests-and-deployments]
     # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
     # (it fails the whole job with "'runs-on' key not defined"). Gate on the
