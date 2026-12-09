@@ -330,6 +330,8 @@ jobs:
       - name: Delete previous workflow comments
         env:
           COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
+          # Delete as the identity that posts these comments.
+          CI_FORGEJO_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
           BOT_USER: ${{ env.BOT_USER }}
         run: |
           set -euo pipefail
@@ -338,7 +340,11 @@ jobs:
             forgejo_comment_list "${{ github.repository }}" "${{ github.event.pull_request.number }}" | jq -r --arg bot_user "$BOT_USER" '.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")) or (.body | contains("<!-- open-chat-pr-ci-no-label-guidance -->")) or (.body | contains("<!-- open-chat-ci-deploy-comment -->"))) | .id'
           )"
           for comment in $comments; do
-            forgejo_api_delete "repos/${{ github.repository }}/issues/comments/${comment}"
+            # Best effort: a comment created by another identity cannot always
+            # be deleted by this token (403), and a leftover progress comment is
+            # harmless - it must never fail the run (ci#1208).
+            forgejo_api_delete "repos/${{ github.repository }}/issues/comments/${comment}" \
+              || echo "::warning::could not delete stale progress comment ${comment}; leaving it in place"
           done
 
       - name: Post no-label guidance comment
@@ -795,7 +801,8 @@ jobs:
             forgejo_comment_list "${{ github.repository }}" "${{ steps.context.outputs.pr_number }}" | jq -r --arg bot_user "$BOT_USER" '.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")) or (.body | contains("<!-- open-chat-pr-ci-no-label-guidance -->")) or (.body | contains("<!-- open-chat-ci-deploy-comment -->"))) | .id'
           )"
           for comment in $comments; do
-            forgejo_api_delete "repos/${{ github.repository }}/issues/comments/${comment}"
+            forgejo_api_delete "repos/${{ github.repository }}/issues/comments/${comment}" \
+              || echo "::warning::could not delete stale comment ${comment}; leaving it in place"
           done
 
       - name: Create initial progress comment
@@ -2669,7 +2676,8 @@ jobs:
             "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/comments")"
           comment_id="$(jq -r '[.[] | select((.body // "") | contains("<!-- open-chat-private-sandbox -->"))][0].id // ""' <<< "$comments_json")"
           if [ -n "$comment_id" ]; then
-            forgejo_api_delete "repos/${{ github.repository }}/issues/comments/${comment_id}"
+            forgejo_api_delete "repos/${{ github.repository }}/issues/comments/${comment_id}" \
+              || echo "::warning::could not delete comment ${comment_id}; leaving it in place"
           else
             forgejo_comment_add "${{ github.repository }}" "${PR_NUMBER}" "$(jq -r .body <<< "$payload")" >/dev/null
           fi
