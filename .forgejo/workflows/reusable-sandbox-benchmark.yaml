@@ -134,7 +134,7 @@ permissions:
 jobs:
   discover:
     name: Discover Sandbox Tests
-    runs-on: ubuntu-latest
+    runs-on: sandbox-host
     # ci#1207: the caller only requests this suite for the explicit
     # `sandbox-test` label. A disabled call must not enumerate (and therefore
     # run) every public sandbox test on an ordinary `test`-labelled pr.
@@ -245,7 +245,7 @@ jobs:
 
   backend-image:
     name: Resolve Backend Image
-    runs-on: ubuntu-latest
+    runs-on: sandbox-host
     if: ${{ inputs.enabled }}
     outputs:
       image_url: ${{ steps.resolve.outputs.image_url }}
@@ -336,7 +336,7 @@ jobs:
 
   sandbox-image-ensure:
     name: Ensure Sandbox Image
-    runs-on: ubuntu-latest
+    runs-on: sandbox-host
     if: ${{ inputs.enabled }}
     outputs:
       image_url: ${{ steps.image.outputs.image_url }}
@@ -467,7 +467,7 @@ jobs:
 
   run-tests:
     name: Sandbox Test ${{ matrix.test }}
-    runs-on: ubuntu-latest
+    runs-on: sandbox-host
     # Hard cap for the whole matrix job. The LLM interaction is capped via
     # SANDBOX_INTERACTION_TIMEOUT; tests may override per-test via config.json
     # "interaction_timeout". The whole test (all attempts) is capped via
@@ -758,7 +758,7 @@ jobs:
 
   summary:
     name: Post Sandbox Benchmark Summary
-    runs-on: ubuntu-latest
+    runs-on: sandbox-host
     needs: [run-tests, discover]
     if: ${{ always() && inputs.enabled && inputs.post_results && needs.run-tests.result != 'skipped' }}
     env:
