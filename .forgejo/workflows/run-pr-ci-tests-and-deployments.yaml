@@ -2491,11 +2491,23 @@ jobs:
         id: guard
         run: |
           set -euo pipefail
-          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '' }}" = "true" ]; then
+          # The private repository owns every full-profile/private test, so the
+          # private Go gate is requested for every same-repository PR that asked
+          # for tests at all. The heavy Little World sandbox suite stays opt-in
+          # through the `sandbox-test` label.
+          same_repo="true"
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
+            same_repo="false"
+          fi
+          requested="false"
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_test != '' }}" = "true" ] || [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '' }}" = "true" ]; then
+            requested="true"
+          fi
+          if [ "${same_repo}" = "true" ] && [ "${requested}" = "true" ]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "guard not satisfied; remaining steps are skipped"
+            echo "guard not satisfied (same_repo=${same_repo}, requested=${requested}); remaining steps are skipped"
           fi
       - name: Install CI prerequisites
         if: steps.guard.outputs.should_run == 'true'
@@ -2548,6 +2560,7 @@ jobs:
           LABEL_TAGS: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_tags }}
           PRIVATE_SANDBOX_TAGS: ${{ vars.PRIVATE_SANDBOX_TAGS }}
           LW_REF_INPUT: ${{ vars.LITTLE_WORLD_REF }}
+          SHOULD_SANDBOX: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test }}
         run: |
           set -euo pipefail
           source development/scripts/forgejo-api.sh
@@ -2565,6 +2578,10 @@ jobs:
           # when empty, so the explicit `all` sentinel is required.
           if [ -z "${LABEL_TAGS:-}" ]; then
             LABEL_TAGS="all"
+          fi
+          SANDBOX_ENABLED="false"
+          if [ "${SHOULD_SANDBOX:-}" = "true" ]; then
+            SANDBOX_ENABLED="true"
           fi
           echo "Private suite selection: tags=${LABEL_TAGS}"
           echo "forgejo token len=$(printf '%s' "$(forgejo_token)" | wc -c) fp=$(printf '%s' "$(forgejo_token)" | sha256sum | cut -c1-12)"
@@ -2589,6 +2606,7 @@ jobs:
               --arg sourceSha "$SOURCE_SHA" \
               --arg botUser "$BOT_USER" \
               --arg lwRef "$LW_REF" \
+              --argjson sandbox "$SANDBOX_ENABLED" \
               '{
                 ref: $ref,
                 inputs: {
@@ -2599,7 +2617,8 @@ jobs:
                   pr_number: $prNumber,
                   source_sha: $sourceSha,
                   bot_user: $botUser,
-                  lw_ref: $lwRef
+                  lw_ref: $lwRef,
+                  sandbox_enabled: $sandbox
                 }
               }'
           )"
@@ -3063,32 +3082,45 @@ jobs:
           # the whole private set (the public suite is core-only), so give it a
           # realistic budget instead of a bare 90 minutes.
           PRIVATE_STATUS_WAIT_SECONDS: "10800"
+          PRIVATE_GO_STATUS_WAIT_SECONDS: "3600"
         run: |
           set -euo pipefail
-          if ! grep -qE '^sandbox-test(:.*)?$' "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
-            echo "No sandbox-test label: the private suite was not requested; skipping."
+          # Forks get no private status: the dispatch job deliberately skips
+          # them, and requiring one would deadlock the gate.
+          if [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
+            echo "Fork PR: the private repository is not dispatched; skipping private gates."
             exit 0
           fi
-          deadline=$(( $(date +%s) + PRIVATE_STATUS_WAIT_SECONDS ))
-          while :; do
-            statuses="$(curl -fsSL \
-              -H "Authorization: Bearer ${STATUS_TOKEN}" \
-              -H "Accept: application/json" \
-              "${GITHUB_SERVER_URL}/api/v1/repos/${REPO}/statuses/${HEAD_SHA}?limit=50" || echo '[]')"
-            state="$(jq -r '[.[] | select(.context == "private-sandbox-tests")][0].state // ""' <<< "$statuses" 2>/dev/null || true)"
-            case "$state" in
-              success) echo "Private full-profile suite: success"; exit 0 ;;
-              failure | error)
-                echo "::error::The private full-profile suite finished '${state}'; see the private results comment on this PR."
-                exit 1 ;;
-            esac
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "::error::Timed out waiting for the private full-profile suite status (state='${state:-missing}')."
-              exit 1
-            fi
-            echo "Waiting for the private suite status (state='${state:-missing}')..."
-            sleep 30
-          done
+          wait_for_status() {
+            context="$1"
+            budget="$2"
+            deadline=$(( $(date +%s) + budget ))
+            while :; do
+              statuses="$(curl -fsSL \
+                -H "Authorization: Bearer ${STATUS_TOKEN}" \
+                -H "Accept: application/json" \
+                "${GITHUB_SERVER_URL}/api/v1/repos/${REPO}/statuses/${HEAD_SHA}?limit=50" || echo '[]')"
+              state="$(jq -r --arg c "$context" '[.[] | select(.context == $c)][0].state // ""' <<< "$statuses" 2>/dev/null || true)"
+              case "$state" in
+                success) echo "Private status '${context}': success"; return 0 ;;
+                failure | error)
+                  echo "::error::The private suite reported '${context}'='${state}'; see the private results in the CI repository."
+                  return 1 ;;
+              esac
+              if [ "$(date +%s)" -ge "$deadline" ]; then
+                echo "::error::Timed out waiting for the private status '${context}' (state='${state:-missing}')."
+                return 1
+              fi
+              echo "Waiting for private status '${context}' (state='${state:-missing}')..."
+              sleep 30
+            done
+          }
+          wait_for_status "private-go-tests" "${PRIVATE_GO_STATUS_WAIT_SECONDS}"
+          if grep -qE '^sandbox-test(:.*)?$' "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
+            wait_for_status "private-sandbox-tests" "${PRIVATE_STATUS_WAIT_SECONDS}"
+          else
+            echo "No sandbox-test label: the heavy private sandbox suite was not requested; skipping."
+          fi
 
       - name: Require a linked open-chat-go-ci leaf issue
         # ci#813: every feature/bugfix PR implements exactly one leaf issue in
