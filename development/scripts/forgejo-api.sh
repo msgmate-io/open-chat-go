@@ -147,15 +147,21 @@ forgejo_comment_add() {
 }
 
 # forgejo_comment_upsert REPO INDEX MARKER BODY
-# Edits the existing comment containing MARKER, or creates it.
+# Edits the existing comment containing MARKER, or creates it. A marker comment
+# written by another identity (the runner's own `forgejo-actions` author, or a
+# previous bot account) cannot be edited by the current token (HTTP 403); fall
+# back to posting a fresh comment with the same marker instead of failing the
+# run on a stale-comment permission error (ci#1208).
 forgejo_comment_upsert() {
   local repo="$1" index="$2" marker="$3" body="$4" id
   id="$(forgejo_comment_find "$repo" "$index" "$marker")"
   if [ -n "$id" ]; then
-    forgejo_comment_edit "$repo" "$id" "$body"
-  else
-    forgejo_comment_add "$repo" "$index" "$body" >/dev/null
+    if forgejo_comment_edit "$repo" "$id" "$body"; then
+      return 0
+    fi
+    echo "::warning::could not edit comment ${id}; posting a new progress comment instead" >&2
   fi
+  forgejo_comment_add "$repo" "$index" "$body" >/dev/null
 }
 
 # forgejo_comment_delete REPO INDEX MARKER (no-op when absent)
