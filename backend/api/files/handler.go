@@ -3,6 +3,7 @@ package files
 import (
 	"backend/database"
 	"backend/logging"
+	"backend/providerregistry"
 	"backend/server/util"
 	"bytes"
 	"encoding/base64"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -178,7 +180,7 @@ func (h *FilesHandler) UploadFile(w http.ResponseWriter, r *http.Request) {
 // uploadToOpenAI uploads a file to OpenAI's files API
 func (h *FilesHandler) uploadToOpenAI(filePath, fileName, contentType string) (string, error) {
 	// Get OpenAI API key from environment
-	openAIKey := os.Getenv("OPENAI_API_KEY")
+	openAIKey := providerregistry.Default().APIKey("openai")
 	if openAIKey == "" {
 		return "", fmt.Errorf("OPENAI_API_KEY not set")
 	}
@@ -214,7 +216,11 @@ func (h *FilesHandler) uploadToOpenAI(filePath, fileName, contentType string) (s
 	writer.Close()
 
 	// Create request to OpenAI
-	req, err := http.NewRequest("POST", "https://api.openai.com/v1/files", &buf)
+	filesURL, err := providerregistry.Default().ResolveEndpoint("openai", "https://api.openai.com/v1/files")
+	if err != nil || strings.TrimSpace(filesURL) == "" {
+		filesURL = "https://api.openai.com/v1/files"
+	}
+	req, err := http.NewRequest("POST", filesURL, &buf)
 	if err != nil {
 		return "", fmt.Errorf("error creating request: %w", err)
 	}

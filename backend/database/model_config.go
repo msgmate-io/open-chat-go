@@ -279,13 +279,17 @@ func SyncDefaultBotModelsByProviderKeys(db *gorm.DB, botUsername string) (Defaul
 			continue
 		}
 
-		apiKeyEnv, managed := managedProviderAPIKeyEnv(backend)
-		if !managed {
+		if _, managed := managedProviderAPIKeyEnv(backend); !managed {
 			result.SkippedUnmanaged++
 			continue
 		}
 
-		hasAPIKey := strings.TrimSpace(runtimeConfigValue(apiKeyEnv)) != ""
+		// Resolve the key through the provider registry so every registration
+		// form counts alike (ci#1208): a `<NAME>_API_KEY` environment/runtime
+		// variable, but also an inline `providers.<name>.api_key` declared for a
+		// custom provider in open-chat.yaml. The registry already falls back to
+		// the runtime config and the process environment.
+		hasAPIKey := strings.TrimSpace(providerregistry.Default().APIKey(backend)) != ""
 		changed, err := setModelConfigBotAssignment(db, &row, botUsername, hasAPIKey)
 		if err != nil {
 			return result, err
