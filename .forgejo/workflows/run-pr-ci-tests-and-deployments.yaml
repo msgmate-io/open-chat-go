@@ -3,16 +3,6 @@ name: Run PR CI Tests and Deployments
 on:
   workflow_dispatch:
     inputs:
-      deployment_name:
-        description: Deployment name used by the CI deploy workflow
-        required: false
-        type: choice
-        options:
-          - msgmate-io-staging
-          - msgmate-io-ci
-          - msgmate-io-pr-deployment
-          - msgmate-io-production
-        default: msgmate-io-staging
       target_ref:
         description: Target ref or SHA to deploy (pick a common ref, or 'custom' to type one below)
         required: false
@@ -111,7 +101,7 @@ on:
       # ci#1173: same reasoning one branch further along. The `dev` -> `main`
       # promotion pull request is merged by `GITHUB_TOKEN`, so the
       # `pull_request: closed` event of that merge raises no run and the
-      # `msgmate-io-ci` deployment job hanging off it never fires (main was at
+      # the CI deployment job hanging off it never fires (main was at
       # 0.0.841 while ci.msgmate.io still served 0.0.836). Driving the deploy
       # off the *state* of `main` makes the hop independent of who merged.
       # This arm covers human/PAT merges; the load-bearing, token-agnostic
@@ -169,10 +159,9 @@ env:
   CI_REPOSITORY_DEFAULT: msgmate-io/open-chat-go-ci
   CI_REF: ${{ vars.CI_REF || 'main' }}
   BOT_USER: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
-  DEPLOYMENT_PR: msgmate-io-pr-deployment
-  DEPLOYMENT_STAGING: msgmate-io-staging
-  DEPLOYMENT_CI: msgmate-io-ci
-  DEPLOYMENT_PRODUCTION: msgmate-io-production
+  # Deployment names, namespaces, hosts and Helm values live only in the
+  # private open-chat-go-ci repository. This workflow dispatches a generic
+  # deploy trigger there.
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
   TPL_STEP_ANDROID_RELEASE: '- [ ] ~~`(6) android release` `skipped`~~'
 
@@ -397,20 +386,17 @@ jobs:
 
     outputs:
       ci_repository: ${{ steps.context.outputs.ci_repository }}
-      deployment_name: ${{ steps.context.outputs.deployment_name }}
-      # GitHub environment that gates the deploy/post-deploy suites. Same-repo
-      # PRs targeting `main` use the unprotected `msgmate-io-ci` environment (no
-      # admin confirmation); every other PR keeps the protected
-      # `msgmate-io-pr-deployment` environment. See DEVELOPMENT.md
-      # "Pull-request CI labels and deployment policy".
+      # Generic deploy trigger; the private CI repository resolves the actual
+      # deployment target(s), namespaces, hosts and Helm values.
+      deploy_trigger: ${{ steps.context.outputs.deploy_trigger }}
       approval_environment: ${{ steps.context.outputs.approval_environment }}
       target_ref: ${{ steps.context.outputs.target_ref }}
       pr_number: ${{ steps.context.outputs.pr_number }}
       source_repository: ${{ steps.context.outputs.source_repository }}
       pr_deploy_host: ${{ steps.context.outputs.pr_deploy_host }}
       pr_deploy_url: ${{ steps.context.outputs.pr_deploy_url }}
-      pr_namespace: ${{ steps.context.outputs.pr_namespace }}
-      pr_helm_release: ${{ steps.context.outputs.pr_helm_release }}
+      pr_slug: ${{ steps.context.outputs.pr_slug }}
+      unique_suffix: ${{ steps.context.outputs.unique_suffix }}
       should_deploy: ${{ steps.context.outputs.should_deploy }}
       should_test: ${{ steps.context.outputs.should_test }}
       should_e2e_test: ${{ steps.context.outputs.should_e2e_test }}
@@ -433,7 +419,6 @@ jobs:
       CI_FORGEJO_TOKEN: ${{ secrets.PRIVATE_CI_DISPATCH_TOKEN }}
       COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       CI_REPOSITORY_INPUT: ${{ github.event.inputs.ci_repository }}
-      DEPLOYMENT_NAME_INPUT: ${{ github.event.inputs.deployment_name }}
       TARGET_REF_INPUT: ${{ github.event.inputs.target_ref }}
       TARGET_REF_CUSTOM_INPUT: ${{ github.event.inputs.target_ref_custom }}
       AI_API_HOST: ${{ secrets.AI_API_HOST }}
@@ -547,7 +532,7 @@ jobs:
             TARGET_REF="${{ github.event.pull_request.head.sha }}"
             PR_NUMBER="${{ github.event.pull_request.number }}"
             SOURCE_REPOSITORY="${{ github.repository }}"
-            DEPLOYMENT_NAME="${{ env.DEPLOYMENT_PR }}"
+            DEPLOY_TRIGGER="pr-preview"
             SHOULD_DEPLOY="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'deploy' || true)"
             SHOULD_TEST="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'test' || true)"
             # E2E has several accepted label aliases (e2e/test-e2e/test); when
@@ -619,7 +604,7 @@ jobs:
               IS_SAME_REPO_PR="false"
             fi
           else
-            DEPLOYMENT_NAME="${DEPLOYMENT_NAME_INPUT:-${{ env.DEPLOYMENT_STAGING }}}"
+            DEPLOY_TRIGGER="merged"
             if [ "${TARGET_REF_INPUT:-main}" = "custom" ]; then
               TARGET_REF="${TARGET_REF_CUSTOM_INPUT:-main}"
             else
@@ -638,7 +623,7 @@ jobs:
             SHOULD_AI_TEST_REAL=""
             SHOULD_TEST_CORE_ONLY=""
             SHOULD_ANDROID_BUILD_TEST=""
-            RAW_PR_NAME="$DEPLOYMENT_NAME"
+            RAW_PR_NAME="deploy"
             DISPATCH_REF="$TARGET_REF"
             IS_SAME_REPO_PR="true"
             # A push is a promotion/deployment driver, not a PR-preview deploy:
@@ -675,40 +660,31 @@ jobs:
               PR_SLUG="pr"
             fi
             PR_DEPLOY_HOST="${PR_SLUG}-${UNIQUE_SUFFIX}.pr-env.msgmate.io"
-            PR_NAMESPACE="open-chat-pr-${PR_NUMBER}"
-            PR_HELM_RELEASE="backend-pr-${PR_NUMBER}"
           else
             PR_DEPLOY_HOST=""
-            PR_NAMESPACE=""
-            PR_HELM_RELEASE=""
           fi
-          # Approval gate environment. A same-repo PR targeting `main` is the
-          # consolidation / CI-environment case and uses the unprotected
-          # `msgmate-io-ci` environment, so the full suite (including the
-          # post-deploy sandbox and real-AI suites) runs without an admin
-          # confirmation. Every other PR keeps the protected
-          # `msgmate-io-pr-deployment` environment. See DEVELOPMENT.md
-          # "Pull-request CI labels and deployment policy".
-          APPROVAL_ENVIRONMENT="$DEPLOYMENT_NAME"
+          # Generic approval environments: the deployment identities are
+          # resolved in the private CI repository.
+          APPROVAL_ENVIRONMENT="deploy-preview"
           if [ "${{ github.event_name }}" = "pull_request" ] \
             && [ "${{ github.event.pull_request.base.ref }}" = "main" ] \
             && [ "$IS_SAME_REPO_PR" = "true" ]; then
-            APPROVAL_ENVIRONMENT="${{ env.DEPLOYMENT_CI }}"
+            APPROVAL_ENVIRONMENT="deploy-ci"
           fi
           echo "ci_repository=$CI_REPOSITORY" >> "$GITHUB_OUTPUT"
-          echo "deployment_name=$DEPLOYMENT_NAME" >> "$GITHUB_OUTPUT"
+          echo "deploy_trigger=$DEPLOY_TRIGGER" >> "$GITHUB_OUTPUT"
           echo "approval_environment=$APPROVAL_ENVIRONMENT" >> "$GITHUB_OUTPUT"
           echo "target_ref=$TARGET_REF" >> "$GITHUB_OUTPUT"
           echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
           echo "source_repository=$SOURCE_REPOSITORY" >> "$GITHUB_OUTPUT"
           echo "pr_deploy_host=$PR_DEPLOY_HOST" >> "$GITHUB_OUTPUT"
+          echo "pr_slug=$PR_SLUG" >> "$GITHUB_OUTPUT"
+          echo "unique_suffix=$UNIQUE_SUFFIX" >> "$GITHUB_OUTPUT"
           if [ -n "$PR_DEPLOY_HOST" ]; then
             echo "pr_deploy_url=https://$PR_DEPLOY_HOST" >> "$GITHUB_OUTPUT"
           else
             echo "pr_deploy_url=" >> "$GITHUB_OUTPUT"
           fi
-          echo "pr_namespace=$PR_NAMESPACE" >> "$GITHUB_OUTPUT"
-          echo "pr_helm_release=$PR_HELM_RELEASE" >> "$GITHUB_OUTPUT"
           echo "should_deploy=$SHOULD_DEPLOY" >> "$GITHUB_OUTPUT"
           echo "should_test=$SHOULD_TEST" >> "$GITHUB_OUTPUT"
           echo "should_e2e_test=$SHOULD_E2E_TEST" >> "$GITHUB_OUTPUT"
@@ -841,7 +817,7 @@ jobs:
           if [ -n "${{ steps.context.outputs.pr_number }}" ]; then
             IMAGE_TAG="pr-${{ steps.context.outputs.pr_number }}-${SHORT_SHA}"
           else
-            IMAGE_TAG="${{ steps.context.outputs.deployment_name }}-${SHORT_SHA}"
+            IMAGE_TAG="merge-${SHORT_SHA}"
           fi
           IMAGE_URL="git.msgmate.io/${IMAGE_REPO}:${IMAGE_TAG}"
           echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
@@ -3812,7 +3788,7 @@ jobs:
       # never be able to claim, or leave behind, the shared CI deployment:
       # dispatching a preview without PR-scoped overrides makes the CI-side
       # deploy fall back to the deployment-wide identity in
-      # `values.msgmate-io-pr-deployment.yaml`, a preview for an already
+      # the preview deployment, a preview for an already
       # closed/merged PR keeps re-asserting a stale identity, and a non-PR
       # deploy carrying PR-scoped overrides leaks a preview host/namespace into
       # a shared deployment. The guard is a pure predicate over one dispatch
@@ -4114,81 +4090,9 @@ jobs:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
-      - name: Cancel superseded CI deployment runs for this PR
-        if: steps.guard.outputs.should_run == 'true' && github.server_url == 'https://github.com'
-        env:
-          CI_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}
-          PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
-        run: |
-          set -euo pipefail
-          for status in in_progress queued; do
-            runs_json="$(curl -fsSL \
-              -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${CI_REPO}/actions/workflows/test-api-deploy.yaml/runs?status=${status}&per_page=30")"
-            jq -r --arg pr "$PR_NUMBER" \
-              '.workflow_runs[]
-              | select((.display_title // "") | contains("PR#" + $pr))
-              | .id' <<< "$runs_json" | while read -r run_id; do
-              if [ -n "$run_id" ]; then
-                echo "Cancelling superseded CI deployment run ${run_id} (${status})."
-                curl -fsSL -X POST \
-                  -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-                  -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-                  -H "X-GitHub-Api-Version: 2022-11-28" \
-                  "${{ github.server_url }}/api/v1/repos/${CI_REPO}/actions/runs/${run_id}/cancel" \
-                  >/dev/null || true
-              fi
-            done
-          done
-
-      # ci#890: a PR preview must never be able to claim, or leave behind, the
-      # shared CI deployment (`msgmate-io-ci` / ci.msgmate.io). The 2026-10-25
-      # incident had ci.msgmate.io serving a VERSION that existed only on
-      # unmerged branches, while the run history showed a *PR-preview* deploy
-      # (`msgmate-io-pr-deployment`) for an already closed PR running *after* the
-      # main-merge deploys. This is the last gate before the dispatch: it checks
-      # the very outputs the payload below is built from and refuses (a) a
-      # preview without PR-scoped overrides - the CI-side deploy only honours a
-      # non-empty override, so a blank one falls back to the deployment-wide
-      # identity in `values.msgmate-io-pr-deployment.yaml` - (b) any dispatch
-      # naming the CI namespace/host, and (c) a preview for a closed/merged PR.
-      # Failing here means the deploy is never dispatched, so the host it would
-      # have claimed is unaffected. Unit tests:
-      # development/ci/scripts/ci-flows/test_pr_ci_pr_deploy_target_guard.py.
-      - name: Verify deploy dispatch target (ci#890)
-        if: steps.guard.outputs.should_run == 'true'
-        env:
-          CI_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}
-          SRC_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}
-          DEPLOYMENT_NAME: ${{ needs.run-pr-ci-tests-and-deployments.outputs.deployment_name }}
-          NAMESPACE_OVERRIDE: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_namespace }}
-          DEPLOY_HOST_OVERRIDE: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_host }}
-          HELM_RELEASE_OVERRIDE: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_helm_release }}
-          PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
-        run: |
-          set -euo pipefail
-          # A PR-preview dispatch that is still queued/approved after its PR was
-          # closed or merged is exactly the case that left the preview behind on
-          # the shared host, so read the live PR state instead of trusting the
-          # event that started this run.
-          PR_STATE=""
-          if [ -n "${PR_NUMBER:-}" ]; then
-            PR_STATE="$(curl -fsSL \
-              -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${SRC_REPO}/pulls/${PR_NUMBER}" \
-              | jq -r '.state // ""')" || PR_STATE=""
-            if [ -z "$PR_STATE" ]; then
-              echo "::warning::ci#890: could not resolve the live state of PR #${PR_NUMBER} in ${SRC_REPO}; checking the dispatch target without a PR state."
-            else
-              echo "ci#890: PR #${PR_NUMBER} live state is '${PR_STATE}'."
-            fi
-          fi
-          PR_STATE="$PR_STATE" python3 development/ci/scripts/ci-flows/pr_ci_pr_deploy_target_guard.py
-
+      # The preview target (deployment, namespace, host, Helm release) is
+      # resolved in the private CI repository. It validates that the PR is
+      # still open and at the dispatched revision before deploying.
       - name: Dispatch deployment workflow in CI repository
         if: steps.guard.outputs.should_run == 'true'
         id: dispatch_ci_deploy
@@ -4203,27 +4107,25 @@ jobs:
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \
-              --arg deploymentName "${{ needs.run-pr-ci-tests-and-deployments.outputs.deployment_name }}" \
               --arg targetRef "${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}" \
               --arg imageUrl "${{ needs.run-pr-ci-tests-and-deployments.outputs.image_url }}" \
               --arg sourceRepository "${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}" \
               --arg sourcePrNumber "${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}" \
-              --arg deployHost "${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_host }}" \
-              --arg namespace "${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_namespace }}" \
-              --arg helmRelease "${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_helm_release }}" \
+              --arg prSlug "${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_slug }}" \
+              --arg uniqueSuffix "${{ needs.run-pr-ci-tests-and-deployments.outputs.unique_suffix }}" \
               --arg botUser "$DEPLOY_BOT_USER" \
               --arg dispatchRunId "$DISPATCH_RUN_ID" \
               '{
                 ref: $ref,
                 inputs: {
-                  DEPLOYMENT_NAME: $deploymentName,
+                  TRIGGER: "pr-preview",
+                  PR_NUMBER: $sourcePrNumber,
+                  PR_SLUG: $prSlug,
+                  UNIQUE_SUFFIX: $uniqueSuffix,
                   TARGET_REF: $targetRef,
                   BUILT_IMAGE_URL: $imageUrl,
                   SOURCE_REPOSITORY: $sourceRepository,
                   SOURCE_PR_NUMBER: $sourcePrNumber,
-                  DEPLOY_HOST_OVERRIDE: $deployHost,
-                  NAMESPACE_OVERRIDE: $namespace,
-                  HELM_RELEASE_OVERRIDE: $helmRelease,
                   BOT_USER: $botUser,
                   DISPATCH_RUN_ID: $dispatchRunId
                 }
@@ -4269,7 +4171,7 @@ jobs:
             -X POST \
             -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
             -H 'Content-Type: application/json' \
-            "${GITHUB_SERVER_URL}/api/v1/repos/${CI_REPO}/actions/workflows/test-api-deploy.yaml/dispatches" \
+            "${GITHUB_SERVER_URL}/api/v1/repos/${CI_REPO}/actions/workflows/deploy-trigger.yaml/dispatches" \
             --data-binary "$payload")" || status_code="000"
           if [ "$status_code" != "204" ]; then
             echo "::error::Failed to dispatch CI deploy workflow (status $status_code)."
@@ -4293,7 +4195,7 @@ jobs:
           # was dispatched here; the waiter fails fast (CI_DISPATCH_GRACE_SECONDS,
           # default 60s), verifies the run it observes was created from that ref/sha
           # and prints this response body plus the recent dispatched run titles.
-          echo "::notice::Deploy dispatch accepted (HTTP 204): repo='${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}' ref='${CI_REF:-main}' dispatch_id='${DISPATCH_RUN_ID:-none}' target='${DEPLOYMENT_NAME:-none}' response_body=$(cat /tmp/ci_deploy_dispatch.json 2>/dev/null || echo '(empty)')."
+          echo "::notice::Deploy dispatch accepted (HTTP 204): repo='${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}' ref='${CI_REF:-main}' dispatch_id='${DISPATCH_RUN_ID:-none}' trigger='pr-preview' response_body=$(cat /tmp/ci_deploy_dispatch.json 2>/dev/null || echo '(empty)')."
 
       - name: Dispatch build and release workflow in source repository
         if: steps.guard.outputs.should_run == 'true' && needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && needs.run-pr-ci-tests-and-deployments.outputs.is_same_repo_pr == 'true'
@@ -4503,11 +4405,10 @@ jobs:
           fi
       - name: Wait for dispatched CI deployment workflow
         if: steps.guard.outputs.should_run == 'true'
-        timeout-minutes: 30
+        timeout-minutes: 70
         env:
-          DEPLOYMENT_NAME: ${{ needs.run-pr-ci-tests-and-deployments.outputs.deployment_name }}
           PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
-          CI_WAIT_MAX_SECONDS: "1500"
+          CI_WAIT_MAX_SECONDS: "3600"
         run: |
           set -euo pipefail
           source development/scripts/forgejo-api.sh
@@ -4572,7 +4473,7 @@ jobs:
             # Forgejo exposes run listings at /actions/runs and filters with
             # workflow_id; the GitHub-shaped /actions/workflows/<id>/runs path
             # returns 404 and used to burn the whole wait window (ci#829 class).
-            if ! runs_json="$(github_api_get "${{ github.server_url }}/api/v1/repos/${ci_repo}/actions/runs?workflow_id=test-api-deploy.yaml&limit=30")"; then
+            if ! runs_json="$(github_api_get "${{ github.server_url }}/api/v1/repos/${ci_repo}/actions/runs?workflow_id=deploy-trigger.yaml&limit=30")"; then
               echo "Attempt ${attempt}: Forgejo API request failed; retrying."
               interruptible_sleep "$poll_interval"
               continue
@@ -4583,16 +4484,12 @@ jobs:
             # there: every dispatched deploy is titled after the workflow, e.g.
             # "Deploy Staging"). Match the dispatch id and deployment name from
             # the payload, and keep title/head-field fallbacks for GitHub.
-            run_line="$(jq -r --arg dispatch_id "$DISPATCH_RUN_ID" --arg deployment "$DEPLOYMENT_NAME" --arg pr "$PR_NUMBER" --argjson since "$match_since" '
+            run_line="$(jq -r --arg dispatch_id "$DISPATCH_RUN_ID" --arg pr "$PR_NUMBER" --argjson since "$match_since" '
               def payload_inputs: ((.event_payload // "{}") | try fromjson catch {}) | .inputs // {};
               def title: (.title // .display_title // .name // "");
-              def created_at: (.created // .created_at // "");
               def ref: (.prettyref // .head_branch // "");
               def sha: (.commit_sha // .head_sha // "");
               def verdict: (.conclusion // .status // "");
-              def deployment_ok:
-                ((payload_inputs.DEPLOYMENT_NAME // "") == $deployment)
-                or ((title) | startswith("Deploy " + $deployment));
               def dispatch_ok:
                 ((payload_inputs.DISPATCH_RUN_ID // "") == $dispatch_id)
                 or ((title) | endswith($dispatch_id));
@@ -4600,24 +4497,9 @@ jobs:
                 if $pr != "" then
                   ((payload_inputs.SOURCE_PR_NUMBER // "") == $pr)
                   or ((title) | contains("PR#" + $pr))
-                else
-                  ((payload_inputs.SOURCE_PR_NUMBER // "") == "")
-                  and (((title) | contains("PR#")) | not)
+                else true
                 end;
-              def candidates:
-                (( [
-                    .workflow_runs[]?
-                    | select(deployment_ok)
-                    | select(dispatch_ok)
-                  ]
-                  + [
-                    .workflow_runs[]?
-                    | select(deployment_ok)
-                    | select(((created_at) | try fromdateiso8601 catch 0) >= $since)
-                  ] ) | unique_by(.id));
-              # Newest first: unique_by sorts ascending, and the deploy we
-              # just dispatched is the highest id among the candidates.
-              ((([candidates[] | select(matches_pr)] | max_by(.id)) // (candidates | max_by(.id))))
+              (([.workflow_runs[]? | select(dispatch_ok) | select(matches_pr)] | unique_by(.id) | max_by(.id)) // null)
               | if . == null then "" else [.id, .status, .html_url, (ref), (sha), (verdict)] | @tsv end
             ' <<< "$runs_json")"
 
@@ -4640,11 +4522,11 @@ jobs:
               fi
               if [ -z "$first_miss_at" ]; then
                 first_miss_at="$(date +%s)"
-                echo "Recent dispatched CI deploy run titles (for diagnosis):"
+                echo "Recent deploy-trigger run titles (for diagnosis):"
                 jq -r '[.workflow_runs[]? | (.display_title // .name // "unknown")] | .[:10] | .[]' <<< "$runs_json" 2>/dev/null || true
               fi
               miss_seconds=$(( $(date +%s) - first_miss_at ))
-              echo "Attempt ${attempt}: waiting for CI workflow run 'Deploy ${DEPLOYMENT_NAME}...' (dispatch id '${DISPATCH_RUN_ID}'); ${miss_seconds}s without a matching run."
+              echo "Attempt ${attempt}: waiting for deploy trigger run (dispatch id '${DISPATCH_RUN_ID}'); ${miss_seconds}s without a matching run."
               # No matching run at all is a dispatch/ref problem, not a slow
               # deploy. Fail fast and point at the 'Dispatch Approved Deploy' job
               # notice, which records the dispatch ref, target and response body
@@ -4652,7 +4534,7 @@ jobs:
               if [ "$miss_seconds" -ge "$miss_fail_seconds" ]; then
                 echo "Dispatched ref: ${DISPATCH_REF:-<unknown>}${DISPATCH_REF_SHA:+ @ ${DISPATCH_REF_SHA}} target=${DISPATCH_TARGET_REF:-<unknown>}"
                 echo "Dispatch response body: ${DISPATCH_RESPONSE:-<empty>}"
-                echo "::error::No CI deployment run for 'Deploy ${DEPLOYMENT_NAME}' (dispatch id '${DISPATCH_RUN_ID}') appeared within ${miss_seconds}s although the dispatch reported success. See the 'Dispatch Approved Deploy' job notice for the dispatch ref, target and response body - a silently dropped or wrong-ref dispatch looks identical to a very slow deploy."
+                echo "::error::No deploy trigger run (dispatch id '${DISPATCH_RUN_ID}') appeared within ${miss_seconds}s although the dispatch reported success. See the 'Dispatch Approved Deploy' job notice for the dispatch ref, target and response body - a silently dropped or wrong-ref dispatch looks identical to a very slow deploy."
                 exit 1
               fi
               interruptible_sleep "$poll_interval"
@@ -5287,7 +5169,7 @@ jobs:
     # human/PAT merges of the `[Dev promotion]` pull request (an `app`
     # `GITHUB_TOKEN` merge raises no push run - that case is covered by
     # `deploy-main-promotion-bridge.yaml`). `production` is deliberately absent:
-    # `msgmate-io-production` stays merge-event-only.
+    # the production hop stays merge-event-only.
     # ci#1196: a merge performed by an identity whose events Forgejo does not
     # turn into workflow runs raises NEITHER the `pull_request: closed` event NOR
     # the `push` event. Both arms above then stay silent and the dev -> main hop
@@ -5307,13 +5189,11 @@ jobs:
        github.event.inputs.callback_action == 'dev_promotion_hop')
     outputs:
       should_deploy: ${{ steps.context.outputs.should_deploy }}
-      deployment_name: ${{ steps.context.outputs.deployment_name }}
-      ci_deployment_name: ${{ steps.context.outputs.ci_deployment_name }}
+      deploy_trigger: ${{ steps.context.outputs.deploy_trigger }}
       target_ref: ${{ steps.context.outputs.target_ref }}
       ci_repository: ${{ steps.context.outputs.ci_repository }}
       deployment_url: ${{ steps.context.outputs.deployment_url }}
       merge_target: ${{ steps.context.outputs.merge_target }}
-      helm_values_file: ${{ steps.context.outputs.helm_values_file }}
     steps:
       - name: Install CI prerequisites
         run: |
@@ -5385,24 +5265,21 @@ jobs:
           # is verified by PR CI only and dispatches NO deployment. `main`
           # deploys the CI environment (ci.msgmate.io); `production` deploys
           # msgmate.io. An unknown base ref is a hard error - never guess.
+          # The private CI repository owns the deployment mapping. This
+          # workflow only forwards the merge target; `deploy-trigger.yaml`
+          # resolves staging / ci / production / little-world internally.
           case "$BASE_REF" in
             dev)
               SHOULD_DEPLOY="false"
-              DEPLOYMENT_NAME="${{ env.DEPLOYMENT_STAGING }}"
-              DEPLOYMENT_URL="https://stage.msgmate.io"
-              HELM_VALUES_FILE="development/helm/backend/values.${{ env.DEPLOYMENT_STAGING }}.yaml"
+              DEPLOYMENT_URL=""
               ;;
             main)
               SHOULD_DEPLOY="true"
-              DEPLOYMENT_NAME="${{ env.DEPLOYMENT_STAGING }}"
               DEPLOYMENT_URL="https://stage.msgmate.io"
-              HELM_VALUES_FILE="development/helm/backend/values.${{ env.DEPLOYMENT_STAGING }}.yaml"
               ;;
             production)
               SHOULD_DEPLOY="true"
-              DEPLOYMENT_NAME="${{ env.DEPLOYMENT_PRODUCTION }}"
               DEPLOYMENT_URL="https://msgmate.io"
-              HELM_VALUES_FILE="development/helm/backend/values.${{ env.DEPLOYMENT_PRODUCTION }}.yaml"
               ;;
             *)
               echo "::error::Unknown merge base ref '${BASE_REF}': refusing to guess a deployment target (ci#833)."
@@ -5411,22 +5288,20 @@ jobs:
           esac
 
           echo "should_deploy=$SHOULD_DEPLOY" >> "$GITHUB_OUTPUT"
-          echo "deployment_name=$DEPLOYMENT_NAME" >> "$GITHUB_OUTPUT"
-          echo "ci_deployment_name=${{ env.DEPLOYMENT_CI }}" >> "$GITHUB_OUTPUT"
+          echo "deploy_trigger=merged" >> "$GITHUB_OUTPUT"
           echo "target_ref=$TARGET_REF" >> "$GITHUB_OUTPUT"
           echo "ci_repository=$CI_REPOSITORY_DEFAULT" >> "$GITHUB_OUTPUT"
           echo "deployment_url=$DEPLOYMENT_URL" >> "$GITHUB_OUTPUT"
           echo "merge_target=$BASE_REF" >> "$GITHUB_OUTPUT"
-          echo "helm_values_file=$HELM_VALUES_FILE" >> "$GITHUB_OUTPUT"
 
   open-production-promotion-pr:
     name: Open Production Promotion PR
     runs-on: ubuntu-latest
     needs: [resolve-merged-deployment]
     # ci#1173: deliberately pinned to the merge event. The `push: branches: [main]`
-    # arm added for the `msgmate-io-ci` hop must NOT be able to (re)open or
+    # arm added for the CI hop must NOT be able to (re)open or
     # refresh the `main` -> production promotion PR, and it must not be able to
-    # make `msgmate-io-production` deployable: that hop stays merge-event-only.
+    # make the production hop deployable: that hop stays merge-event-only.
     # A `main` push therefore stops at `dispatch-merged-ci-deployment`.
     # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
     # (it fails the job with "'runs-on' key not defined"). Gate on results here;
@@ -5508,12 +5383,10 @@ jobs:
           This pull request was opened automatically after a merge to \`main\`.
 
           **Merging this PR will trigger a production deployment to [msgmate.io](https://msgmate.io).**
-          Deployment requires admin approval in the \`${{ env.DEPLOYMENT_PRODUCTION }}\` environment.
+          Deployment approval is tracked in the private CI repository and assigned to \`tbscode\`.
 
           | | |
           | --- | --- |
-          | Helm values | \`development/helm/backend/values.${{ env.DEPLOYMENT_PRODUCTION }}.yaml\` |
-          | Deployment environment | \`${{ env.DEPLOYMENT_PRODUCTION }}\` |
           | Staging preview | [${STAGING_DEPLOY_URL}](${STAGING_DEPLOY_URL}) |
           | Promoted commit | \`${PROMOTED_SHA}\` |
           | Source merge | [#${MERGED_PR_NUMBER}](${MERGED_PR_URL}) — ${MERGED_PR_TITLE} |
@@ -5953,175 +5826,24 @@ jobs:
 
           echo "Dev -> main hop is alive: dev is ${ahead_by} commit(s) ahead of main and promotion PR #${pr_number} is open with labels ${pr_labels}."
 
-  post-merged-deploy-approval-link:
-    name: Post Merged Deploy Approval Link
-    runs-on: ubuntu-latest
-    needs: [resolve-merged-deployment]
-    # ci#1173: merge-event only. This job comments on the *merged PR* and opens
-    # the approval issue from `github.event.pull_request`, so it must not run for
-    # the `push: branches: [main]` arm; that arm exists solely to reach
-    # `dispatch-merged-ci-deployment` and never deploys `msgmate-io-production`
-    # or the staging environment on a push.
-    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
-    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
-    # the output test runs in the `Evaluate job guard` step below.
-    if: |
-      github.event_name == 'pull_request'
-    env:
-      COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
-    steps:
-      - name: Evaluate job guard
-        id: guard
-        run: |
-          set -euo pipefail
-          if [ "${{ needs.resolve-merged-deployment.outputs.should_deploy == 'true' }}" = "true" ]; then
-            echo "should_run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "guard not satisfied; remaining steps are skipped"
-          fi
-      - name: Install CI prerequisites
-        if: steps.guard.outputs.should_run == 'true'
-        run: |
-          set -euo pipefail
-          missing=()
-          command -v jq >/dev/null 2>&1 || missing+=(jq)
-          python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
-          python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
-          if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
-          fi
-          if ! command -v docker >/dev/null 2>&1; then
-            curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
-            tar -xzf /tmp/docker-static.tgz -C /tmp
-            install -m 0755 /tmp/docker/docker /usr/local/bin/docker
-          fi
-          if [ ! -x /usr/local/lib/docker/cli-plugins/docker-buildx ]; then
-            mkdir -p /usr/local/lib/docker/cli-plugins
-            curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v0.30.1/buildx-v0.30.1.linux-amd64
-            chmod +x /usr/local/lib/docker/cli-plugins/docker-buildx
-          fi
-          if [ ! -x /usr/local/lib/docker/cli-plugins/docker-compose ]; then
-            mkdir -p /usr/local/lib/docker/cli-plugins
-            curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64
-            chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
-          fi
-      - name: Checkout source repository for templates
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.resolve-merged-deployment.outputs.target_ref }}
-          token: ${{ secrets.BOT_TOKEN || github.token }}
-          submodules: recursive
-
-      - name: Profile setup
-        if: steps.guard.outputs.should_run == 'true'
-        uses: ./.forgejo/actions/profile-setup
-        with:
-          profile: full-ci
-          token: ${{ secrets.BOT_TOKEN || github.token }}
-      - name: Comment deployment approval link on merged PR
-        if: steps.guard.outputs.should_run == 'true'
-        env:
-          BOT_USER: ${{ env.BOT_USER }}
-          DEPLOYMENT_NAME: ${{ needs.resolve-merged-deployment.outputs.deployment_name }}
-          DEPLOYMENT_URL: ${{ needs.resolve-merged-deployment.outputs.deployment_url }}
-          HELM_VALUES_FILE: ${{ needs.resolve-merged-deployment.outputs.helm_values_file }}
-          APPROVAL_RUN_URL: ${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
-          MERGED_PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          source development/scripts/forgejo-api.sh
-          TPL_DEPLOYMENT_NAME="$DEPLOYMENT_NAME"
-          TPL_DEPLOYMENT_URL="$DEPLOYMENT_URL"
-          TPL_HELM_VALUES_FILE="$HELM_VALUES_FILE"
-          TPL_APPROVAL_RUN_URL="$APPROVAL_RUN_URL"
-          export TPL_DEPLOYMENT_NAME TPL_DEPLOYMENT_URL TPL_HELM_VALUES_FILE TPL_APPROVAL_RUN_URL
-          body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/008-merged-deploy-approval-link.md)"
-          payload="$(jq -n --arg body "$body" '{body: $body}')"
-          comment_id="$(
-            forgejo_comment_list "${{ github.repository }}" "${MERGED_PR_NUMBER}" | jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-merged-deploy-comment -->")))][0].id // ""'
-          )"
-          if [ -n "$comment_id" ]; then
-            forgejo_comment_edit "${{ github.repository }}" "$comment_id" "$(jq -r .body <<< "$payload")"
-          else
-            forgejo_comment_add "${{ github.repository }}" "${MERGED_PR_NUMBER}" "$(jq -r .body <<< "$payload")"
-          fi
-
-      - name: Create or update deployment approval issue
-        if: steps.guard.outputs.should_run == 'true'
-        env:
-          ISSUE_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
-          DEPLOYMENT_NAME: ${{ needs.resolve-merged-deployment.outputs.deployment_name }}
-          DEPLOYMENT_URL: ${{ needs.resolve-merged-deployment.outputs.deployment_url }}
-          MERGED_PR_NUMBER: ${{ github.event.pull_request.number }}
-          MERGED_PR_URL: ${{ github.event.pull_request.html_url }}
-          APPROVAL_RUN_URL: ${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
-          APPROVAL_REVIEW_URL: ${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
-        run: |
-          set -euo pipefail
-          marker="<!-- open-chat-merged-deploy-approval-issue run:${GITHUB_RUN_ID} -->"
-          title="[Deploy approval] ${DEPLOYMENT_NAME} from merged PR #${MERGED_PR_NUMBER}"
-          body="$(cat <<EOF
-          ${marker}
-
-          Deployment approval required for **${DEPLOYMENT_NAME}**.
-
-          - Approval page: ${APPROVAL_REVIEW_URL}
-          - Workflow run: ${APPROVAL_RUN_URL}
-          - Source PR: #${MERGED_PR_NUMBER} (${MERGED_PR_URL})
-          - Deployment URL: ${DEPLOYMENT_URL}
-
-          This issue is closed automatically after approval or cancellation.
-          EOF
-          )"
-          payload="$(jq -n --arg title "$title" --arg body "$body" '{title: $title, body: $body}')"
-
-          issue_id="$({
-            curl -fsSL \
-              -H "Authorization: Bearer ${ISSUE_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues?state=open&per_page=100" \
-              | jq -r --arg marker "$marker" '[.[] | select(.pull_request | not) | select((.body // "") | contains($marker))][0].number // ""'
-          })"
-
-          if [ -n "$issue_id" ]; then
-            curl -fsSL -X PATCH \
-              -H "Authorization: Bearer ${ISSUE_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${issue_id}" \
-              -d "$payload" >/dev/null
-            echo "Updated deployment approval issue #${issue_id}."
-          else
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${ISSUE_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues" \
-              -d "$payload" >/dev/null
-            echo "Created deployment approval issue."
-          fi
-
   dispatch-merged-deployment:
     name: Dispatch Merged Deployment
     runs-on: ubuntu-latest
-    needs: [resolve-merged-deployment, post-merged-deploy-approval-link, cancel-superseded-merged-deployment]
+    needs: [resolve-merged-deployment, cancel-superseded-merged-deployment]
     # ci#1173: merge-event only. A `main` push is a state-of-main driver for
-    # `msgmate-io-ci` alone (`dispatch-merged-ci-deployment`); it must not
+    # the CI environment alone (`dispatch-merged-ci-deployment`); it must not
     # dispatch the staging/production deploy, and its concurrency group key
     # reads `github.event.pull_request.base.ref`, which is empty on a push.
     # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
     # (it fails the job with "'runs-on' key not defined"). Gate on results here;
     # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() && github.event_name == 'pull_request' && (needs.post-merged-deploy-approval-link.result == 'success' || needs.post-merged-deploy-approval-link.result == 'skipped')
+      always() && github.event_name == 'pull_request'
     concurrency:
       group: merged-deploy-dispatch-${{ github.event.pull_request.base.ref }}
       cancel-in-progress: true
     environment:
-      name: ${{ needs.resolve-merged-deployment.outputs.deployment_name }}
+      name: deploy-merged
     env:
       SERVER_URL: ${{ github.server_url }}
       CI_DISPATCH_TOKEN: ${{ secrets.PRIVATE_CI_DISPATCH_TOKEN }}
@@ -6174,37 +5896,6 @@ jobs:
             curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
-      - name: Cancel superseded CI deployment runs for this branch
-        if: steps.guard.outputs.should_run == 'true'
-        env:
-          CI_REPO: ${{ needs.resolve-merged-deployment.outputs.ci_repository }}
-          DEPLOYMENT_NAME: ${{ needs.resolve-merged-deployment.outputs.deployment_name }}
-        run: |
-          set -euo pipefail
-          for status in in_progress queued; do
-            runs_json="$(curl -fsSL \
-              -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${CI_REPO}/actions/workflows/test-api-deploy.yaml/runs?status=${status}&per_page=30")"
-            jq -r --arg deployment "$DEPLOYMENT_NAME" --arg dispatch_id "$DISPATCH_RUN_ID" \
-              '.workflow_runs[]
-              | select((.title // .display_title // .name // "") | startswith("Deploy " + $deployment))
-              | select((.title // .display_title // .name // "") | contains("PR#") | not)
-              | select((.title // .display_title // .name // "") | endswith($dispatch_id) | not)
-              | .id' <<< "$runs_json" | while read -r run_id; do
-              if [ -n "$run_id" ]; then
-                echo "Cancelling superseded CI deployment run ${run_id} (${status})."
-                curl -fsSL -X POST \
-                  -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-                  -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-                  -H "X-GitHub-Api-Version: 2022-11-28" \
-                  "${{ github.server_url }}/api/v1/repos/${CI_REPO}/actions/runs/${run_id}/cancel" \
-                  >/dev/null || true
-              fi
-            done
-          done
-
       - name: Reuse the PR-built image (skip the production rebuild)
         if: steps.guard.outputs.should_run == 'true'
         id: built_image
@@ -6236,7 +5927,7 @@ jobs:
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \
-              --arg deploymentName "${{ needs.resolve-merged-deployment.outputs.deployment_name }}" \
+              --arg mergeTarget "${{ needs.resolve-merged-deployment.outputs.merge_target }}" \
               --arg targetRef "${{ needs.resolve-merged-deployment.outputs.target_ref }}" \
               --arg imageUrl "${{ steps.built_image.outputs.image_url }}" \
               --arg sourceRepository "${{ github.repository }}" \
@@ -6245,11 +5936,11 @@ jobs:
               '{
                 ref: $ref,
                 inputs: {
-                  DEPLOYMENT_NAME: $deploymentName,
+                  TRIGGER: "merged",
+                  BASE_REF: $mergeTarget,
                   TARGET_REF: $targetRef,
                   BUILT_IMAGE_URL: $imageUrl,
                   SOURCE_REPOSITORY: $sourceRepository,
-                  SOURCE_PR_NUMBER: "",
                   BOT_USER: $botUser,
                   DISPATCH_RUN_ID: $dispatchRunId
                 }
@@ -6257,7 +5948,7 @@ jobs:
           )"
           echo "Dispatching CI deploy with run id suffix: ${DISPATCH_RUN_ID}"
           status_code="204"
-          forgejo_dispatch_payload "${{ needs.resolve-merged-deployment.outputs.ci_repository }}" "test-api-deploy.yaml" "$payload" 2>/tmp/merged_ci_deploy_dispatch.json || status_code="000"
+          forgejo_dispatch_payload "${{ needs.resolve-merged-deployment.outputs.ci_repository }}" "deploy-trigger.yaml" "$payload" 2>/tmp/merged_ci_deploy_dispatch.json || status_code="000"
           if [ "$status_code" != "204" ]; then
             echo "::error::Failed to dispatch merged CI deploy workflow (status $status_code)."
             cat /tmp/merged_ci_deploy_dispatch.json || true
@@ -6463,10 +6154,9 @@ jobs:
       - name: Wait for dispatched CI deployment workflow
         if: steps.guard.outputs.should_run == 'true'
         id: wait_ci_deploy
-        timeout-minutes: 30
+        timeout-minutes: 70
         env:
-          DEPLOYMENT_NAME: ${{ needs.resolve-merged-deployment.outputs.deployment_name }}
-          CI_WAIT_MAX_SECONDS: "1500"
+          CI_WAIT_MAX_SECONDS: "3600"
         run: |
           set -euo pipefail
           source development/scripts/forgejo-api.sh
@@ -6485,7 +6175,6 @@ jobs:
           ci_repo="${{ needs.resolve-merged-deployment.outputs.ci_repository }}"
           run_id=""
           run_url=""
-          expected_title_prefix="Deploy ${DEPLOYMENT_NAME}"
           # Accept a run of the expected deployment title created at/after the
           # dispatch (5 min slack) in addition to an exact DISPATCH_RUN_ID match,
           # so a run-name template mismatch cannot cause a 25-minute spin, and fail
@@ -6520,7 +6209,7 @@ jobs:
             # Forgejo exposes run listings at /actions/runs and filters with
             # workflow_id; the GitHub-shaped /actions/workflows/<id>/runs path
             # returns 404 and used to burn the whole wait window (ci#829 class).
-            if ! runs_json="$(github_api_get "${{ github.server_url }}/api/v1/repos/${ci_repo}/actions/runs?workflow_id=test-api-deploy.yaml&limit=30")"; then
+            if ! runs_json="$(github_api_get "${{ github.server_url }}/api/v1/repos/${ci_repo}/actions/runs?workflow_id=deploy-trigger.yaml&limit=30")"; then
               echo "Attempt ${attempt}: Forgejo API request failed; retrying."
               interruptible_sleep "$poll_interval"
               continue
@@ -6532,29 +6221,17 @@ jobs:
             # `created` rather than `created_at`. Match the deployment name and
             # dispatch id from the payload, keeping title/head fallbacks for
             # GitHub.
-            run_line="$(jq -r --arg dispatch_id "$DISPATCH_RUN_ID" --arg deployment "$DEPLOYMENT_NAME" --argjson since "$match_since" '
+            run_line="$(jq -r --arg dispatch_id "$DISPATCH_RUN_ID" --argjson since "$match_since" '
               def payload_inputs: ((.event_payload // "{}") | try fromjson catch {}) | .inputs // {};
               def title: (.title // .display_title // .name // "");
-              def created_at: (.created // .created_at // "");
-              def deployment_ok:
-                ((payload_inputs.DEPLOYMENT_NAME // "") == $deployment)
-                or ((title) | startswith("Deploy " + $deployment));
+              def ref: (.prettyref // .head_branch // "");
+              def sha: (.commit_sha // .head_sha // "");
+              def verdict: (.conclusion // .status // "");
               def dispatch_ok:
                 ((payload_inputs.DISPATCH_RUN_ID // "") == $dispatch_id)
                 or ((title) | endswith($dispatch_id));
-              def candidates:
-                (( [
-                    .workflow_runs[]?
-                    | select(deployment_ok)
-                    | select(dispatch_ok)
-                  ]
-                  + [
-                    .workflow_runs[]?
-                    | select(deployment_ok)
-                    | select(((created_at) | try fromdateiso8601 catch 0) >= $since)
-                  ] ) | unique_by(.id));
-              ((candidates | max_by(.id)) // null)
-              | if . == null then "" else [.id, .status, .html_url, (title), (.conclusion // "")] | @tsv end
+              (([.workflow_runs[]? | select(dispatch_ok)] | unique_by(.id) | max_by(.id)) // null)
+              | if . == null then "" else [.id, .status, .html_url, (ref), (sha), (verdict)] | @tsv end
             ' <<< "$runs_json")"
 
             if [ -z "$run_line" ]; then
@@ -6576,7 +6253,7 @@ jobs:
               fi
               if [ -z "$first_miss_at" ]; then
                 first_miss_at="$(date +%s)"
-                echo "Recent CI workflow titles (for diagnosis):"
+                echo "Recent deploy-trigger run titles (for diagnosis):"
                 jq -r '.workflow_runs[:8][] | "- \(.title // .display_title // .name // "unknown")"' <<< "$runs_json"
               fi
               miss_seconds=$(( $(date +%s) - first_miss_at ))
@@ -6742,14 +6419,6 @@ jobs:
           fi
           jq --version
 
-      - name: Cancel superseded CI deployment runs for this branch
-        if: steps.guard.outputs.run == 'true'
-        run: |
-          # Forgejo's public API exposes no run-cancel endpoint. The CI repo's
-          # per-deployment concurrency group supersedes stale deploys, so this
-          # is a no-op on Forgejo (the GitHub workflow keeps the cancel path).
-          echo "::notice::Forgejo has no run-cancel API; relying on the CI repository concurrency group to supersede stale deploys."
-
       - name: Dispatch deployment workflow in CI repository
         if: steps.guard.outputs.run == 'true'
         run: |
@@ -6758,7 +6427,6 @@ jobs:
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \
-              --arg deploymentName "${{ env.DEPLOYMENT_CI }}" \
               --arg targetRef "${{ steps.guard.outputs.target_ref }}" \
               --arg sourceRepository "${{ github.repository }}" \
               --arg botUser "$DEPLOY_BOT_USER" \
@@ -6766,10 +6434,11 @@ jobs:
               '{
                 ref: $ref,
                 inputs: {
-                  DEPLOYMENT_NAME: $deploymentName,
+                  TRIGGER: "ci",
+                  BASE_REF: "main",
                   TARGET_REF: $targetRef,
+                  BUILT_IMAGE_URL: "",
                   SOURCE_REPOSITORY: $sourceRepository,
-                  SOURCE_PR_NUMBER: "",
                   BOT_USER: $botUser,
                   DISPATCH_RUN_ID: $dispatchRunId
                 }
@@ -6777,7 +6446,7 @@ jobs:
           )"
           echo "Dispatching CI deploy with run id suffix: ${DISPATCH_RUN_ID}"
           status_code="204"
-          forgejo_dispatch_payload "${{ needs.resolve-merged-deployment.outputs.ci_repository }}" "test-api-deploy.yaml" "$payload" 2>/tmp/merged_ci_deploy_dispatch.json || status_code="000"
+          forgejo_dispatch_payload "${{ needs.resolve-merged-deployment.outputs.ci_repository }}" "deploy-trigger.yaml" "$payload" 2>/tmp/merged_ci_deploy_dispatch.json || status_code="000"
           if [ "$status_code" != "204" ]; then
             echo "::error::Failed to dispatch merged CI deploy workflow (status $status_code)."
             cat /tmp/merged_ci_deploy_dispatch.json || true
@@ -6791,107 +6460,7 @@ jobs:
           # its own status. Forgejo's runner terminates this job's long poll with
           # "context canceled" (and then fails the job while collecting the step
           # summary), so do not hold the merged run open on a poll.
-          echo "::notice::Dispatched the CI deployment for ${DEPLOYMENT_CI}; follow its status at ${GITHUB_SERVER_URL}/${CI_REPO}/actions?workflow=test-api-deploy.yaml."
-
-  close-merged-deploy-approval-issue:
-    name: Close Merged Deploy Approval Issue
-    runs-on: ubuntu-latest
-    needs: [resolve-merged-deployment, post-merged-deploy-approval-link, dispatch-merged-deployment]
-    # ci#1173: merge-event only - it closes the approval issue opened by
-    # `post-merged-deploy-approval-link`, which does not run on a push.
-    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
-    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
-    # the output test runs in the `Evaluate job guard` step below.
-    if: |
-      always() && github.event_name == 'pull_request' && (needs.post-merged-deploy-approval-link.result == 'success' || needs.post-merged-deploy-approval-link.result == 'skipped')
-    env:
-      ISSUE_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
-      DISPATCH_RESULT: ${{ needs.dispatch-merged-deployment.result }}
-    steps:
-      - name: Checkout source repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-      - name: Evaluate job guard
-        id: guard
-        run: |
-          set -euo pipefail
-          if [ "${{ needs.resolve-merged-deployment.outputs.should_deploy == 'true' }}" = "true" ]; then
-            echo "should_run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "guard not satisfied; remaining steps are skipped"
-          fi
-      - name: Install CI prerequisites
-        if: steps.guard.outputs.should_run == 'true'
-        run: |
-          set -euo pipefail
-          missing=()
-          command -v jq >/dev/null 2>&1 || missing+=(jq)
-          python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
-          python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
-          if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
-          fi
-          if ! command -v docker >/dev/null 2>&1; then
-            curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
-            tar -xzf /tmp/docker-static.tgz -C /tmp
-            install -m 0755 /tmp/docker/docker /usr/local/bin/docker
-          fi
-          if [ ! -x /usr/local/lib/docker/cli-plugins/docker-buildx ]; then
-            mkdir -p /usr/local/lib/docker/cli-plugins
-            curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v0.30.1/buildx-v0.30.1.linux-amd64
-            chmod +x /usr/local/lib/docker/cli-plugins/docker-buildx
-          fi
-          if [ ! -x /usr/local/lib/docker/cli-plugins/docker-compose ]; then
-            mkdir -p /usr/local/lib/docker/cli-plugins
-            curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64
-            chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
-          fi
-      - name: Close deployment approval issue for this run
-        if: steps.guard.outputs.should_run == 'true'
-        run: |
-          set -euo pipefail
-          source development/scripts/forgejo-api.sh
-          marker="<!-- open-chat-merged-deploy-approval-issue run:${GITHUB_RUN_ID} -->"
-
-          issue_number="$({
-            curl -fsSL \
-              -H "Authorization: Bearer ${ISSUE_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues?state=open&per_page=100" \
-              | jq -r --arg marker "$marker" '[.[] | select(.pull_request | not) | select((.body // "") | contains($marker))][0].number // ""'
-          })"
-
-          if [ -z "$issue_number" ]; then
-            echo "No open deployment approval issue found for this run."
-            exit 0
-          fi
-
-          case "$DISPATCH_RESULT" in
-            success)
-              closing_note="Deployment approval completed and dispatch finished successfully."
-              ;;
-            cancelled)
-              closing_note="Deployment approval was cancelled or rejected; closing this request issue."
-              ;;
-            *)
-              closing_note="Deployment request is no longer pending (result: ${DISPATCH_RESULT}); closing this issue."
-              ;;
-          esac
-
-          forgejo_comment_add "${{ github.repository }}" "${issue_number}" "$(jq -r .body <<< "$payload")"
-
-          curl -fsSL -X PATCH \
-            -H "Authorization: Bearer ${ISSUE_TOKEN}" \
-            -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${issue_number}" \
-            -d '{"state":"closed"}' >/dev/null
-
-          echo "Closed deployment approval issue #${issue_number}."
+          echo "::notice::Dispatched the ci deploy trigger; follow its status at ${GITHUB_SERVER_URL}/${CI_REPO}/actions?workflow=deploy-trigger.yaml."
 
   close-linked-ci-issues:
     name: Close linked open-chat-go-ci issues
