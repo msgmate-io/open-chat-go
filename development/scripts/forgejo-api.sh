@@ -152,8 +152,9 @@ forgejo_comment_edit() {
     forgejo_comment_add "$1" "$issue" "$3" >/dev/null
     return 0
   fi
-  cat /tmp/forgejo-comment-edit.err >&2 || true
-  return 1
+  # Last resort: never fail a run over a cosmetic comment update.
+  echo "::warning::could not edit comment $2 and could not resolve its issue; leaving it unchanged" >&2
+  return 0
 }
 
 # forgejo_comment_add REPO INDEX BODY -> comment id
