@@ -649,6 +649,7 @@ jobs:
           if ! printf '%s' "$PR_SLUG" | grep -q '[a-z0-9]$'; then
             PR_SLUG="${PR_SLUG}p"
           fi
+          UNIQUE_SUFFIX=""
           if [ -n "$PR_NUMBER" ]; then
             UNIQUE_SUFFIX="pr-${PR_NUMBER}"
             MAX_SLUG_LENGTH=$((63 - ${#UNIQUE_SUFFIX} - 1))
