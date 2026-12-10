@@ -4499,6 +4499,7 @@ jobs:
               def matches_pr:
                 if $pr != "" then
                   ((payload_inputs.SOURCE_PR_NUMBER // "") == $pr)
+                  or ((payload_inputs.PR_NUMBER // "") == $pr)
                   or ((title) | contains("PR#" + $pr))
                 else true
                 end;
