@@ -3082,7 +3082,10 @@ jobs:
           STATUS_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
-          PRIVATE_STATUS_WAIT_SECONDS: "5400"
+          # The private suite builds its own full-profile image and then runs
+          # the whole private set (the public suite is core-only), so give it a
+          # realistic budget instead of a bare 90 minutes.
+          PRIVATE_STATUS_WAIT_SECONDS: "10800"
         run: |
           set -euo pipefail
           if ! grep -qE '^sandbox-test(:.*)?$' "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
