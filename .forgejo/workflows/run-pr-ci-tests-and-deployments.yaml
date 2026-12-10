@@ -2606,7 +2606,7 @@ jobs:
               --arg sourceSha "$SOURCE_SHA" \
               --arg botUser "$BOT_USER" \
               --arg lwRef "$LW_REF" \
-              --argjson sandbox "$SANDBOX_ENABLED" \
+              --arg sandbox "$SANDBOX_ENABLED" \
               '{
                 ref: $ref,
                 inputs: {
