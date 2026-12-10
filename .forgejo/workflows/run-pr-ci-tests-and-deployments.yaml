@@ -382,7 +382,7 @@ jobs:
     # still needs this context job to publish `should_*` outputs, otherwise
     # every job that `needs` this one is cancelled by Forgejo ("context
     # canceled") and the promotion/deploy jobs never get a chance to run.
-    if: (github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '' && github.event.inputs.DRY_RUN != 'true') || (github.event_name == 'pull_request' && github.event.action != 'closed') || (github.event_name == 'push' && (github.ref_name == 'dev' || github.ref_name == 'main'))
+    if: (github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '' && github.event.inputs.DRY_RUN != 'true') || (github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.state == 'open') || (github.event_name == 'push' && (github.ref_name == 'dev' || github.ref_name == 'main'))
 
     outputs:
       ci_repository: ${{ steps.context.outputs.ci_repository }}
