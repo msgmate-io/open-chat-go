@@ -322,5 +322,10 @@ allowed.
 
 Integration `env`/`integrations` keys map to the runtime environment variables
 declared by each integration; use the integration README for the exact names.
-See [Self-hosting](/docs#self-hosting) for deployment guidance and the
-environment variables read by model providers.
+
+Model providers are registered through the same config file: the `providers:`
+block declares a backend up front (`base_url`, `api_key_env` or an inline
+`api_key`, plus capability flags), and any `<NAME>_API_KEY` variable in `env:`
+registers a provider `<name>` without touching the code. See
+[Self-hosting](/docs#self-hosting) for deployment guidance, the `providers:`
+block and the environment variables read by model providers.
