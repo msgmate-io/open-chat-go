@@ -134,7 +134,7 @@ permissions:
 jobs:
   discover:
     name: Discover Sandbox Tests
-    runs-on: ubuntu-latest
+    runs-on: sandbox-host
     # ci#1207: the caller only requests this suite for the explicit
     # `sandbox-test` label. A disabled call must not enumerate (and therefore
     # run) every public sandbox test on an ordinary `test`-labelled pr.
@@ -233,19 +233,19 @@ jobs:
             tests_json="[]"
           fi
           if [ "$tests_json" = "[]" ]; then
-            if [ -z "$requested" ]; then
-              # Defensive: never silently run nothing when no filter was asked.
-              tests_json="[\"basic_smoke\"]"
-            else
-              echo "::warning::No sandbox tests match tags '${REQUESTED_TAGS}'."
-            fi
+            # Every test that needs the full integration closure is tagged
+            # `private` and runs in the private CI repository, so "no public
+            # test matched" is a normal outcome for this core-only suite - it
+            # must stay empty rather than fall back to an ssh-backed test the
+            # core image cannot run.
+            echo "::warning::No public (core-profile) sandbox tests match tags '${REQUESTED_TAGS:-<all>}'; the full-profile suite runs in the private CI repository."
           fi
           echo "tests=$tests_json" >> "$GITHUB_OUTPUT"
           echo "Discovered sandbox tests: $tests_json (requested tags: '${REQUESTED_TAGS:-<all>}')"
 
   backend-image:
     name: Resolve Backend Image
-    runs-on: ubuntu-latest
+    runs-on: sandbox-host
     if: ${{ inputs.enabled }}
     outputs:
       image_url: ${{ steps.resolve.outputs.image_url }}
@@ -295,8 +295,7 @@ jobs:
           # ci#1207: same Forgejo rewrite as the sandbox-image-ensure job; the
           # `full-ci` sync clones open-chat-go-ci from git.msgmate.io and needs
           # the token, not just the GitHub rewrite.
-          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
-          git config --global url."https://x-access-token:${{ secrets.BOT_TOKEN || github.token }}@github.com/".insteadOf "https://github.com/"
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile full-ci
 
@@ -337,7 +336,7 @@ jobs:
 
   sandbox-image-ensure:
     name: Ensure Sandbox Image
-    runs-on: ubuntu-latest
+    runs-on: sandbox-host
     if: ${{ inputs.enabled }}
     outputs:
       image_url: ${{ steps.image.outputs.image_url }}
@@ -391,8 +390,7 @@ jobs:
           # Install the Forgejo rewrite too, using the same token the full-suite
           # job already uses (see `Materialize full integrations` in
           # run-pr-ci-tests-and-deployments.yaml).
-          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
-          git config --global url."https://x-access-token:${{ secrets.BOT_TOKEN || github.token }}@github.com/".insteadOf "https://github.com/"
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile full-ci
 
@@ -469,7 +467,7 @@ jobs:
 
   run-tests:
     name: Sandbox Test ${{ matrix.test }}
-    runs-on: ubuntu-latest
+    runs-on: sandbox-host
     # Hard cap for the whole matrix job. The LLM interaction is capped via
     # SANDBOX_INTERACTION_TIMEOUT; tests may override per-test via config.json
     # "interaction_timeout". The whole test (all attempts) is capped via
@@ -498,7 +496,7 @@ jobs:
       # Scratch dir on host so the bot's own git clone can never land inside a
       # tracked checkout (avoids the accidental-submodule footgun).
       SANDBOX_WORKSPACE_HOST_PATH: ${{ github.workspace }}/.sandbox-scratch
-      SANDBOX_RESULTS_DIR: ${{ github.workspace }}/.sandbox-results
+      SANDBOX_RESULTS_DIR: ${{ github.workspace }}/sandbox-results
       SANDBOX_INTERACTION_TIMEOUT: ${{ inputs.sandbox_interaction_timeout }}
       SANDBOX_TEST_TIMEOUT: ${{ inputs.sandbox_test_timeout }}
       # Model/provider pin for the opencode runtime. Only the openrouter API
@@ -579,8 +577,7 @@ jobs:
           set -euo pipefail
           # ci#1207: the `full-ci` sync clones open-chat-go-ci from git.msgmate.io;
           # the GitHub-only rewrite leaves that clone unauthenticated -> 403.
-          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
-          git config --global url."https://x-access-token:${{ secrets.BOT_TOKEN || github.token }}@github.com/".insteadOf "https://github.com/"
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile full-ci
 
@@ -745,23 +742,23 @@ jobs:
         with:
           name: sandbox-result-${{ matrix.test }}
           path: |
-            ${{ github.workspace }}/.sandbox-results/${{ matrix.test }}.tsv
-            ${{ github.workspace }}/.sandbox-results/${{ matrix.test }}.out
-            ${{ github.workspace }}/.sandbox-results/*.last_bot.json
-            ${{ github.workspace }}/.sandbox-results/*.provider_account_failure
-            ${{ github.workspace }}/.sandbox-results/*.provider_unreachable
-            ${{ github.workspace }}/.sandbox-results/*.empty_reply_failure
-            ${{ github.workspace }}/.sandbox-results/*.turn_stall
-            ${{ github.workspace }}/.sandbox-results/${{ matrix.test }}.backend-logs.txt
-            ${{ github.workspace }}/.sandbox-results/basic_smoke.probe.out
-            ${{ github.workspace }}/.sandbox-results/*.run_config.json
-            ${{ github.workspace }}/.sandbox-results/*.interaction.json
+            ${{ github.workspace }}/sandbox-results/${{ matrix.test }}.tsv
+            ${{ github.workspace }}/sandbox-results/${{ matrix.test }}.out
+            ${{ github.workspace }}/sandbox-results/*.last_bot.json
+            ${{ github.workspace }}/sandbox-results/*.provider_account_failure
+            ${{ github.workspace }}/sandbox-results/*.provider_unreachable
+            ${{ github.workspace }}/sandbox-results/*.empty_reply_failure
+            ${{ github.workspace }}/sandbox-results/*.turn_stall
+            ${{ github.workspace }}/sandbox-results/${{ matrix.test }}.backend-logs.txt
+            ${{ github.workspace }}/sandbox-results/basic_smoke.probe.out
+            ${{ github.workspace }}/sandbox-results/*.run_config.json
+            ${{ github.workspace }}/sandbox-results/*.interaction.json
           include-hidden-files: true
           if-no-files-found: warn
 
   summary:
     name: Post Sandbox Benchmark Summary
-    runs-on: ubuntu-latest
+    runs-on: sandbox-host
     needs: [run-tests, discover]
     if: ${{ always() && inputs.enabled && inputs.post_results && needs.run-tests.result != 'skipped' }}
     env:
@@ -773,6 +770,11 @@ jobs:
       PR_NUMBER: ${{ inputs.pr_number }}
       ISSUE_NUMBER: ${{ inputs.issue_number }}
     steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
@@ -802,7 +804,7 @@ jobs:
       - name: Download sandbox test results
         uses: actions/download-artifact@v3
         with:
-          path: ${{ github.workspace }}/.sandbox-results
+          path: ${{ github.workspace }}/sandbox-results
           pattern: sandbox-result-*
 
       - name: Build and post summary table
@@ -810,7 +812,8 @@ jobs:
           RENDERER_BASE: ${{ vars.INTERACTION_RENDERER_BASE || 'https://stage.msgmate.io' }}
         run: |
           set -euo pipefail
-          results_dir="${{ github.workspace }}/.sandbox-results"
+          source development/scripts/forgejo-api.sh
+          results_dir="${{ github.workspace }}/sandbox-results"
 
           header="| Test | Status | Model | Runtime | Interaction | Notes |"
           sep="|---|---|---|---|---|---|"
@@ -972,32 +975,14 @@ jobs:
           fi
 
           payload="$(jq -n --arg body "$body" '{body: $body}')"
-          comments_json="$({
-            curl -fsSL \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${SOURCE_REPO}/issues/${target_number}/comments"
-          })"
+          comments_json="$(forgejo_comment_list "${SOURCE_REPO}" "${target_number}")"
           comment_id="$(jq -r --arg bot "$BOT_USER" '[.[] | select(.user.login == $bot and (.body | contains("<!-- open-chat-sandbox-benchmark-summary -->")))][0].id // ""' <<< "$comments_json")"
 
           # The report is already in the step summary. A comment API hiccup
           # must not fail the sandbox gate and block a deployment; warn and
           # keep the job green.
           if [ -n "$comment_id" ]; then
-            curl -fsSL -X PATCH \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${SOURCE_REPO}/issues/comments/${comment_id}" \
-              -d "$payload" || echo "::warning::Could not update the sandbox summary comment on ${SOURCE_REPO}#${target_number}; the step summary still has the report."
+            forgejo_comment_edit "${SOURCE_REPO}" "$comment_id" "$(jq -r .body <<< "$payload")" || echo "::warning::Could not update the sandbox summary comment on ${SOURCE_REPO}#${target_number}; the step summary still has the report."
           else
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${SOURCE_REPO}/issues/${target_number}/comments" \
-              -d "$payload" || echo "::warning::Could not create the sandbox summary comment on ${SOURCE_REPO}#${target_number}; the step summary still has the report."
+            forgejo_comment_add "${SOURCE_REPO}" "${target_number}" "$(jq -r .body <<< "$payload")" || echo "::warning::Could not create the sandbox summary comment on ${SOURCE_REPO}#${target_number}; the step summary still has the report."
           fi

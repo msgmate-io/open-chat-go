@@ -36,6 +36,11 @@ jobs:
     name: Dispatch private full build
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout source repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Install jq
         run: |
           set -euo pipefail
@@ -47,11 +52,12 @@ jobs:
 
       - name: Dispatch full build and release workflow
         env:
-          CI_DISPATCH_TOKEN: ${{ secrets.GITHUB_BOT_TOKEN || secrets.BOT_TOKEN || github.token }}
+          CI_DISPATCH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
           TARGET_REF: ${{ github.ref_name }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          source development/scripts/forgejo-api.sh
           if [ "${TARGET_REF}" = "production" ]; then
             RELEASE_KIND="production"
             PRERELEASE="false"
@@ -76,12 +82,7 @@ jobs:
                 }
               }'
           )"
-          if ! curl -fsSL -X POST \
-            -H "Authorization: token ${CI_DISPATCH_TOKEN}" \
-            -H "Accept: application/json" \
-             \
-            "${{ github.server_url }}/api/v1/repos/${CI_REPOSITORY}/actions/workflows/build-full-release.yaml/dispatches" \
-            -d "$payload"; then
+          if ! forgejo_dispatch_payload "${CI_REPOSITORY}" "build-full-release.yaml" "$payload"; then
             echo "::warning::Could not dispatch the full build (is build-full-release.yaml on ${CI_REF}?)."
             exit 0
           fi

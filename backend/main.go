@@ -36,6 +36,11 @@ type openChatConfig struct {
 	Env          map[string]interface{}            `json:"env"`
 	Integrations map[string]map[string]interface{} `json:"integrations"`
 	Bootstrap    *openChatBootstrapConfig          `json:"bootstrap,omitempty"`
+	// Providers registers custom model provider backends (ci#1208). Each entry
+	// maps a provider name to its endpoint/key. A registration overrides a
+	// built-in provider of the same name, so a deployment can also repoint e.g.
+	// `openai` at a self-hosted gateway.
+	Providers map[string]openChatProviderConfig `json:"providers,omitempty"`
 	// Secrets holds sealed values referenced from env/integrations via a
 	// `$tvault` marker (or a `tvault://<ref>` string). The block key is the
 	// block ref.
@@ -43,6 +48,37 @@ type openChatConfig struct {
 	// Anchors is consumed by authoring tools (YAML aliases); it is never
 	// used by the runtime and is ignored here.
 	Anchors map[string]interface{} `json:"anchors,omitempty"`
+}
+
+// openChatProviderConfig describes one custom provider registration in the
+// `providers:` block of the open-chat config file:
+//
+//	providers:
+//	  custom1:
+//	    api_key: $anchors.custom1_key
+//	    base_url: https://gateway.internal/v1
+//	  openai:
+//	    base_url: https://openai-gateway.internal/v1
+//	    requires_host: true
+//
+// Every field is optional: an omitted `api_key_env`/`api_host_env` is derived
+// from the provider name (`<NAME>_API_KEY` / `<NAME>_API_HOST`), exactly like a
+// provider discovered from the environment.
+type openChatProviderConfig struct {
+	// APIKey is an explicitly configured key. Treat it as a credential and
+	// prefer api_key_env / the environment.
+	APIKey string `json:"api_key,omitempty"`
+	// APIKeyEnv overrides the environment variable holding the key.
+	APIKeyEnv string `json:"api_key_env,omitempty"`
+	// BaseURL is the provider's default API base URL.
+	BaseURL string `json:"base_url,omitempty"`
+	// HostEnv / APIHostEnv name the environment variable that overrides the API
+	// host. `api_host_env` is the canonical spelling, `host_env` an alias.
+	APIHostEnv string `json:"api_host_env,omitempty"`
+	HostEnv    string `json:"host_env,omitempty"`
+	// RequiresHost marks providers without a usable default URL: an empty
+	// endpoint becomes an error instead of falling back to localai.
+	RequiresHost bool `json:"requires_host,omitempty"`
 }
 
 type openChatBootstrapConfig struct {
@@ -966,6 +1002,40 @@ func applyEnvUpdates(updates map[string]string, overrideEnv bool) error {
 	return nil
 }
 
+// toRuntimeCustomProviders converts the `providers:` block of the open-chat
+// config into the runtime representation the provider registry consumes
+// (ci#1208). Entries keep their declared name (normalized by the registry) and
+// inherit the environment-derived variable names when they do not name one
+// explicitly.
+func toRuntimeCustomProviders(in map[string]openChatProviderConfig) []runtimecfg.CustomProvider {
+	if len(in) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(in))
+	for name := range in {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	out := make([]runtimecfg.CustomProvider, 0, len(names))
+	for _, name := range names {
+		entry := in[name]
+		hostEnv := strings.TrimSpace(entry.APIHostEnv)
+		if hostEnv == "" {
+			hostEnv = strings.TrimSpace(entry.HostEnv)
+		}
+		out = append(out, runtimecfg.CustomProvider{
+			Name:         name,
+			APIKey:       strings.TrimSpace(entry.APIKey),
+			APIKeyEnv:    strings.TrimSpace(entry.APIKeyEnv),
+			HostEnv:      hostEnv,
+			BaseURL:      strings.TrimSpace(entry.BaseURL),
+			RequiresHost: entry.RequiresHost,
+		})
+	}
+	return out
+}
+
 func applyOpenChatConfigBootstrap(args []string) error {
 	bootstrap := parseOpenChatConfigBootstrap(args)
 	raw, source, err := resolveConfigSource(bootstrap.Spec)
@@ -991,6 +1061,10 @@ func applyOpenChatConfigBootstrap(args []string) error {
 	if err := applyEnvUpdates(updates, bootstrap.OverrideEnv); err != nil {
 		return err
 	}
+	// Register the custom providers declared in the config file before anything
+	// reads a model configuration (ci#1208). The provider registry merges them
+	// ahead of the built-ins.
+	runtimecfg.SetCustomProviders(toRuntimeCustomProviders(cfg.Providers))
 	// Record the on-disk source so the admin settings API can persist changes
 	// back to it. Inline config documents are not persistable.
 	if trimmedSource := strings.TrimSpace(source); trimmedSource != "" && !strings.HasPrefix(trimmedSource, "inline") {
