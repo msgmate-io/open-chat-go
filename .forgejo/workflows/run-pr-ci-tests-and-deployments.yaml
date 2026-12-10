@@ -3087,52 +3087,26 @@ jobs:
       # without leaking any private result into this repository.
       - name: Require the private full-profile suite
         env:
-          STATUS_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          REPO: ${{ github.repository }}
-          # The private suite builds its own full-profile image and then runs
-          # the whole private set (the public suite is core-only), so give it a
-          # realistic budget instead of a bare 90 minutes.
-          PRIVATE_STATUS_WAIT_SECONDS: "10800"
-          PRIVATE_GO_STATUS_WAIT_SECONDS: "3600"
+          LABEL_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
         run: |
           set -euo pipefail
-          # Forks get no private status: the dispatch job deliberately skips
-          # them, and requiring one would deadlock the gate.
+          # Async private CI (ci#12xx): the private repository owns the
+          # full-profile Go and sandbox suites and marks the PR while it runs.
+          # This gate never waits - it reads the labels once. A pending run
+          # blocks the merge; its final label change re-triggers this workflow.
           if [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
-            echo "Fork PR: the private repository is not dispatched; skipping private gates."
+            echo "Fork PR: the private repository is not dispatched; skipping."
             exit 0
           fi
-          wait_for_status() {
-            context="$1"
-            budget="$2"
-            deadline=$(( $(date +%s) + budget ))
-            while :; do
-              statuses="$(curl -fsSL \
-                -H "Authorization: Bearer ${STATUS_TOKEN}" \
-                -H "Accept: application/json" \
-                "${GITHUB_SERVER_URL}/api/v1/repos/${REPO}/statuses/${HEAD_SHA}?limit=50" || echo '[]')"
-              state="$(jq -r --arg c "$context" '[.[] | select(.context == $c)][0].state // ""' <<< "$statuses" 2>/dev/null || true)"
-              case "$state" in
-                success) echo "Private status '${context}': success"; return 0 ;;
-                failure | error)
-                  echo "::error::The private suite reported '${context}'='${state}'; see the private results in the CI repository."
-                  return 1 ;;
-              esac
-              if [ "$(date +%s)" -ge "$deadline" ]; then
-                echo "::error::Timed out waiting for the private status '${context}' (state='${state:-missing}')."
-                return 1
-              fi
-              echo "Waiting for private status '${context}' (state='${state:-missing}')..."
-              sleep 30
-            done
-          }
-          wait_for_status "private-go-tests" "${PRIVATE_GO_STATUS_WAIT_SECONDS}"
-          if grep -qE '^sandbox-test(:.*)?$' "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
-            wait_for_status "private-sandbox-tests" "${PRIVATE_STATUS_WAIT_SECONDS}"
-          else
-            echo "No sandbox-test label: the heavy private sandbox suite was not requested; skipping."
+          if grep -qx 'ci-private-failed' "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
+            echo "::error::The private full-profile suite failed for this head; see the private results in the CI repository."
+            exit 1
           fi
+          if grep -qx 'ci-private-pending' "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
+            echo "::error::Private CI is still running asynchronously (ci-private-pending). This gate re-evaluates when the label clears."
+            exit 1
+          fi
+          echo "Private full-profile gate: no pending or failed private run."
 
       - name: Require a linked open-chat-go-ci leaf issue
         # ci#813: every feature/bugfix PR implements exactly one leaf issue in
