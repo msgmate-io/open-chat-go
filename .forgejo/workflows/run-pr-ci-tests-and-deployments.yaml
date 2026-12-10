@@ -672,6 +672,16 @@ jobs:
             && [ "$IS_SAME_REPO_PR" = "true" ]; then
             APPROVAL_ENVIRONMENT="deploy-ci"
           fi
+          # A ci-private-* label change (the async handshake) only needs to
+          # re-evaluate the merge gate: the suites for this commit already ran
+          # and the private workflow owns them. Skip re-running everything.
+          if { [ "${{ github.event.action }}" = "labeled" ] || [ "${{ github.event.action }}" = "unlabeled" ]; } \
+             && [[ "${{ github.event.label.name }}" == ci-private-* ]]; then
+            echo "Private-CI control label change: gate-only run."
+            SHOULD_TEST=""; SHOULD_DEPLOY=""; SHOULD_E2E_TEST=""; SHOULD_SANDBOX_TEST=""; SHOULD_SANDBOX_TAGS=""
+            SHOULD_BUILD=""; SHOULD_RELEASE_ANDROID=""; SHOULD_AI_TEST_MOCK=""; SHOULD_AI_TEST_REAL=""
+            SHOULD_TEST_CORE_ONLY=""; SHOULD_ANDROID_BUILD_TEST=""
+          fi
           echo "ci_repository=$CI_REPOSITORY" >> "$GITHUB_OUTPUT"
           echo "deploy_trigger=$DEPLOY_TRIGGER" >> "$GITHUB_OUTPUT"
           echo "approval_environment=$APPROVAL_ENVIRONMENT" >> "$GITHUB_OUTPUT"
