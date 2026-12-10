@@ -993,8 +993,9 @@ func runServer(ctx context.Context, c *cli.Command) error {
 	// per-provider list (ci#1208): every registered provider - built-in or one
 	// the deployment added through the open-chat config `providers:` block or
 	// through a `<NAME>_API_KEY` environment variable - contributes the names of
-	// its key/host variables here, so a custom provider's configuration reaches
-	// the runtime config exactly like a built-in one. Values only, never logged.
+	// its key/host variables here, so a custom provider's variables show up in
+	// the admin settings view exactly like a built-in provider's. Only names are
+	// declared; the values are marked sensitive, hence always rendered redacted.
 	for key, sensitive := range providerregistry.Default().EnvDeclarations() {
 		if _, exists := runtimeValues[key]; exists {
 			continue
