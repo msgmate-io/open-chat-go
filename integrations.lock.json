@@ -4,7 +4,7 @@
         "community_coder": {
             "repo": "https://git.msgmate.io/open-chat/open-chat-go-community-coder-integration",
             "ref": "main",
-            "commit": "214414621a97cfb1b803ea2fd14a112bf8acd10c",
+            "commit": "19568235a1f7b1f6180555552df38a0459bd1a28",
             "source": "git"
         },
         "go_client": {
