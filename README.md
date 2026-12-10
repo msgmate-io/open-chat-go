@@ -1,8 +1,8 @@
-> Development has moved to our self-hosted [`git.msgmate.io`](https://git.msgmate.io/open-chat/open-chat-go) — this is a mirror.
+> Development has moved to [`git.msgmate.io`](https://git.msgmate.io/open-chat/open-chat-go) — this is a mirror.
 
 ## Open Chat Go
 
-> 10th generation of Open Chat, written in Go. Without [federation](https://git.msgmate.io/open-chat/open-chat-go) for now; [would love to add it again though](https://blog.t1m.me/blog/designing-a-decentral-vpn-protocol-w-libp2p).
+> 17th Generation of Open Chat, written in Go. Without [federation](https://git.msgmate.io/open-chat/open-chat-go) for now; [would love to add it again though](https://blog.t1m.me/blog/designing-a-decentral-vpn-protocol-w-libp2p).
 
 The source of truth is the Forgejo repository
 [`open-chat/open-chat-go`](https://git.msgmate.io/open-chat/open-chat-go); the
