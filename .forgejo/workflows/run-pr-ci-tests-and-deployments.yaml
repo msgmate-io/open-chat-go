@@ -4450,7 +4450,10 @@ jobs:
           # the dispatch or never creates the run, the waiter must fail fast (and
           # print the dispatch response body) instead of burning the full
           # CI_WAIT_MAX_SECONDS / ~90 poll attempts. Overridable for debugging.
-          miss_fail_seconds="${CI_DISPATCH_GRACE_SECONDS:-60}"
+          # Forgejo can take ~1 minute to index a freshly dispatched run in the
+          # run listing; 60s produced false "dispatch dropped" failures while the
+          # deploy-trigger run existed. Keep a 5 minute dispatch grace.
+          miss_fail_seconds="${CI_DISPATCH_GRACE_SECONDS:-300}"
           poll_interval=15
           # Cover a full 12-25 minute deploy instead of the old ~5 minute bound,
           # which falsely failed while the dispatched deploy was still running.
