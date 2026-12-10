@@ -136,8 +136,24 @@ forgejo_comment_body() {
 }
 
 # forgejo_comment_edit REPO COMMENT_ID BODY
+# A marker comment written by a *different* identity (the runner's own
+# `forgejo-actions` author, or a bot account replaced by another token) cannot
+# be edited by the current token: Forgejo answers HTTP 403. That must never fail
+# a run - a stale progress comment is harmless - so post an equivalent comment
+# on the same issue instead (ci#1208).
 forgejo_comment_edit() {
-  forgejo_api_patch "repos/$1/issues/comments/$2" "$(jq -n --arg body "$3" '{body: $body}')" >/dev/null
+  if forgejo_api_patch "repos/$1/issues/comments/$2" "$(jq -n --arg body "$3" '{body: $body}')" >/dev/null 2>/tmp/forgejo-comment-edit.err; then
+    return 0
+  fi
+  local issue
+  issue="$(forgejo_api_get "repos/$1/issues/comments/$2" 2>/dev/null | jq -r '.issue.number // .issue_url // ""' | sed 's#.*/##' || true)"
+  if [ -n "$issue" ]; then
+    echo "::warning::could not edit comment $2 (another identity owns it); posting a new comment on #$issue instead" >&2
+    forgejo_comment_add "$1" "$issue" "$3" >/dev/null
+    return 0
+  fi
+  cat /tmp/forgejo-comment-edit.err >&2 || true
+  return 1
 }
 
 # forgejo_comment_add REPO INDEX BODY -> comment id
