@@ -1,6 +1,6 @@
 services:
   backend:
-    image: ${BACKEND_IMAGE:-ghcr.io/msgmate-io/open-chat-go:ci-image-not-set}
+    image: ${BACKEND_IMAGE:-git.msgmate.io/open-chat/open-chat-go:ci-image-not-set}
     depends_on:
       redis:
         condition: service_healthy

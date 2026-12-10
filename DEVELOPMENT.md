@@ -52,6 +52,18 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+#### Who verifies packages the core build cannot compile
+
+The core-only CI (`pr-ci.yaml`) has no credential for the private integration
+repositories, so a package that (transitively) imports a private
+`github.com/msgmate-io/*` module cannot be compiled there. The authoritative
+verifier for those packages is the forge `run-pr-ci-go-tests` job in
+`.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml` (integration profile
+`full`), which runs on the promotion PR and its re-runs. A core-only pass
+carries **no verdict** for such a package - neither green nor red - so read a
+core-only green as "the private-free subset compiled", not as coverage of the
+whole tree.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
@@ -232,7 +244,7 @@ clients and the build-tools). Private profiles materialize their own checkouts o
 demand during profile setup.
 
 ```bash
-git clone --recurse-submodules https://github.com/msgmate-io/open-chat-go.git
+git clone --recurse-submodules https://git.msgmate.io/open-chat/open-chat-go.git
 # existing clone:
 git submodule update --init --recursive
 ```
@@ -245,7 +257,7 @@ Additional profiles and private integrations are supplied by the deployment's
 private integration source and merged in by the profile setup step.
 
 The manager is the `openchat-integrations` CLI from
-[`open-chat-go-build-tools`](https://github.com/msgmate-io/open-chat-go-build-tools),
+[`open-chat-go-build-tools`](https://git.msgmate.io/open-chat/open-chat-go-build-tools),
 vendored at `development/build-tools` and installed into `.venv` on first use:
 
 ```bash

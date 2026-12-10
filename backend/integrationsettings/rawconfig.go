@@ -166,6 +166,10 @@ func RedactConfig(root map[string]interface{}, values map[string]runtimecfg.Valu
 		}
 	}
 
+	// Custom provider registrations may carry an inline API key; never hand it
+	// back through the settings API (ci#1208).
+	redactProviderAPIKeys(out)
+
 	return out
 }
 
@@ -214,6 +218,8 @@ func RestoreRedactedConfig(original, incoming map[string]interface{}, values map
 		}
 	}
 
+	restoreProviderAPIKeys(original, out)
+
 	return out
 }
 
@@ -225,13 +231,13 @@ func ValidateConfigDocument(root map[string]interface{}, defs []integrationinter
 
 	for key := range root {
 		switch key {
-		case "env", "integrations", "bootstrap", "anchors":
+		case "env", "integrations", "bootstrap", "anchors", "providers":
 		default:
-			errs = append(errs, fmt.Sprintf("unknown top-level key %q (allowed: env, integrations, bootstrap, anchors)", key))
+			errs = append(errs, fmt.Sprintf("unknown top-level key %q (allowed: env, integrations, bootstrap, anchors, providers)", key))
 		}
 	}
 
-	for _, section := range []string{"env", "integrations", "bootstrap"} {
+	for _, section := range []string{"env", "integrations", "bootstrap", "providers"} {
 		raw, ok := root[section]
 		if !ok || raw == nil {
 			continue
@@ -240,6 +246,8 @@ func ValidateConfigDocument(root map[string]interface{}, defs []integrationinter
 			errs = append(errs, fmt.Sprintf("%s must be a mapping", section))
 		}
 	}
+
+	errs = append(errs, validateProviderRegistrations(root)...)
 
 	byName := map[string]integrationinterface.Definition{}
 	for _, def := range defs {
@@ -394,4 +402,100 @@ func deepCopyValue(value interface{}) interface{} {
 	default:
 		return value
 	}
+}
+
+// providerRegistrationKeys lists the fields a `providers:` entry may set
+// (ci#1208). Keep in sync with openChatProviderConfig in backend/main.go.
+var providerRegistrationKeys = map[string]struct{}{
+	"api_key":       {},
+	"api_key_env":   {},
+	"api_host_env":  {},
+	"host_env":      {},
+	"base_url":      {},
+	"requires_host": {},
+}
+
+// providerRegistrations returns the `providers:` block of a config document.
+func providerRegistrations(root map[string]interface{}) map[string]interface{} {
+	providers, ok := root["providers"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	return providers
+}
+
+// redactProviderAPIKeys replaces every inline `providers.<name>.api_key` with
+// the redaction sentinel so the settings API never returns the credential.
+func redactProviderAPIKeys(root map[string]interface{}) {
+	for _, sectionRaw := range providerRegistrations(root) {
+		section, ok := sectionRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if _, exists := section["api_key"]; exists {
+			section["api_key"] = RedactedValue
+		}
+	}
+}
+
+// restoreProviderAPIKeys puts the original inline provider key back when the
+// incoming document still carries the redaction sentinel, and drops the field
+// when the original document had no key either.
+func restoreProviderAPIKeys(original, incoming map[string]interface{}) {
+	incomingProviders := providerRegistrations(incoming)
+	if incomingProviders == nil {
+		return
+	}
+	originalProviders := providerRegistrations(original)
+	for name, sectionRaw := range incomingProviders {
+		section, ok := sectionRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		value, exists := section["api_key"]
+		if !exists || value != RedactedValue {
+			continue
+		}
+		originalSection, _ := originalProviders[name].(map[string]interface{})
+		if originalValue, ok := originalSection["api_key"]; ok {
+			section["api_key"] = originalValue
+			continue
+		}
+		delete(section, "api_key")
+	}
+}
+
+// validateProviderRegistrations checks the shape of the `providers:` block:
+// each entry is a mapping of known fields to scalar values.
+func validateProviderRegistrations(root map[string]interface{}) []string {
+	providers, ok := root["providers"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	errs := []string{}
+	for name, sectionRaw := range providers {
+		if strings.TrimSpace(name) == "" {
+			errs = append(errs, "providers: provider name must not be empty")
+			continue
+		}
+		section, ok := sectionRaw.(map[string]interface{})
+		if !ok {
+			if sectionRaw != nil {
+				errs = append(errs, fmt.Sprintf("providers.%s must be a mapping", name))
+			}
+			continue
+		}
+		for key, value := range section {
+			if _, known := providerRegistrationKeys[strings.ToLower(strings.TrimSpace(key))]; !known {
+				errs = append(errs, fmt.Sprintf("providers.%s.%s: unknown provider field", name, key))
+				continue
+			}
+			switch value.(type) {
+			case nil, string, bool:
+			default:
+				errs = append(errs, fmt.Sprintf("providers.%s.%s must be a string or boolean", name, key))
+			}
+		}
+	}
+	return errs
 }
