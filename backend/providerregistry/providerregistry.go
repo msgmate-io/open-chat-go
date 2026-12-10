@@ -218,6 +218,35 @@ func (r *Registry) CustomProviders() []Provider {
 	return out
 }
 
+// EnvDeclarations returns the environment variables read by the registered
+// providers, mapped to whether their value is sensitive. It is the single
+// source of truth for the provider variables a deployment may set, so the server
+// declares them from the registry instead of a hard-coded per-provider list
+// (ci#1208): registering a provider - through `providers:` in open-chat.yaml or
+// through `<NAME>_API_KEY` in the environment - is enough for its variables to be
+// declared. Only variable *names* are returned; values are never read here.
+func (r *Registry) EnvDeclarations() map[string]bool {
+	r.ensureEnvDiscovery()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := map[string]bool{}
+	for _, provider := range r.providers {
+		// The host override is accepted under two spellings (see hostOverride),
+		// so both are declared and both are sensitive.
+		keys := []string{provider.APIKeyEnv, provider.HostEnv, hostEnvForURL(provider.Name)}
+		for _, key := range keys {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			// Provider credentials (key and host) are sensitive: render them
+			// redacted in the admin settings view.
+			out[key] = true
+		}
+	}
+	return out
+}
+
 // APIKeyEnv returns the environment variable that carries the provider API key
 // and whether the provider is registered at all.
 func (r *Registry) APIKeyEnv(name string) (string, bool) {

@@ -413,6 +413,46 @@ func TestProviderRenderingNeverLeaksCustomSecrets(t *testing.T) {
 	}
 }
 
+func TestEnvDeclarationsCoverBuiltinAndCustomProviders(t *testing.T) {
+	resetRuntimeConfig(t)
+	registry := newTestRegistry(t, []string{"CUSTOM1_API_KEY=custom-one-key"})
+	runtimecfg.SetCustomProviders([]runtimecfg.CustomProvider{{
+		Name:      "gateway",
+		APIKeyEnv: "GATEWAY_TOKEN",
+		HostEnv:   "GATEWAY_HOST",
+	}})
+
+	declarations := registry.EnvDeclarations()
+	// Built-in providers must declare their variables so a deployment keeps
+	// configuring them exactly as before the provider abstraction (ci#1208).
+	for _, key := range []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_API_HOST", "OPENROUTER_API_KEY"} {
+		sensitive, ok := declarations[key]
+		if !ok {
+			t.Fatalf("expected the built-in variable %s to be declared, got %v", key, declarations)
+		}
+		if !sensitive {
+			t.Fatalf("expected %s to be declared sensitive", key)
+		}
+	}
+	// Custom providers registered through the environment and through the
+	// open-chat config block must declare their own variables.
+	for _, key := range []string{"CUSTOM1_API_KEY", "GATEWAY_TOKEN", "GATEWAY_HOST"} {
+		if _, ok := declarations[key]; !ok {
+			t.Fatalf("expected the custom variable %s to be declared, got %v", key, declarations)
+		}
+	}
+	// The historic `_HOST_URL` spelling is accepted by the registry, so it must
+	// be declarable too.
+	if _, ok := declarations["OPENAI_HOST_URL"]; !ok {
+		t.Fatalf("expected the OPENAI_HOST_URL alias to be declared, got %v", declarations)
+	}
+	for key := range declarations {
+		if strings.Contains(key, "custom-one-key") {
+			t.Fatalf("EnvDeclarations leaked a value: %s", key)
+		}
+	}
+}
+
 func TestRuntimeConfigVersionAdvancesOnMutation(t *testing.T) {
 	resetRuntimeConfig(t)
 
