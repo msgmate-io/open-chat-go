@@ -2589,8 +2589,10 @@ jobs:
           if [ -z "${LABEL_TAGS:-}" ]; then
             LABEL_TAGS="all"
           fi
+          # should_sandbox_test carries the matched label (e.g. `sandbox-test`
+          # or `sandbox-test:<tag>`), not the literal string "true".
           SANDBOX_ENABLED="false"
-          if [ "${SHOULD_SANDBOX:-}" = "true" ]; then
+          if [ -n "${SHOULD_SANDBOX:-}" ]; then
             SANDBOX_ENABLED="true"
           fi
           echo "Private suite selection: tags=${LABEL_TAGS}"
