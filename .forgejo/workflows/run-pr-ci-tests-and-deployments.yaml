@@ -1461,6 +1461,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
         run: |
           set -euo pipefail
+          # The dind data volume survives between jobs on one runner pod, so a
+          # previous job's redis (this pipeline's or the private Go suite's on
+          # the same pod) can still own 6380 and break the compose network.
+          # One job per pod, so clearing the holder is safe.
+          docker compose -f docker-compose.ci.yaml down --remove-orphans >/dev/null 2>&1 || true
+          holders="$(docker ps -aq --filter 'publish=6380' || true)"
+          if [ -n "${holders}" ]; then
+            docker kill ${holders} >/dev/null 2>&1 || true
+            docker rm -f ${holders} >/dev/null 2>&1 || true
+          fi
           # docker.io occasionally answers manifest pulls with a transient 502;
           # retry the pull a few times so a registry hiccup does not fail the
           # whole Go test shard.
