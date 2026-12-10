@@ -2596,6 +2596,19 @@ jobs:
             SANDBOX_ENABLED="true"
           fi
           echo "Private suite selection: tags=${LABEL_TAGS}"
+          # Per-head idempotency: the private workflow marks the head
+          # ci-private-pending-<sha8> / -passed- / -failed-. A public label-event
+          # re-run must not dispatch a second private run for the same commit.
+          sha8="$(printf '%s' "${SOURCE_SHA:-}" | cut -c1-8)"
+          if [ -n "${sha8}" ]; then
+            existing="$(curl -fsSL -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
+              "${GITHUB_SERVER_URL}/api/v1/repos/${SOURCE_REPO}/issues/${PR_NUMBER}/labels" \
+              | jq -r '.[].name' 2>/dev/null || true)"
+            if grep -qE "^ci-private-(pending|passed|failed)-${sha8}$" <<< "$existing"; then
+              echo "Private CI already handled ${sha8}; skipping dispatch."
+              exit 0
+            fi
+          fi
           echo "forgejo token len=$(printf '%s' "$(forgejo_token)" | wc -c) fp=$(printf '%s' "$(forgejo_token)" | sha256sum | cut -c1-12)"
           curl -sS -o /dev/null -w 'repo probe (dispatch token) %{http_code}\n' \
             -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
@@ -3098,15 +3111,21 @@ jobs:
             echo "Fork PR: the private repository is not dispatched; skipping."
             exit 0
           fi
-          if grep -qx 'ci-private-failed' "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
-            echo "::error::The private full-profile suite failed for this head; see the private results in the CI repository."
+          sha8="$(printf '%s' "${{ github.event.pull_request.head.sha }}" | cut -c1-8)"
+          if grep -qx "ci-private-failed-${sha8}" "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
+            echo "::error::The private full-profile suite failed for ${sha8}; see the private results in the CI repository."
             exit 1
           fi
-          if grep -qx 'ci-private-pending' "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
-            echo "::error::Private CI is still running asynchronously (ci-private-pending). This gate re-evaluates when the label clears."
+          if grep -qx "ci-private-pending-${sha8}" "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
+            echo "::error::Private CI is still running asynchronously (ci-private-pending-${sha8}). This gate re-evaluates when the label changes."
             exit 1
           fi
-          echo "Private full-profile gate: no pending or failed private run."
+          if grep -qx "ci-private-passed-${sha8}" "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
+            echo "Private full-profile gate: passed for ${sha8}."
+            exit 0
+          fi
+          echo "::error::Private CI has not reported for ${sha8} yet (no ci-private-passed label). Re-run once it starts."
+          exit 1
 
       - name: Require a linked open-chat-go-ci leaf issue
         # ci#813: every feature/bugfix PR implements exactly one leaf issue in
