@@ -40,6 +40,14 @@ forgejo_token() {
     printf '%s' "$CI_FORGEJO_TOKEN"
     return 0
   fi
+  # Comment/issue steps bind COMMENT_TOKEN (the bot account that authors the
+  # progress comments). Use it so the helper edits and deletes the comments it
+  # actually owns; the runner's own token gets 403 on another identity's
+  # comment (ci#1208).
+  if [ -n "${COMMENT_TOKEN:-}" ]; then
+    printf '%s' "$COMMENT_TOKEN"
+    return 0
+  fi
   if [ -n "${FORGEJO_TOKEN:-}" ]; then
     printf '%s' "$FORGEJO_TOKEN"
     return 0
