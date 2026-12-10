@@ -20,6 +20,7 @@
 package providerregistry
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"sort"
@@ -182,6 +183,21 @@ func (r *Registry) Names() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// All returns every registered provider in name order. The providers carry
+// their inline API keys, so callers that render or log them must go through
+// Provider.Describe / Provider.MarshalJSON instead of the struct fields.
+func (r *Registry) All() []Provider {
+	r.ensureEnvDiscovery()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]Provider, 0, len(r.providers))
+	for _, provider := range r.providers {
+		out = append(out, provider)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 // CustomProviders returns the providers registered by the deployment (through
@@ -482,3 +498,94 @@ func DefaultHostEnv(name string) string { return hostEnvFor(name) }
 // DefaultAPIKeyEnv exposes the derived API key variable name for callers that
 // document or log configuration (never values).
 func DefaultAPIKeyEnv(name string) string { return apiKeyEnvFor(name) }
+
+// Describe renders a provider as one line that is safe to log or return over
+// the API: name, the *name* of the key variable (never its value), whether an
+// inline key is configured, the host variable, the base URL and the dialect
+// flags. Custom providers are registered by the deployment, so rendering one
+// must never leak its secret (ci#1208) - Describe and String are the only
+// supported ways to render a Provider.
+func (p Provider) Describe() string {
+	parts := []string{"name=" + p.Name}
+	if p.APIKeyEnv != "" {
+		parts = append(parts, "api_key_env="+p.APIKeyEnv)
+	}
+	parts = append(parts, fmt.Sprintf("inline_api_key=%t", p.hasInlineAPIKey()))
+	if p.HostEnv != "" {
+		parts = append(parts, "host_env="+p.HostEnv)
+	}
+	if p.BaseURL != "" {
+		parts = append(parts, "base_url="+p.BaseURL)
+	}
+	if p.RequiresHost {
+		parts = append(parts, "requires_host=true")
+	}
+	if p.OpenAICompatible {
+		parts = append(parts, "openai_compatible=true")
+	}
+	if p.StreamUsage {
+		parts = append(parts, "stream_usage=true")
+	}
+	if p.MaxCompletionTokens {
+		parts = append(parts, "max_completion_tokens=true")
+	}
+	if p.AnthropicDialect {
+		parts = append(parts, "anthropic_dialect=true")
+	}
+	if p.Custom {
+		parts = append(parts, "custom=true")
+	}
+	return strings.Join(parts, " ")
+}
+
+// String implements fmt.Stringer so that logging a provider by accident prints
+// the redacted description instead of the struct (which holds the key).
+func (p Provider) String() string { return p.Describe() }
+
+// hasInlineAPIKey reports whether an explicit key was configured. The key
+// itself is never handed to a renderer.
+func (p Provider) hasInlineAPIKey() bool { return strings.TrimSpace(p.APIKey) != "" }
+
+// MarshalJSON renders a provider with the inline API key omitted, so a custom
+// provider can be exposed by an API handler without leaking the secret it was
+// registered with.
+func (p Provider) MarshalJSON() ([]byte, error) {
+	type redacted struct {
+		Name                string `json:"name"`
+		APIKeyEnv           string `json:"api_key_env,omitempty"`
+		InlineAPIKey        bool   `json:"inline_api_key"`
+		HostEnv             string `json:"host_env,omitempty"`
+		BaseURL             string `json:"base_url,omitempty"`
+		RequiresHost        bool   `json:"requires_host,omitempty"`
+		OpenAICompatible    bool   `json:"openai_compatible,omitempty"`
+		StreamUsage         bool   `json:"stream_usage,omitempty"`
+		MaxCompletionTokens bool   `json:"max_completion_tokens,omitempty"`
+		AnthropicDialect    bool   `json:"anthropic_dialect,omitempty"`
+		Custom              bool   `json:"custom,omitempty"`
+	}
+	return json.Marshal(redacted{
+		Name:                p.Name,
+		APIKeyEnv:           p.APIKeyEnv,
+		InlineAPIKey:        p.hasInlineAPIKey(),
+		HostEnv:             p.HostEnv,
+		BaseURL:             p.BaseURL,
+		RequiresHost:        p.RequiresHost,
+		OpenAICompatible:    p.OpenAICompatible,
+		StreamUsage:         p.StreamUsage,
+		MaxCompletionTokens: p.MaxCompletionTokens,
+		AnthropicDialect:    p.AnthropicDialect,
+		Custom:              p.Custom,
+	})
+}
+
+// Describe returns the redacted description of every registered provider in
+// name order. Startup logging and admin surfaces use it instead of iterating
+// the providers themselves.
+func (r *Registry) Describe() []string {
+	providers := r.All()
+	out := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		out = append(out, provider.Describe())
+	}
+	return out
+}

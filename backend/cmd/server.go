@@ -1037,12 +1037,13 @@ func runServer(ctx context.Context, c *cli.Command) error {
 	runtimecfg.SetAll(runtimeValues)
 
 	if len(customProviders) > 0 {
-		names := make([]string, 0, len(customProviders))
+		descriptions := make([]string, 0, len(customProviders))
 		for _, provider := range customProviders {
-			names = append(names, provider.Name)
+			// Describe() is redacted by construction: it prints the *names* of
+			// the key/host variables and the flags, never their values.
+			descriptions = append(descriptions, provider.Describe())
 		}
-		// Never log key or host values, only which providers were registered.
-		logging.Infof("Registered custom model providers: %s", strings.Join(names, ", "))
+		logging.Infof("Registered custom model providers: %s", strings.Join(descriptions, "; "))
 	}
 
 	redisRuntime, err := resolveRedisRuntime(c)

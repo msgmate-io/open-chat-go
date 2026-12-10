@@ -1,6 +1,8 @@
 package providerregistry
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"backend/runtimecfg"
@@ -362,6 +364,52 @@ func TestReservedServerCredentialIsNotDiscoveredFromRuntimeConfig(t *testing.T) 
 	}
 	if names := registry.Names(); len(names) != len(builtinProviders()) {
 		t.Fatalf("expected only the built-in providers, got %v", names)
+	}
+}
+
+// TestProviderRenderingNeverLeaksCustomSecrets pins the redaction surface used
+// by startup logging and admin handlers: a custom provider registered with an
+// inline key may be described or marshalled, but the key itself must never show
+// up in the rendered output (ci#1208).
+func TestProviderRenderingNeverLeaksCustomSecrets(t *testing.T) {
+	resetRuntimeConfig(t)
+	registry := newTestRegistry(t, []string{"CUSTOM1_API_KEY=custom-one-key"})
+	runtimecfg.SetCustomProviders([]runtimecfg.CustomProvider{{
+		Name:             "custom gateway",
+		BaseURL:          "https://gateway.internal/v1",
+		APIKey:           "inline-secret-value",
+		APIKeyEnv:        "CUSTOM_GATEWAY_API_KEY",
+		OpenAICompatible: true,
+	}})
+
+	rendered := strings.Join(registry.Describe(), "\n")
+	if strings.Contains(rendered, "inline-secret-value") || strings.Contains(rendered, "custom-one-key") {
+		t.Fatalf("provider description leaked an API key: %s", rendered)
+	}
+	if !strings.Contains(rendered, "api_key_env=CUSTOM_GATEWAY_API_KEY") {
+		t.Fatalf("expected the key variable name to be documented, got %s", rendered)
+	}
+
+	providers := registry.All()
+	if len(providers) != len(registry.Names()) {
+		t.Fatalf("All() returned %d providers, Names() %d", len(providers), len(registry.Names()))
+	}
+	for i := 1; i < len(providers); i++ {
+		if providers[i-1].Name > providers[i].Name {
+			t.Fatalf("All() must be sorted by name, got %q before %q", providers[i-1].Name, providers[i].Name)
+		}
+	}
+	for _, provider := range providers {
+		if strings.Contains(provider.String(), "inline-secret-value") {
+			t.Fatalf("String() leaked the API key of %q", provider.Name)
+		}
+		encoded, err := json.Marshal(provider)
+		if err != nil {
+			t.Fatalf("marshalling %q: %v", provider.Name, err)
+		}
+		if strings.Contains(string(encoded), "inline-secret-value") {
+			t.Fatalf("JSON rendering leaked the API key of %q: %s", provider.Name, encoded)
+		}
 	}
 }
 
