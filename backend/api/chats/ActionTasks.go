@@ -2,6 +2,7 @@ package chats
 
 import (
 	"backend/database"
+	"backend/logging"
 	"backend/server/util"
 	"encoding/json"
 	"fmt"
@@ -214,8 +215,20 @@ func (h *ChatsHandler) GetActionTasks(w http.ResponseWriter, r *http.Request) {
 		if end > total {
 			end = total
 		}
-		for _, task := range tasks[page.Offset:end] {
-			response.Rows = append(response.Rows, buildActionTaskRow(user, task.Chat, task.Message, task.Actions, adminScope))
+		pageTasks := tasks[page.Offset:end]
+		// The scan skipped `text`, so the preview body of the rows on this page
+		// is hydrated with one indexed read (ci#1270).
+		pageMessages := make([]database.Message, 0, len(pageTasks))
+		for _, task := range pageTasks {
+			pageMessages = append(pageMessages, task.Message)
+		}
+		texts := actionTaskMessageTexts(DB, pageMessages)
+		for _, task := range pageTasks {
+			message := task.Message
+			if text, ok := texts[message.ID]; ok {
+				message.Text = text
+			}
+			response.Rows = append(response.Rows, buildActionTaskRow(user, task.Chat, message, task.Actions, adminScope))
 		}
 		response.HasMore = len(response.Rows) > 0 && page.Offset+len(response.Rows) < total
 	}
@@ -468,8 +481,12 @@ func latestPendingActionMessage(DB *gorm.DB, chatID uint) (database.Message, []A
 // per candidate chat (ci#801). A window function keeps it a single round-trip and
 // works on both SQLite (>= 3.25) and PostgreSQL; the result is grouped into
 // per-chat slices, newest first, matching latestPendingActionMessage's window.
+//
+// The projection is the scan projection, not the full tail: the poll classifies
+// a transcript from `meta_data`/`tool_calls` only, so `text`/`content`/`reasoning`
+// never leave the database for the 300 x 5 rows of a poll (ci#1270).
 func recentMessagesByChat(DB *gorm.DB, chatIDs []uint) (map[uint][]database.Message, error) {
-	return recentMessagesByChatLimit(DB, chatIDs, confirmationScanLimit)
+	return messagesByChatWithColumns(DB, chatIDs, confirmationScanLimit, actionTaskScanColumnList)
 }
 
 // messageTailColumns is the projection every transcript-tail reader uses. The
@@ -489,11 +506,60 @@ const messageTailColumnList = "id, uuid, created_at, updated_at, read_at, " +
 // query has no table alias).
 const messageTailColumns = messageTailColumnList
 
-// tailColumnsFor prefixes the column list with a table alias. The batch query
+// actionTaskScanColumnList is the projection the action-tasks scan itself uses.
+//
+// The poll only classifies a message from its metadata (and the tool-call status
+// that lives inside `tool_calls`), so `text` - a TOASTed column that can hold a
+// whole assistant answer - must not travel with the 300 x 5 tail rows a poll
+// reads (ci#1270 acceptance: "no content/text/reasoning selected by the scan").
+// The body of the one message that ends up on an action-task row is hydrated
+// afterwards for the rows of the requested page only (see
+// hydrateActionTaskMessages).
+const actionTaskScanColumnList = "id, uuid, created_at, updated_at, read_at, " +
+	"sender_id, receiver_id, data_type, chat_id, tool_calls, meta_data"
+
+// messageTailScanQuery is the transcript-tail batch query with the scan
+// projection instead of the full tail projection. It keeps the same
+// rank-then-fetch shape so it can be EXPLAINed and asserted like the shared
+// builder.
+func messageTailScanQuery(chatIDs []uint, limit int) (string, []interface{}) {
+	return messageTailBatchQuery(chatIDs, limit, actionTaskScanColumnList)
+}
+
+// hydrateActionTaskMessages fetches the display body of the messages that are
+// about to be turned into action-task rows. The scan projection skips `text`
+// (see actionTaskScanColumnList), so one indexed read restores it for the rows
+// of the requested page instead of for every scanned chat.
+func actionTaskMessageTexts(DB *gorm.DB, messages []database.Message) map[uint]*string {
+	texts := make(map[uint]*string, len(messages))
+	ids := make([]uint, 0, len(messages))
+	for _, message := range messages {
+		if message.ID != 0 {
+			ids = append(ids, message.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return texts
+	}
+	var rows []database.Message
+	if err := DB.Select("id, text").
+		Where("id IN ?", ids).
+		Find(&rows).Error; err != nil {
+		// The rows still render; they merely fall back to the empty preview.
+		logging.Errorf("Failed to hydrate %d action-task messages: %v", len(ids), err)
+		return texts
+	}
+	for _, row := range rows {
+		texts[row.ID] = row.Text
+	}
+	return texts
+}
+
+// tailColumnsFor prefixes a column list with a table alias. The batch query
 // joins the ranking subquery with `messages m`, where an unprefixed `id` is
 // ambiguous (SQLite: "ambiguous column name: id").
-func tailColumnsFor(alias string) string {
-	columns := strings.Split(messageTailColumnList, ", ")
+func tailColumnsFor(alias string, columnList string) string {
+	columns := strings.Split(columnList, ", ")
 	for i, column := range columns {
 		columns[i] = alias + "." + column
 	}
@@ -515,7 +581,7 @@ func tailColumnsFor(alias string) string {
 //
 // It is a separate builder so the runner and the EXPLAIN test assert the same
 // SQL instead of two drifting copies.
-func messageTailBatchQuery(chatIDs []uint, limit int) (string, []interface{}) {
+func messageTailBatchQuery(chatIDs []uint, limit int, columns string) (string, []interface{}) {
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chatIDs)), ",")
 	args := make([]interface{}, 0, len(chatIDs)+1)
 	for _, id := range chatIDs {
@@ -533,18 +599,24 @@ func messageTailBatchQuery(chatIDs []uint, limit int) (string, []interface{}) {
 		WHERE w.rn <= ?
 	) ranked
 	JOIN messages m ON m.id = ranked.id
-	ORDER BY m.chat_id, m.created_at DESC, m.id DESC`, tailColumnsFor("m"), placeholders)
+	ORDER BY m.chat_id, m.created_at DESC, m.id DESC`, tailColumnsFor("m", columns), placeholders)
 	return query, args
 }
 
 // recentMessagesByChatLimit loads the newest `limit` messages of every chat in
 // one query (ci#801 / the batch form of recentMessagesForChat).
 func recentMessagesByChatLimit(DB *gorm.DB, chatIDs []uint, limit int) (map[uint][]database.Message, error) {
+	return messagesByChatWithColumns(DB, chatIDs, limit, messageTailColumnList)
+}
+
+// messagesByChatWithColumns runs the batched transcript-tail query with an
+// explicit projection and groups the rows per chat, newest first.
+func messagesByChatWithColumns(DB *gorm.DB, chatIDs []uint, limit int, columns string) (map[uint][]database.Message, error) {
 	out := make(map[uint][]database.Message, len(chatIDs))
 	if len(chatIDs) == 0 {
 		return out, nil
 	}
-	query, args := messageTailBatchQuery(chatIDs, limit)
+	query, args := messageTailBatchQuery(chatIDs, limit, columns)
 	var messages []database.Message
 	if err := DB.Raw(query, args...).Scan(&messages).Error; err != nil {
 		return nil, err
