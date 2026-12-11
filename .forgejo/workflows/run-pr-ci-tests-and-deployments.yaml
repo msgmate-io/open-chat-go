@@ -6542,7 +6542,18 @@ jobs:
       CI_FORGEJO_TOKEN: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN || github.token }}
       CI_REF: ${{ vars.CI_REF || 'main' }}
       DEPLOY_BOT_USER: ${{ vars.DEPLOY_BOT_USER || 'forgejo-admin' }}
-      DISPATCH_RUN_ID: ci-merged-${{ github.run_id }}-${{ github.run_attempt }}
+      # ci#1305: the dispatch id is derived from the deployed SHA, never from
+      # `github.run_id`. One `main` merge raises TWO runs of this workflow -
+      # `pull_request: closed` and the `push` to `main`, about a second apart,
+      # carrying the same SHA (observed for merge #65: runs 12764 and 12767).
+      # A run-id-keyed id gave each arm its own deploy-trigger concurrency
+      # group, its own deploy-approval ticket and its own inner deploy run,
+      # and the private repo's per-deployment concurrency then cancelled one
+      # of them, so the losing ticket reported "failed" while the same SHA
+      # deployed fine (ci#1305). Keying on the SHA makes both arms converge on
+      # one group, one marker and one deployment. The prefix is expanded in
+      # the guard step, which is where the target SHA is resolved.
+      DISPATCH_RUN_ID_PREFIX: ci-merged
     steps:
       - name: Checkout source repository
         uses: actions/checkout@v4
@@ -6575,7 +6586,11 @@ jobs:
           fi
           echo "run=true" >> "$GITHUB_OUTPUT"
           echo "target_ref=${target_ref}" >> "$GITHUB_OUTPUT"
-          echo "Dispatching main deployment for ${target_ref}."
+          # ci#1305: both arms of one merge resolve the identical id, so they
+          # share the deploy-trigger concurrency group and the approval marker.
+          dispatch_run_id="${DISPATCH_RUN_ID_PREFIX}-$(printf '%s' "$target_ref" | cut -c1-12)"
+          echo "dispatch_run_id=${dispatch_run_id}" >> "$GITHUB_OUTPUT"
+          echo "Dispatching main deployment for ${target_ref} (dispatch id ${dispatch_run_id})."
 
       - name: Install CI prerequisites
         if: steps.guard.outputs.run == 'true'
@@ -6602,7 +6617,7 @@ jobs:
               --arg targetRef "${{ steps.guard.outputs.target_ref }}" \
               --arg sourceRepository "${{ github.repository }}" \
               --arg botUser "$DEPLOY_BOT_USER" \
-              --arg dispatchRunId "$DISPATCH_RUN_ID" \
+              --arg dispatchRunId "${{ steps.guard.outputs.dispatch_run_id }}" \
               '{
                 ref: $ref,
                 inputs: {
@@ -6616,7 +6631,7 @@ jobs:
                 }
               }'
           )"
-          echo "Dispatching CI deploy with run id suffix: ${DISPATCH_RUN_ID}"
+          echo "Dispatching CI deploy with dispatch id: ${{ steps.guard.outputs.dispatch_run_id }}"
           status_code="204"
           forgejo_dispatch_payload "${{ needs.resolve-merged-deployment.outputs.ci_repository }}" "deploy-trigger.yaml" "$payload" 2>/tmp/merged_ci_deploy_dispatch.json || status_code="000"
           if [ "$status_code" != "204" ]; then
