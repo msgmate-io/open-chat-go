@@ -869,6 +869,11 @@ var nonFaultTerminalFailureReasons = map[string]bool{
 	"tool_call_budget_exhausted": true,
 	// msgmate.FailureReasonProviderBackpressure
 	"provider_backpressure": true,
+	// msgmate.FailureReasonProviderBudgetExhausted (ci#1288): the deployment
+	// provider key hit its spend limit. Every turn of the deployment stops
+	// identically until the budget is restored, so it is a provider-account
+	// capacity stop, not a fault of the chat, the model or the code.
+	"provider_budget_exhausted": true,
 }
 
 // InteractionStatusProviderBackpressureContinuationsKey mirrors
