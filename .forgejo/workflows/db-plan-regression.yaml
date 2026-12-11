@@ -1,0 +1,32 @@
+name: db-plan-regression
+# ci#1284: nightly EXPLAIN regression gate for the pinned read-path queries.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+jobs:
+  explain:
+    runs-on: docker
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: plan
+          POSTGRES_DB: plan
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run pinned-query EXPLAIN gate
+        env:
+          DATABASE_URL: postgres://postgres:plan@postgres:5432/plan?sslmode=disable
+          ARTIFACT_DIR: ${{ github.workspace }}/db-plan-out
+        run: scripts/ci/db-plan-regression.sh
+      - name: Upload EXPLAIN report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-plan-report
+          path: db-plan-out/**/*.json
+          if-no-files-found: error
