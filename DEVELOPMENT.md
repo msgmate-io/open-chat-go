@@ -236,6 +236,40 @@ Agent coordination and operational runbooks are maintained outside this
 repository. Do not add agent runbooks, private integration documentation or
 deployment secrets to this repository.
 
+### The chat performance definition of done (ci#1275)
+
+The chat streaming/transcript/reload umbrella is only done when all of its
+children have landed, and each child ships its own acceptance test. One command
+checks that instead of five:
+
+```bash
+development/scripts/verify_chat_perf_dod.sh          # human table, exit 1 on a regression
+development/scripts/verify_chat_perf_dod.sh --json   # machine-readable verdict
+```
+
+It prints one row per DoD item (`a`..`e`) and classifies every child check as:
+
+| Verdict | Meaning | Affects the exit code |
+| --- | --- | --- |
+| `ok` | the child's acceptance test is present and green | no |
+| `PENDING` | the child has not landed yet (no acceptance test in the tree) | no |
+| `SKIP` | the toolchain for that leg is absent (e.g. no `go` on `PATH`, or `--no-js`) | no |
+| `FAIL` | the child landed but its acceptance test is red | yes, exit 1 |
+
+`PENDING`/`SKIP` keep the umbrella `incomplete`, never `complete`, and never
+fail the run - the umbrella is simply not done yet. The legs are ordinary
+targeted suites (`go test` per package, `vitest --project unit run <file>`), so
+the harness is cheap; the frontend legs use `--passWithNoTests` because vitest
+exits non-zero when a filter matches nothing, which would otherwise turn a
+pending child into a false `FAIL`. `FORCE_JS=1` runs the frontend legs even when
+the UI dependencies look uninstalled (CI), `--no-js` skips them entirely.
+
+The harness is itself gated: `PR Test Merge Requirement` runs
+`development/scripts/tests/test_chat_perf_dod_harness.sh` (hermetic - both
+toolchains are stubbed) to pin the verdict logic, then runs the harness against
+the checkout. Only a landed-but-red child is a regression; a pending or skipped
+child is reported, not enforced, so no child PR can block a sibling.
+
 ## Clone the repository
 
 The core frontend is tracked in-tree under `frontend/`. Only the public
