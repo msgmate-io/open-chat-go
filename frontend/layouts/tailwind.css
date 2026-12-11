@@ -162,4 +162,16 @@ html[data-openchat-runtime="mobile"] .landing-marketing-tail {
     animation: none !important;
     transition: none !important;
   }
+
+  /* ci#1314: the hover-lift affordances are motion too, so keep the cards and
+     pills in place and signal hover with colour/shadow only. */
+  .marketing-card,
+  .marketing-pill {
+    transition: none !important;
+  }
+
+  .marketing-card:hover,
+  .marketing-pill:hover {
+    transform: none !important;
+  }
 }
