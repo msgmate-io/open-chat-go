@@ -2491,6 +2491,12 @@ jobs:
     # the output test runs in the `Evaluate job guard` step below.
     if: |
       always() && needs.run-pr-ci-tests-and-deployments.result == 'success'
+    # ci#1248: the per-head claim below is a read-modify-write on the PR labels,
+    # so two dispatch jobs of the same PR must not interleave. Serialize them per
+    # PR and never cancel: the waiting run re-reads the claim and skips.
+    concurrency:
+      group: private-ci-claim-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: false
     env:
       CI_DISPATCH_TOKEN: ${{ secrets.PRIVATE_CI_DISPATCH_TOKEN }}
       # forgejo-api.sh reads CI_FORGEJO_TOKEN; bind the same credential so the
@@ -2610,19 +2616,32 @@ jobs:
             SANDBOX_ENABLED="true"
           fi
           echo "Private suite selection: tags=${LABEL_TAGS}"
-          # Per-head idempotency: the private workflow marks the head
-          # ci-private-pending-<sha8> / -passed- / -failed-. A public label-event
-          # re-run must not dispatch a second private run for the same commit.
+          # Per-head idempotency (ci#1248): the handshake labels are
+          # ci-private-pending-<sha8> / -passed- / -failed-. The head is CLAIMED
+          # with `pending` before the dispatch below, so a label-event re-run (or
+          # any other second event for the same commit) never starts a second
+          # private run. The claim is released again if the dispatch is rejected,
+          # so a failed dispatch stays retryable instead of wedging `pending`.
           sha8="$(printf '%s' "${SOURCE_SHA:-}" | cut -c1-8)"
-          if [ -n "${sha8}" ]; then
-            existing="$(curl -fsSL -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
-              "${GITHUB_SERVER_URL}/api/v1/repos/${SOURCE_REPO}/issues/${PR_NUMBER}/labels" \
-              | jq -r '.[].name' 2>/dev/null || true)"
-            if grep -qE "^ci-private-(pending|passed|failed)-${sha8}$" <<< "$existing"; then
-              echo "Private CI already handled ${sha8}; skipping dispatch."
-              exit 0
-            fi
+          if [ -z "${sha8}" ]; then
+            echo "::error::No head SHA to key the private CI handshake on."
+            exit 1
           fi
+          claim_rc=0
+          claim_state="$(forgejo_private_head_claim "${SOURCE_REPO}" "${PR_NUMBER}" "${sha8}")" || claim_rc=$?
+          case "${claim_rc}" in
+            0)
+              echo "Claimed head ${sha8} (ci-private-pending-${sha8}); dispatching the private suite."
+              ;;
+            1)
+              echo "Private CI already reports '${claim_state}' for ${sha8}; skipping dispatch (idempotent per head)."
+              exit 0
+              ;;
+            *)
+              echo "::error::Could not read/claim the private CI handshake labels for ${sha8}; refusing to dispatch a possibly duplicate private run."
+              exit 1
+              ;;
+          esac
           echo "forgejo token len=$(printf '%s' "$(forgejo_token)" | wc -c) fp=$(printf '%s' "$(forgejo_token)" | sha256sum | cut -c1-12)"
           curl -sS -o /dev/null -w 'repo probe (dispatch token) %{http_code}\n' \
             -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
@@ -2668,6 +2687,9 @@ jobs:
             echo "::warning::Dispatch rejected; retrying once in 10s (ref=${CI_REF})."
             sleep 10
             if ! forgejo_dispatch_payload "${CI_REPO}" "private-sandbox-tests.yaml" "$payload"; then
+              # No private run exists for this head, so drop the claim: the next
+              # event may try again instead of seeing a `pending` that never runs.
+              forgejo_private_head_release "${SOURCE_REPO}" "${PR_NUMBER}" "${sha8}"
               echo "::error::Could not dispatch the private sandbox suite (is private-sandbox-tests.yaml on ${CI_REF}?), so the private test status can never appear for this head."
               exit 1
             fi
@@ -3695,6 +3717,19 @@ jobs:
         run: |
           set -euo pipefail
           bash development/ci/scripts/ci-flows/tests/test_merge_gate_verdict.sh
+
+      # ci#1248: the private suite handshake must be idempotent per head. A
+      # label-event re-run (or any second event for the same commit) must never
+      # dispatch a second private run: the head is claimed with
+      # `ci-private-pending-<sha8>` before the dispatch, an existing
+      # pending/passed/failed verdict skips it, a stale verdict of an older
+      # commit never silences a new push, and a rejected dispatch releases the
+      # claim so the head stays retryable. Hermetic: the Forgejo primitives are
+      # stubbed, and the dispatch step's ordering is checked in the workflow.
+      - name: Private CI per-head handshake unit tests
+        run: |
+          set -euo pipefail
+          bash development/scripts/tests/test_forgejo_private_head_handshake.sh
 
       # ci#740: unit-test the sandbox provider-failure classifier so the
       # "account failure (never retry)" vs "provider unreachable (transient
