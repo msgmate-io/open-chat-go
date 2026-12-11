@@ -264,3 +264,67 @@ func TestCustomProviderHostURLAlias(t *testing.T) {
 		t.Fatalf("expected CUSTOM1_API_HOST to win over the alias, got %q", endpoint)
 	}
 }
+
+// A second key registered as an ordinary env-discovered provider is the
+// documented budget fallback of its primary (ci#1288).
+func TestBudgetFallbackBackendFromEnvironment(t *testing.T) {
+	resetRuntimeConfig(t)
+	runtimecfg.SetCustomProviders(nil)
+
+	registry := newTestRegistry(t, []string{"OPENROUTER_FALLBACK_API_KEY=sk-fallback"})
+	fallback, ok := registry.BudgetFallbackBackend("openrouter")
+	if !ok || fallback != "openrouter_fallback" {
+		t.Fatalf("expected openrouter_fallback to be the budget fallback, got %q (found=%v)", fallback, ok)
+	}
+	if got := registry.APIKey(fallback); got != "sk-fallback" {
+		t.Fatalf("expected the fallback key to resolve from the environment")
+	}
+
+	// The fallback is itself a plain provider, but it has no fallback of its
+	// own: no chains, so routing can never loop.
+	if nested, ok := registry.BudgetFallbackBackend("openrouter_fallback"); ok {
+		t.Fatalf("a fallback provider must not chain to %q", nested)
+	}
+}
+
+// Without a second key there is no fallback, and the caller keeps the primary.
+func TestBudgetFallbackBackendAbsent(t *testing.T) {
+	resetRuntimeConfig(t)
+	runtimecfg.SetCustomProviders(nil)
+
+	registry := newTestRegistry(t, nil)
+	if fallback, ok := registry.BudgetFallbackBackend("openrouter"); ok {
+		t.Fatalf("expected no budget fallback, got %q", fallback)
+	}
+	if _, ok := registry.BudgetFallbackBackend(""); ok {
+		t.Fatal("expected no budget fallback for an empty provider name")
+	}
+}
+
+// The fallback reuses the primary endpoint (a second key for the same host)
+// unless it configures its own host.
+func TestFallbackEndpointReusesPrimaryHost(t *testing.T) {
+	resetRuntimeConfig(t)
+	runtimecfg.SetCustomProviders(nil)
+
+	registry := newTestRegistry(t, []string{"CUSTOM1_FALLBACK_API_KEY=sk-fallback"})
+	endpoint, err := registry.FallbackEndpoint("custom1", "custom1_fallback", "https://custom1.example/v1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if endpoint != "https://custom1.example/v1" {
+		t.Fatalf("expected the primary endpoint to be reused, got %q", endpoint)
+	}
+
+	registry = newTestRegistry(t, []string{
+		"CUSTOM1_FALLBACK_API_KEY=sk-fallback",
+		"CUSTOM1_FALLBACK_API_HOST=https://fallback.example/v1",
+	})
+	endpoint, err = registry.FallbackEndpoint("custom1", "custom1_fallback", "https://custom1.example/v1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if endpoint != "https://fallback.example/v1" {
+		t.Fatalf("expected the fallback host override to win, got %q", endpoint)
+	}
+}
