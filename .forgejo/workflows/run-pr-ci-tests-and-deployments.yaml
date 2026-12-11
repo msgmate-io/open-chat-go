@@ -2593,11 +2593,15 @@ jobs:
           if [ -z "${LABEL_TAGS:-}" ] && [ -n "${PRIVATE_SANDBOX_TAGS:-}" ]; then
             LABEL_TAGS="${PRIVATE_SANDBOX_TAGS}"
           fi
-          # A plain `sandbox-test` label (empty tag set here) means the whole
-          # private suite. The private workflow's `tags` input defaults to `lw`
-          # when empty, so the explicit `all` sentinel is required.
+          # A plain `sandbox-test` label (empty tag set here) means the default
+          # private suite (`lw`, which the private workflow expands to the
+          # native coder + private tests). The `all` sentinel is deliberately
+          # NOT used: it pulls in the priority-2 `class2`/`infra` tests, which
+          # need a privileged k3s container the runner cannot provide, so a
+          # promotion could never be green. Request those explicitly with
+          # `sandbox-test:class2` / `sandbox-test:infra`.
           if [ -z "${LABEL_TAGS:-}" ]; then
-            LABEL_TAGS="all"
+            LABEL_TAGS="lw"
           fi
           # should_sandbox_test carries the matched label (e.g. `sandbox-test`
           # or `sandbox-test:<tag>`), not the literal string "true".
