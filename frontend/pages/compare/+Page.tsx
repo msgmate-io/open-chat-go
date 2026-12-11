@@ -1,33 +1,39 @@
 import React from "react"
+import { MarketingShell } from "../../components/marketing/MarketingShell"
 import ComparisonTable, {
   COMPARISON_COLUMNS,
   COMPARISON_COLUMN_LABELS,
 } from "../../components/marketing/ComparisonTable"
 
+// `/compare` (ci#1314): shared marketing chrome plus the feature matrix.
+//
+// `MarketingShell` already renders the page `<main>` and the `<h1>`, so the
+// content below is a flat list of sections (nesting another `<main>` would be
+// invalid HTML and a second `<h1>` would break the document outline).
 export default function Page() {
   return (
-    <main className="marketing-surface mx-auto w-full max-w-6xl px-4 py-12">
-      <header className="marketing-fade-up">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">Software comparison</p>
-        <h1 className="marketing-gradient-text mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">
-          How Open-Chat Go compares to other AI chat platforms
-        </h1>
-        <p className="mt-4 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-          Open-Chat Go is a federated, self-hostable chat platform with MCP tool calling, a sandboxed coding agent
-          and a public REST API. The table below puts it next to the tools people most often evaluate instead,
-          including Amber, Open WebUI, LibreChat, AnythingLLM, LobeChat and hosted ChatGPT.
-        </p>
-        <p className="mt-3 max-w-3xl text-xs text-muted-foreground/80">
+    <MarketingShell
+      eyebrow="Software comparison"
+      title="How Open-Chat Go compares to other AI chat platforms"
+      lead="Open-Chat Go is a federated, self-hostable chat platform with MCP tool calling, a sandboxed coding agent and a public REST API. The table below puts it next to the tools people most often evaluate instead, including Amber, Open WebUI, LibreChat, AnythingLLM, LobeChat and hosted ChatGPT."
+      active="/compare"
+      testId="compare-page"
+    >
+      <section aria-label="Legend" className="max-w-3xl">
+        <p className="text-xs text-muted-foreground/80">
           Legend: ✓ supported, ~ partial or plugin-based, ✗ not available, ? not documented. Compiled from public vendor
           documentation; verify with each vendor before relying on it.
         </p>
-      </header>
+      </section>
 
       <section className="marketing-fade-up marketing-stagger-1 mt-8" aria-label="Feature comparison table">
         <ComparisonTable />
       </section>
 
-      <section className="marketing-fade-up marketing-stagger-2 mt-12 grid gap-4 sm:grid-cols-3" aria-label="Why it matters">
+      <section
+        className="marketing-fade-up marketing-stagger-2 mt-12 grid gap-4 sm:grid-cols-3"
+        aria-label="Why it matters"
+      >
         <div className="marketing-card">
           <h2 className="text-sm font-semibold text-foreground">No lock-in</h2>
           <p className="mt-2 text-xs text-muted-foreground">
@@ -62,12 +68,22 @@ export default function Page() {
       </section>
 
       <nav className="marketing-fade-up marketing-stagger-4 mt-12 flex flex-wrap gap-3 text-xs" aria-label="Next steps">
-        <a className="marketing-pill" href="/">Product overview</a>
-        <a className="marketing-pill" href="/docs">Documentation</a>
-        <a className="marketing-pill" href="/models">Model catalog</a>
-        <a className="marketing-pill" href="/tools">Tool catalog</a>
-        <a className="marketing-pill" href="/chat">Open chat</a>
+        <a className="marketing-pill" href="/">
+          Product overview
+        </a>
+        <a className="marketing-pill" href="/docs">
+          Documentation
+        </a>
+        <a className="marketing-pill" href="/models">
+          Model catalog
+        </a>
+        <a className="marketing-pill" href="/tools">
+          Tool catalog
+        </a>
+        <a className="marketing-pill" href="/chat">
+          Open chat
+        </a>
       </nav>
-    </main>
+    </MarketingShell>
   )
 }

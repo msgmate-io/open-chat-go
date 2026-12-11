@@ -17,6 +17,18 @@ export default function Page() {
     setTab("index");
   }, [setTab]);
 
+  // ci#1314: the marketing header/footer link the product overview as
+  // `/#landing-value-props`. The tail is prerendered, but a cross-page deep link
+  // scrolls before hydration settles, so re-apply the fragment once the tail is
+  // mounted. Only `landing-*` fragments are handled here; anything else belongs
+  // to the route it was requested on.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const fragment = window.location.hash.replace("#", "");
+    if (!fragment.startsWith("landing-")) return;
+    document.getElementById(fragment)?.scrollIntoView({ block: "start" });
+  }, []);
+
   return <>
     <LandingHero navigateTo={(to: string) => {navigate(to)}} />
     {/* Long-form marketing tail below the cinematic hero (ci#1314). It lives in
