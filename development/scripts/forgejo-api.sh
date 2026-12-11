@@ -305,3 +305,81 @@ forgejo_wait_task() {
     sleep "$interval"
   done
 }
+
+# --- private CI handshake (ci#1248) ------------------------------------------
+# The private CI repository owns the asynchronous full-profile suite and reports
+# its per-head verdict as `ci-private-{pending,passed,failed}-<sha8>` labels on
+# the public pull request. These helpers make that handshake idempotent per head:
+# the public side CLAIMS the head with `pending` before dispatching, so any
+# number of events for the same commit (push, relabel, re-run) can only ever
+# start one private run.
+#
+# Reading the labels through this helper (instead of an ad-hoc curl) matters:
+# the claim is only as reliable as its credential, and the token resolution here
+# is the one the dispatch itself uses.
+
+# forgejo_label_ensure REPO NAME [COLOR]
+# Creates a repository label when it does not exist yet. Forgejo's
+# `POST issues/<n>/labels` accepts only existing label names, so the per-head
+# handshake labels have to be created before they can be applied.
+forgejo_label_ensure() {
+  local repo="$1" name="$2" color="${3:-ededed}" body existing
+  body="$(forgejo_api_get "repos/$repo/labels?limit=100")" || return 1
+  existing="$(printf '%s' "$body" |
+    jq -r --arg n "$name" '[.[] | select(.name == $n)][0].name // ""')"
+  if [ -n "$existing" ]; then
+    return 0
+  fi
+  forgejo_api_post "repos/$repo/labels" \
+    "$(jq -n --arg n "$name" --arg c "$color" '{name: $n, color: $c}')" >/dev/null
+}
+
+# forgejo_private_head_state REPO INDEX SHA8
+# Prints pending|passed|failed for THIS head, or nothing when the head has not
+# been handled yet. Labels of another commit are ignored: a stale
+# `-passed-<old>` must never silence a new push. Returns non-zero only when the
+# label list cannot be read at all.
+forgejo_private_head_state() {
+  local repo="$1" index="$2" sha8="$3" body
+  body="$(forgejo_labels_list "$repo" "$index")" || return 1
+  printf '%s\n' "$body" |
+    jq -R -s -r --arg re "^ci-private-(pending|passed|failed)-${sha8}$" '
+      split("\n") | map(select(test($re))) | .[0] // ""
+      | if . == "" then "" else split("-")[2] end'
+}
+
+# forgejo_private_head_claim REPO INDEX SHA8
+# Prints the head state and returns:
+#   0 - this run claimed the head (prints `pending`): dispatch the private run;
+#   1 - the head already reports (prints pending|passed|failed): DO NOT dispatch;
+#   2 - the labels could not be read/claimed (caller decides; nothing claimed).
+forgejo_private_head_claim() {
+  local repo="$1" index="$2" sha8="$3" state
+  if ! state="$(forgejo_private_head_state "$repo" "$index" "$sha8")"; then
+    echo "forgejo-api: cannot read the labels of $repo#$index" >&2
+    return 2
+  fi
+  if [ -n "$state" ]; then
+    printf '%s\n' "$state"
+    return 1
+  fi
+  # Best effort: an unknown label name is dropped by the add below on Forgejo
+  # versions that do not auto-create it, so create it first when we can.
+  forgejo_label_ensure "$repo" "ci-private-pending-${sha8}" 'fbca04' >/dev/null 2>&1 || true
+  if ! forgejo_labels_add "$repo" "$index" "ci-private-pending-${sha8}" >/dev/null; then
+    echo "forgejo-api: cannot claim $repo#$index for ${sha8}" >&2
+    return 2
+  fi
+  printf 'pending\n'
+}
+
+# forgejo_private_head_release REPO INDEX SHA8
+# Drops a claim that never produced a private run (rejected dispatch), so the
+# next event can retry the head instead of leaving it wedged on `pending`.
+# A `passed`/`failed` verdict is never released.
+forgejo_private_head_release() {
+  local repo="$1" index="$2" sha8="$3" state
+  state="$(forgejo_private_head_state "$repo" "$index" "$sha8")" || return 0
+  [ "$state" = "pending" ] || return 0
+  forgejo_labels_remove "$repo" "$index" "ci-private-pending-${sha8}"
+}
