@@ -1099,6 +1099,11 @@ func runServer(ctx context.Context, c *cli.Command) error {
 	logging.Infof("Sweeping local-link leases every %s (grace %s)", chats.DefaultLocalLinkSweepInterval, chats.DefaultLocalLinkGrace)
 	defer chats.StartLocalLinkLeaseSweeper(DB, queueInspector, chats.DefaultLocalLinkSweepInterval)()
 
+	// Abandoned streaming snapshots are swept here instead of inside the
+	// streaming GET, which used to issue a DELETE on every request (ci#1284).
+	logging.Infof("Sweeping abandoned streaming snapshots every %s", msgmate.DefaultStreamingSnapshotSweepInterval)
+	defer msgmate.StartStreamingSnapshotSweeper(msgmate.DefaultStreamingSnapshotSweepInterval)()
+
 	// Message history is the bulk of the SQLite volume and nothing ever removed
 	// it. Prune it off the request path on an interval, keeping a window plus a
 	// per-chat hot floor (ci#850 retention/archival);
