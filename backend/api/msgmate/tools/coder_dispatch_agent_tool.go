@@ -77,7 +77,8 @@ var CoderDispatchAgentRunnerProvider func() CoderDispatchAgentRunner
 var CoderDispatchAgentToolDef = ToolDefinition{
 	Name: CoderDispatchAgentToolName,
 	Description: "Dispatch an agent interaction for this repo/issue and return its chat UUID. The dispatch is pinned to the repo and issue number of the interaction running this turn, so repo/issue are not arguments. " +
-		"Arguments: bot (required, the bot/agent to start, eg issue-repl-bot or msgmate-coder), message (required, the task message), tags (optional, extra repo:/issue: tags). " +
+		"Arguments: bot (required, the bot/agent to start, eg msgmate-coder-repl-bot or msgmate-coder-plan-bot), message (required, the task message), tags (optional, extra repo:/issue: tags). " +
+		"Only the native msgmate-coder-* fleet may be dispatched; the opencode-era bots are REMOVED. An undispatchable native bot is a blocker to report to the maintainer, never a reason to fall back to an opencode name. " +
 		"The tool re-reads the created interaction before reporting success; a deduplicated dispatch returns the existing interaction with deduplicated=true, which you steer with coder_dispatch_agent's sibling tools instead of dispatching a second agent.",
 	InputType: CoderDispatchAgentInput{},
 	// RequiresInit: the dispatch identity (repo + issue number) always comes from
@@ -85,7 +86,7 @@ var CoderDispatchAgentToolDef = ToolDefinition{
 	RequiresInit:   true,
 	RequiredParams: []string{"bot", "message"},
 	Parameters: map[string]interface{}{
-		"bot":     map[string]interface{}{"type": "string", "description": "Bot/agent to start, eg issue-repl-bot or msgmate-coder."},
+		"bot":     map[string]interface{}{"type": "string", "description": "Bot/agent to start, a native msgmate-coder-* bot, eg msgmate-coder-repl-bot or msgmate-coder-plan-bot."},
 		"message": map[string]interface{}{"type": "string", "description": "Task message the dispatched agent starts from."},
 		"tags": map[string]interface{}{
 			"type":        "array",
