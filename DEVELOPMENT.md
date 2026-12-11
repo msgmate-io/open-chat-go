@@ -551,3 +551,25 @@ Diagnostics checklist for a recurrence:
   Broken pipe`, so `sandbox_turn_stall_class` correctly stays empty for it. That is
   a SIGPIPE/`pipefail` bug in the harness helper, which lives in
   `open-chat-go-ci` - do not chase it here as a model regression.
+
+## Deploy-approval dispatch tickets (`[Deploy approval] ...`)
+
+An issue titled `[Deploy approval] <trigger> <repo>@<ref>` (e.g. ci#1316) is a
+record of a manual deploy dispatch in the CI repository, not a code task:
+`deploy-trigger.yaml` files it, dispatches `test-api-deploy.yaml` for the target
+profile and closes the issue itself once the deploy settles. Do not open a
+speculative code PR for one; triage it with the points below.
+
+- The dispatch title suffix names the origin: `manual-...`, `retry-...`,
+  `ci-merged-<n>-...`, `pr-preview-...`. A `manual-*`/`retry-*` pair that fails
+  while a later `ci-merged-*` run for the same target succeeds means the target
+  recovered and no monorepo change is warranted.
+- `TARGET_REF` may be a branch name (`main`) or a commit SHA; both resolve via
+  `/git/commits/{ref}`. Forgejo 404s the GitHub-shaped `/commits/{sha}` path.
+- `ci` and `staging` are bound to `main` by "Assert the deploy target tracks the
+  dispatched revision" (ci#890): a revision not contained in its tracked branch
+  is refused rather than deployed.
+- Forgejo exposes no jobs/steps/logs endpoint (`actions/runs/{n}/jobs` -> 404,
+  the run page is not fetchable with a bot credential), so the failing step of
+  a red deploy cannot be read from a sandbox. Ask for the log lines or re-dispatch
+  instead of guessing at a root cause.
