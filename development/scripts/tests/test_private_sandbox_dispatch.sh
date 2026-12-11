@@ -162,6 +162,47 @@ else
   fail "the private-CI handshake label events reset the sandbox output"
 fi
 
+# --- ci#1242: the truthiness bug must not reappear anywhere else -------------
+# The dispatch shell was only one of several steps that read the label output.
+# A single reintroduced `= "true"` comparison *anywhere* in the shipped workflow
+# disables the suite again just as silently, so audit every mention instead of
+# only the one step that broke: `should_sandbox_test`/`SHOULD_SANDBOX` carry the
+# label string, so only a non-empty check may gate on them.
+# A correct comparison against the empty string (`!= ''`) has no quoted `true`
+# operand, so it never trips this audit; the allowlisted `[ "${{ ... != '' }}" =
+# "true" ]` form is excluded because the output name is followed by `!=`, not by
+# the comparison operator.
+#
+# The pattern is a function so the audit can be proved to *bite*: a grep that
+# matches nothing because the file moved (or the pattern rotted) would otherwise
+# pass silently, which is the exact failure mode this ticket is about.
+find_truthiness_bugs() { # <file>
+  grep -nE '(should_sandbox_test|SHOULD_SANDBOX)[^=!]*=[[:space:]]*["'\'']true' "$1" || true
+}
+
+# Negative control: the shell that shipped the bug must still be detected.
+cat > "${work}/known-bug.yaml" <<'YAML'
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test }}" = "true" ]; then
+            SHOULD_SANDBOX_ENABLED=true
+YAML
+assert_eq "1" "$(find_truthiness_bugs "${work}/known-bug.yaml" | wc -l | tr -d ' ')" \
+  "the truthiness audit detects the known-bad comparison"
+
+# Positive control: the shipped fixes must not be flagged. Both the shell
+# non-empty check and the templated `!= ''` form are legitimate.
+cat > "${work}/known-good.yaml" <<'YAML'
+          SHOULD_SANDBOX: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test }}
+          if [ -n "${SHOULD_SANDBOX:-}" ]; then
+          if: steps.context.outputs.should_sandbox_test != ''
+          if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '' }}" = "true" ]; then
+YAML
+assert_eq "" "$(find_truthiness_bugs "${work}/known-good.yaml")" \
+  "the truthiness audit accepts the non-empty and != '' forms"
+
+bad_comparisons="$(find_truthiness_bugs "$workflow")"
+assert_eq "" "$bad_comparisons" \
+  "no workflow step compares the sandbox label output against a literal \"true\""
+
 # --- stub curl: answers the label list, the repo probe and the dispatch -----
 # The helper library passes `-o <file>` for the body and prints the status code
 # via `-w '%{http_code}'`, so the stub writes the body to the -o target and
