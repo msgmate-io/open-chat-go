@@ -118,7 +118,11 @@ func autoConsolidationRepo(config map[string]interface{}) string {
 	if value, ok := config[autoConsolidationRepoConfigKey].(string); ok && strings.TrimSpace(value) != "" {
 		return strings.TrimSpace(value)
 	}
-	return strings.TrimSpace(coder.GitHubRepoFromEnv())
+	// The deployment picks the provider with OPEN_CHAT_FORGEJO_REPO (Forgejo)
+	// and falls back to OPEN_CHAT_GITHUB_REPO, so an installation that moved
+	// development to git.msgmate.io consolidates the Forgejo repository while a
+	// GitHub deployment keeps its old behaviour.
+	return strings.TrimSpace(coder.ConsolidationRepoFromEnv())
 }
 
 // autoConsolidationChatConfig decodes a chat's effective shared config.
