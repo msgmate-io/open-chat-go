@@ -1,19 +1,11 @@
 name: PR CI
 
+# Manual fallback only. This used to run on every pull request and on every
+# push to `main`, duplicating `run-pr-ci-tests-and-deployments.yaml` (backend
+# image build, Go tests, E2E) and doubling the runner jobs a single commit
+# queued. The authoritative PR pipeline is the one workflow now; this stays for
+# a targeted manual backend/frontend build.
 on:
-  pull_request:
-    types:
-      - opened
-      - synchronize
-      - reopened
-  # ci#1207: `dev` was removed from the push arm. A PR that targets `dev` is
-  # pushed *to* `dev`, so every commit fired this workflow twice -- once for
-  # `pull_request` (the run that gates the PR) and once for `push[dev]` (a
-  # byte-identical backend+frontend rebuild with no gate consumer). `main`
-  # keeps its push arm: that is the post-merge verification of the promotion.
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -83,7 +75,7 @@ jobs:
           # ci#1207: even `core-only` clones the `community_coder` integration
           # from git.msgmate.io, so install the Forgejo credential rewrite the
           # same way the reusable workflows do before syncing.
-          host="${{ github.server_url }}"; host="${host#https://}"; git config --global url."https://oauth2:${{ secrets.BOT_TOKEN || github.token }}@${host}/".insteadOf "${{ github.server_url }}/"
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           .venv/bin/openchat-integrations sync --frozen --profile core-only
           .venv/bin/openchat-integrations resolve --profile core-only
           echo "GOWORK=$PWD/backend/go.work" >> "$GITHUB_ENV"
