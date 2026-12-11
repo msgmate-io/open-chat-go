@@ -487,7 +487,14 @@ jobs:
       # while the shared key is in use (ci#803 audit).
       max-parallel: 3
       matrix:
-        test: ${{ fromJson(needs.discover.outputs.tests) }}
+        # Every public (core-profile) sandbox test is tagged `private` and runs
+        # in the private CI repository, so discovery legitimately returns `[]`
+        # for the promotion PR. Forgejo cannot expand an empty matrix and leaves
+        # the job `blocked`, which then blocks every `needs:`-dependent gate
+        # (PR Test Merge Requirement, Full Suite Gate, progress comments) with
+        # no error. Seed a sentinel so the matrix still expands; the guard below
+        # turns it into a no-op instead of running a test.
+        test: ${{ fromJson(needs.discover.outputs.tests == '[]' && '["__no_public_tests__"]' || needs.discover.outputs.tests) }}
     env:
       BACKEND_IMAGE: ${{ needs.backend-image.outputs.image_url }}
       # Prebuilt sandbox image (only rebuilt when the sandbox Dockerfile dir
@@ -760,7 +767,7 @@ jobs:
     name: Post Sandbox Benchmark Summary
     runs-on: sandbox-host
     needs: [run-tests, discover]
-    if: ${{ always() && inputs.enabled && inputs.post_results && needs.run-tests.result != 'skipped' }}
+    if: ${{ always() && inputs.enabled && inputs.post_results && needs.run-tests.result != 'skipped' && needs.discover.outputs.tests != '[]' }}
     env:
       COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       GIST_TOKEN: ${{ secrets.GIST_TOKEN || secrets.BOT_TOKEN || github.token }}
