@@ -1,12 +1,22 @@
 import React from "react"
 import { navigate } from "vike/client/router"
 
-// Shared chrome for the public marketing pages (`/overview`, `/compare`,
-// `/team`). It deliberately has no data dependencies: the pages are
-// prerendered at build time, so anything session-dependent would desync the
+// Shared chrome for the public marketing pages (`/compare`, `/team` and the
+// long-form tail on `/`). It deliberately has no data dependencies: the pages
+// are prerendered at build time, so anything session-dependent would desync the
 // static HTML from the hydrated client.
+//
+// "Overview" points at the marketing tail on `/` instead of a dedicated
+// `/overview` route: an overview page is contributed by an optional integration
+// and therefore absent on most instances (`frontend/.gitignore` ignores
+// `pages/overview`). Anchoring into the tail keeps the link working everywhere.
+// Keep OVERVIEW_SECTION_ID in sync with the section ids in
+// `components/marketing/LandingSections.tsx`.
+const OVERVIEW_SECTION_ID = "landing-value-props"
+export const OVERVIEW_HREF = `/#${OVERVIEW_SECTION_ID}`
+
 const NAV: { label: string; href: string }[] = [
-  { label: "Overview", href: "/overview" },
+  { label: "Overview", href: OVERVIEW_HREF },
   { label: "Comparison", href: "/compare" },
   { label: "Team", href: "/team" },
   { label: "Docs", href: "/docs" },
@@ -23,6 +33,38 @@ const buttonVariants = {
   ghost:
     "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
 } as const
+
+// A hash href can target a section on another route (`/#landing-value-props`).
+// `navigate()` only understands routes, so such a link has to be turned into a
+// route change plus an explicit scroll, otherwise the fragment is dropped and
+// the visitor lands on top of the page. Any other route (including a bare
+// fragment or an external URL) keeps the plain client-side navigation.
+const LANDING_ROUTE = "/"
+
+function handleNavigation(event: React.MouseEvent<HTMLAnchorElement>, href: string) {
+  const [path, fragment] = href.split("#")
+  if (fragment === undefined) {
+    event.preventDefault()
+    navigate(href)
+    return
+  }
+  if ((path || LANDING_ROUTE) !== LANDING_ROUTE) {
+    return
+  }
+  event.preventDefault()
+  if (typeof window === "undefined") {
+    return
+  }
+  if (window.location.pathname !== LANDING_ROUTE) {
+    navigate(LANDING_ROUTE)
+  }
+  // The tail is prerendered, so the anchor exists; defer the scroll one frame so
+  // it also works when the landing route mounted just now.
+  window.requestAnimationFrame(() => {
+    document.getElementById(fragment)?.scrollIntoView({ block: "start" })
+    window.history.replaceState(null, "", `${LANDING_ROUTE}#${fragment}`)
+  })
+}
 
 export function MarketingButton({
   href,
@@ -56,10 +98,7 @@ export function MarketingButton({
       href={href}
       className={className}
       data-testid={testId}
-      onClick={(event) => {
-        event.preventDefault()
-        navigate(href)
-      }}
+      onClick={(event) => handleNavigation(event, href)}
     >
       {children}
     </a>
@@ -94,10 +133,7 @@ function MarketingHeader({ active }: { active?: string }) {
                   ? "bg-accent text-accent-foreground"
                   : "text-muted-foreground"
               }`}
-              onClick={(event) => {
-                event.preventDefault()
-                navigate(item.href)
-              }}
+              onClick={(event) => handleNavigation(event, item.href)}
             >
               {item.label}
             </a>
@@ -133,7 +169,7 @@ function MarketingFooter() {
         <FooterColumn
           title="Product"
           links={[
-            { label: "Overview", href: "/overview" },
+            { label: "Overview", href: OVERVIEW_HREF },
             { label: "Comparison", href: "/compare" },
             { label: "Start chat", href: "/chat" },
             { label: "Models", href: "/models" },
@@ -185,10 +221,7 @@ function FooterColumn({
               onClick={
                 link.href.startsWith("http")
                   ? undefined
-                  : (event) => {
-                      event.preventDefault()
-                      navigate(link.href)
-                    }
+                  : (event) => handleNavigation(event, link.href)
               }
             >
               {link.label}
