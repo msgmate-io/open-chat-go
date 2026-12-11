@@ -145,7 +145,7 @@ concurrency:
         && format('{0}-push', github.ref_name)
         || github.event.action == 'closed'
         && format('merged-deploy-{0}-{1}', github.event.pull_request.base.ref, github.event.pull_request.merge_commit_sha)
-        || (github.event.action == 'labeled' || github.event.action == 'unlabeled')
+        || (github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared')
         && contains(github.event.label.name, 'ci-private-')
         && format('pr-ci-gate-{0}', github.event.pull_request.number)
         || format('pr-ci-{0}', github.event.pull_request.number) }}
@@ -678,7 +678,7 @@ jobs:
           # A ci-private-* label change (the async handshake) only needs to
           # re-evaluate the merge gate: the suites for this commit already ran
           # and the private workflow owns them. Skip re-running everything.
-          if { [ "${{ github.event.action }}" = "labeled" ] || [ "${{ github.event.action }}" = "unlabeled" ]; } \
+          if { [ "${{ github.event.action }}" = "labeled" ] || [ "${{ github.event.action }}" = "unlabeled" ] || [ "${{ github.event.action }}" = "label_updated" ] || [ "${{ github.event.action }}" = "label_cleared" ]; } \
              && [[ "${{ github.event.label.name }}" == ci-private-* ]]; then
             echo "Private-CI control label change: gate-only run."
             SHOULD_TEST=""; SHOULD_DEPLOY=""; SHOULD_E2E_TEST=""; SHOULD_SANDBOX_TEST=""; SHOULD_SANDBOX_TAGS=""
@@ -3032,7 +3032,7 @@ jobs:
       always() &&
       github.event_name == 'pull_request' &&
       github.event.action != 'closed' &&
-      !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && contains(github.event.label.name, 'ci-private-'))
+      !((github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared') && contains(github.event.label.name, 'ci-private-'))
     steps:
       - name: Install CI prerequisites
         run: |
@@ -3533,7 +3533,7 @@ jobs:
       always() &&
       github.event_name == 'pull_request' &&
       github.event.pull_request.base.ref == 'production' &&
-      !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && contains(github.event.label.name, 'ci-private-'))
+      !((github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared') && contains(github.event.label.name, 'ci-private-'))
     steps:
       - name: Install CI prerequisites
         run: |
@@ -3616,7 +3616,7 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.action != 'closed' &&
       needs.run-pr-ci-tests-and-deployments.result != 'skipped'
-      && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && contains(github.event.label.name, 'ci-private-'))
+      && !((github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared') && contains(github.event.label.name, 'ci-private-'))
     steps:
       - name: Install CI prerequisites
         run: |
