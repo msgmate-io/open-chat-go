@@ -2,6 +2,16 @@ import type { PartialMessage } from "./PartialMessages";
 
 export type PartialDelta = Partial<PartialMessage>;
 
+/**
+ * Live-bubble commit cadence (ci#1279): at most 4 commits/s.
+ *
+ * Per-frame coalescing still let a busy stream commit ~60x/s, which kept the
+ * renderer re-rendering (and re-parsing) the streamed markdown until a long
+ * coder turn crashed the tab with SIGILL. 250ms is faster than a human can
+ * read and 15x cheaper than a frame.
+ */
+export const PARTIAL_DELTA_MIN_COMMIT_INTERVAL_MS = 250;
+
 type FrameHandle = number | ReturnType<typeof setTimeout>;
 
 function defaultSchedule(cb: () => void): FrameHandle {
@@ -22,6 +32,19 @@ function defaultCancel(handle: FrameHandle) {
 export interface PartialDeltaQueueOptions {
     schedule?: (cb: () => void) => FrameHandle;
     cancel?: (handle: FrameHandle) => void;
+    /**
+     * Minimum wall-clock distance between two commits of the same queue
+     * (ci#1279). Per-frame coalescing still lets a busy stream commit ~60x/s,
+     * which is far more than a human can read and enough to keep the renderer
+     * re-parsing markdown on every frame. 0 (the default) keeps the historical
+     * "one commit per frame" behaviour.
+     */
+    minCommitIntervalMs?: number;
+    /** Clock used for `minCommitIntervalMs` (injectable for tests). */
+    now?: () => number;
+    /** Timer used to bridge the rest of a throttling window (injectable). */
+    delay?: (cb: () => void, ms: number) => ReturnType<typeof setTimeout>;
+    cancelDelay?: (handle: ReturnType<typeof setTimeout>) => void;
 }
 
 interface PendingBatch {
@@ -45,18 +68,62 @@ export function createPartialDeltaQueue(
 ) {
     const schedule = options.schedule ?? defaultSchedule;
     const cancel = options.cancel ?? defaultCancel;
+    const minIntervalMs = Math.max(0, options.minCommitIntervalMs ?? 0);
+    const now = options.now ?? (() => Date.now());
+    const delay = options.delay ?? ((cb: () => void, ms: number) => setTimeout(cb, ms));
+    const cancelDelay =
+        options.cancelDelay ?? ((timer: ReturnType<typeof setTimeout>) => clearTimeout(timer));
 
     let pending = new Map<string, PendingBatch>();
     let handle: FrameHandle | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let lastCommitAt = Number.NEGATIVE_INFINITY;
 
-    const flush = () => {
-        handle = null;
+    const commitPending = () => {
         if (pending.size === 0) return;
         const batch = pending;
         pending = new Map();
+        lastCommitAt = now();
         for (const [chatUUID, entry] of batch) {
             commit(chatUUID, entry.deltas, entry.sessionId);
         }
+    };
+
+    const clearTimer = () => {
+        if (timer !== null) {
+            cancelDelay(timer);
+            timer = null;
+        }
+    };
+
+    const flush = () => {
+        handle = null;
+        clearTimer();
+        commitPending();
+    };
+
+    /**
+     * Throttled scheduling (ci#1279): the frame callback only commits when the
+     * minimum interval since the previous commit has elapsed; otherwise it
+     * parks the batch on a timer and commits when the window is over. Deltas
+     * arriving in between are simply appended to the pending batch, so a burst
+     * of a hundred websocket deltas still produces a single commit.
+     */
+    const scheduleThrottled = () => {
+        if (handle !== null || timer !== null) return;
+        handle = schedule(() => {
+            handle = null;
+            if (pending.size === 0) return;
+            const waitMs = minIntervalMs - (now() - lastCommitAt);
+            if (waitMs > 0) {
+                timer = delay(() => {
+                    timer = null;
+                    commitPending();
+                }, waitMs);
+                return;
+            }
+            commitPending();
+        });
     };
 
     const enqueue = (chatUUID: string, delta: PartialDelta, sessionId?: string) => {
@@ -73,7 +140,9 @@ export function createPartialDeltaQueue(
         } else {
             pending.set(chatUUID, { deltas: [delta], sessionId });
         }
-        if (handle === null) {
+        if (minIntervalMs > 0) {
+            scheduleThrottled();
+        } else if (handle === null) {
             handle = schedule(flush);
         }
     };

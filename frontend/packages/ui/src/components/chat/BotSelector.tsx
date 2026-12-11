@@ -83,6 +83,7 @@ export function BotSelector({
                                     <li><code>GROQ_API_KEY</code></li>
                                     <li><code>LITELLM_API_KEY</code></li>
                                     <li><code>MSGMATE_CLUSTER_API_KEY</code></li>
+                                    <li><code>&lt;NAME&gt;_API_KEY</code> to register a custom provider</li>
                                 </ul>
                             </div>
 
@@ -92,6 +93,7 @@ export function BotSelector({
                                     <li><code>LITELLM_API_HOST</code> (LiteLLM base URL)</li>
                                     <li><code>MSGMATE_CLUSTER_HOST</code> (Msgmate cluster base URL)</li>
                                     <li><code>OLLAMA_API_HOST</code> (Ollama base URL)</li>
+                                    <li><code>&lt;NAME&gt;_API_HOST</code> (or <code>&lt;NAME&gt;_HOST_URL</code>) for a custom provider</li>
                                 </ul>
                             </div>
 
