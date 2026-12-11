@@ -530,7 +530,10 @@ export function EntitiesOverview({
     "/api/v1/chats/action-tasks?count_only=1",
     fetcher,
     {
-      refreshInterval: () => (typeof document !== "undefined" && document.hidden ? 0 : 5000),
+      // ci#1270: this count poll runs a 300-chat message scan server-side; a 30 s
+      // safety poll plus the websocket-driven revalidate keeps the badge fresh
+      // without hammering the server during a long coder session.
+      refreshInterval: () => (typeof document !== "undefined" && document.hidden ? 0 : 30000),
       revalidateOnFocus: true,
     },
   );

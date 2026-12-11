@@ -101,6 +101,30 @@ export {
   type PartialMessageState,
 } from "./components/chat/PartialMessages";
 export { WebsocketHandler, WebsocketHandlerBase } from "./components/WebsocketHandler";
+// --- chat resilience / diagnostics (ci#1280) ------------------------------
+export { ChatViewErrorBoundary, ChatDiagnosticsOverlay } from "./components/chat/ChatErrorBoundary";
+export type { ChatViewErrorBoundaryProps } from "./components/chat/ChatErrorBoundary";
+export {
+  BREADCRUMB_LIMIT,
+  DIAGNOSTICS_GLOBAL_KEY,
+  DIAGNOSTICS_STORAGE_KEY,
+  chatDiagnostics,
+  createBreadcrumbRing,
+  createChatDiagnostics,
+  createRateCounter,
+  createVisibilityGate,
+  installChatDiagnostics,
+  isDiagnosticsModeEnabled,
+  isDocumentHidden,
+} from "./components/chat/chat-diagnostics";
+export type {
+  Breadcrumb,
+  ChatDiagnostics,
+  ChatDiagnosticsErrorReport,
+  ChatDiagnosticsSnapshot,
+  PreviousSessionReport,
+  VisibilityGate,
+} from "./components/chat/chat-diagnostics";
 
 // --- chat cache invalidation ---------------------------------------------
 export {

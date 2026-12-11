@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
+import { capLiveText, capLiveThoughts } from "./partialLiveBuffer";
 
 export interface PartialMessage {
     text: string;
@@ -63,13 +64,21 @@ export const usePartialMessageStore = create<PartialMessageState>()(
                     partialMessages: { 
                         ...state.partialMessages, 
                         [uuid]: {
-                            text: message.text ? currentMessage.text + message.text : currentMessage.text,
+                            // ci#1279: the live buffer is capped to a trailing
+                            // window. Keeping every streamed byte forever made
+                            // long coder turns grow the renderer heap without
+                            // bound; the persisted message is the source of
+                            // truth once the turn finished, so the head of the
+                            // live buffer is never needed by the UI.
+                            text: message.text
+                                ? capLiveText(currentMessage.text + message.text)
+                                : currentMessage.text,
                             thoughts: message.thoughts 
-                                ? currentMessage.thoughts.map((thought, index) => 
+                                ? capLiveThoughts(currentMessage.thoughts.map((thought, index) => 
                                     index < (message.thoughts?.length || 0) 
                                         ? thought + (message.thoughts?.[index] || '')
                                         : thought
-                                  ).concat(message.thoughts?.slice(currentMessage.thoughts.length) || [])
+                                  ).concat(message.thoughts?.slice(currentMessage.thoughts.length) || []))
                                 : currentMessage.thoughts,
                             meta_data: message.meta_data
                                 ? { ...(currentMessage.meta_data || {}), ...message.meta_data }

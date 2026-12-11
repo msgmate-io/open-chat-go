@@ -57,12 +57,8 @@ func (h *ChatsHandler) GetStreamingMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Opportunistically remove stale snapshots of this chat (e.g. after a worker
-	// crash), so a reload never hydrates a zombie bubble. Scoped to the chat: a
-	// GET for one chat must not delete another chat's in-flight snapshot.
-	cutoff := time.Now().Add(-5 * time.Minute)
-	DB.Unscoped().Where("chat_id = ? AND updated_at < ?", chat.ID, cutoff).Delete(&database.StreamingMessage{})
-
+	// Stale snapshots are swept off the request path by
+	// msgmate.StartStreamingSnapshotSweeper; this GET never writes.
 	var snapshot database.StreamingMessage
 	if err := DB.Preload("Sender").
 		Where("chat_id = ?", chat.ID).

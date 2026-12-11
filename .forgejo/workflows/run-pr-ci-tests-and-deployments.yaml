@@ -2532,15 +2532,27 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
             same_repo="false"
           fi
+          # The private full-profile suite is intentionally reserved for the two
+          # integration gates: a consolidation branch (chore/consolidate-*) and
+          # the automatic dev -> main promotion PR. Feature/bugfix PRs get the
+          # public Go + E2E suites only, so routine PR CI stays fast and never
+          # spends private tokens or API calls on a pre-consolidation ticket.
+          private_scope="false"
+          if [ "${{ github.event.pull_request.base.ref }}" = "main" ] && [ "${{ github.event.pull_request.head.ref }}" = "dev" ]; then
+            private_scope="true"
+          fi
+          case "${{ github.event.pull_request.head.ref }}" in
+            chore/consolidate*) private_scope="true" ;;
+          esac
           requested="false"
           if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_test != '' }}" = "true" ] || [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '' }}" = "true" ]; then
             requested="true"
           fi
-          if [ "${same_repo}" = "true" ] && [ "${requested}" = "true" ]; then
+          if [ "${same_repo}" = "true" ] && [ "${private_scope}" = "true" ] && [ "${requested}" = "true" ]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "guard not satisfied (same_repo=${same_repo}, requested=${requested}); remaining steps are skipped"
+            echo "guard not satisfied (same_repo=${same_repo}, private_scope=${private_scope}, requested=${requested}); remaining steps are skipped"
           fi
       - name: Install CI prerequisites
         if: steps.guard.outputs.should_run == 'true'
@@ -3153,6 +3165,21 @@ jobs:
           # blocks the merge; its final label change re-triggers this workflow.
           if [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
             echo "Fork PR: the private repository is not dispatched; skipping."
+            exit 0
+          fi
+          # Only the integration gates run the private suite (see the dispatch
+          # guard): consolidation branches and the dev -> main promotion PR.
+          # Feature/bugfix PRs must not wait on a verdict that was never
+          # dispatched for them.
+          private_scope="false"
+          if [ "${{ github.event.pull_request.base.ref }}" = "main" ] && [ "${{ github.event.pull_request.head.ref }}" = "dev" ]; then
+            private_scope="true"
+          fi
+          case "${{ github.event.pull_request.head.ref }}" in
+            chore/consolidate*) private_scope="true" ;;
+          esac
+          if [ "${private_scope}" != "true" ]; then
+            echo "Private full-profile suite is reserved for consolidation and dev -> main promotion PRs; skipping this gate."
             exit 0
           fi
           sha8="$(printf '%s' "${{ github.event.pull_request.head.sha }}" | cut -c1-8)"
@@ -5935,9 +5962,14 @@ jobs:
             exit 0
           fi
 
+          # Forgejo ignores the head/base query filters on the pulls list and
+          # returns every open PR, so `.[0]` picked an unrelated feature PR and
+          # the guard failed with "titled 'feat...' is not a [Dev promotion] PR".
+          # Filter client-side exactly like the promotion job does.
           pr_json="$(curl -fsSL "${auth[@]}" \
-            "${api}/repos/${REPOSITORY}/pulls?state=open&head=${REPO_OWNER}:dev&base=main&per_page=1")"
-          pr_number="$(jq -r '.[0].number // ""' <<< "$pr_json")"
+            "${api}/repos/${REPOSITORY}/pulls?state=open&per_page=50")"
+          pr="$(jq -c '[.[] | select(.state == "open" and (.head.ref // "") == "dev" and (.base.ref // "") == "main")][0] // null' <<< "$pr_json")"
+          pr_number="$(jq -r '.number // ""' <<< "$pr")"
 
           promotion_job_result="${{ needs.open-dev-to-main-promotion-pr.result }}"
 
@@ -5946,9 +5978,9 @@ jobs:
             exit 1
           fi
 
-          pr_title="$(jq -r '.[0].title // ""' <<< "$pr_json")"
-          pr_head="$(jq -r '.[0].head.sha // ""' <<< "$pr_json")"
-          pr_labels="$(jq -r '[.[0].labels[]?.name] | sort | join(",")' <<< "$pr_json")"
+          pr_title="$(jq -r '.title // ""' <<< "$pr")"
+          pr_head="$(jq -r '.head.sha // ""' <<< "$pr")"
+          pr_labels="$(jq -r '[.labels[]?.name] | sort | join(",")' <<< "$pr")"
 
           case "$pr_title" in
             "[Dev promotion]"*) ;;
@@ -5960,7 +5992,7 @@ jobs:
 
           missing=()
           for label in deploy sandbox-test; do
-            if ! jq -e --arg l "$label" '.[0].labels[]?.name | select(. == $l)' >/dev/null <<< "$pr_json"; then
+            if ! jq -e --arg l "$label" '.labels[]?.name | select(. == $l)' >/dev/null <<< "$pr"; then
               missing+=("$label")
             fi
           done

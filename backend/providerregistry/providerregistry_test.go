@@ -527,3 +527,36 @@ func TestRuntimeConfigVersionAdvancesOnMutation(t *testing.T) {
 		t.Fatalf("expected the runtime config version to advance")
 	}
 }
+
+// A custom provider registered through `<NAME>_API_KEY` also accepts the older
+// `<NAME>_HOST_URL` host variable, and the primary `<NAME>_API_HOST` still wins
+// when both are set (ci#1208).
+func TestCustomProviderHostURLAlias(t *testing.T) {
+	resetRuntimeConfig(t)
+	runtimecfg.SetCustomProviders(nil)
+
+	registry := newTestRegistry(t, []string{
+		"CUSTOM1_API_KEY=sk-custom1",
+		"CUSTOM1_HOST_URL=https://custom1.example/v1/",
+	})
+	endpoint, err := registry.ResolveEndpoint("custom1", "")
+	if err != nil {
+		t.Fatalf("unexpected error resolving the endpoint: %v", err)
+	}
+	if endpoint != "https://custom1.example/v1" {
+		t.Fatalf("expected the CUSTOM1_HOST_URL override, got %q", endpoint)
+	}
+
+	registry = newTestRegistry(t, []string{
+		"CUSTOM1_API_KEY=sk-custom1",
+		"CUSTOM1_HOST_URL=https://custom1.example/v1",
+		"CUSTOM1_API_HOST=https://custom1-api.example/v1",
+	})
+	endpoint, err = registry.ResolveEndpoint("custom1", "")
+	if err != nil {
+		t.Fatalf("unexpected error resolving the endpoint: %v", err)
+	}
+	if endpoint != "https://custom1-api.example/v1" {
+		t.Fatalf("expected CUSTOM1_API_HOST to win over the alias, got %q", endpoint)
+	}
+}

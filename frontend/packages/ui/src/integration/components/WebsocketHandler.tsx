@@ -4,9 +4,17 @@ import { useEffect, useRef, useState } from "react";
 import useWebSocketModule, { ReadyState } from "react-use-websocket";
 import { usePartialMessageStore } from "./chat/PartialMessages";
 import { useAppendPartialMessage, useRemovePartialMessage, useAddPartialMessage } from "./chat/PartialMessages.selectors";
-import { createPartialDeltaQueue } from "./chat/partialDeltaQueue";
+import { PARTIAL_DELTA_MIN_COMMIT_INTERVAL_MS, createPartialDeltaQueue, type PartialDelta } from "./chat/partialDeltaQueue";
+import { chatDiagnostics, createVisibilityGate, type VisibilityGate } from "./chat/chat-diagnostics";
 import { revalidateChatData, revalidateChatStates } from "../lib/chat-cache";
 import { announceWebsocketReconnected } from "../lib/websocket";
+
+/** ci#1280: a streamed delta that arrived while the tab was hidden. */
+type BufferedDelta = {
+    chatUUID: string
+    sessionId?: string
+    delta: PartialDelta
+}
 
 const useWebSocket =
   typeof useWebSocketModule === "function"
@@ -115,15 +123,50 @@ export function WebsocketHandlerBase({
         const appendPartialMessageAction = useAppendPartialMessage()
 
         // Deltas are still applied one by one (the store's per-delta session/seq
-        // merge rules depend on it), but at most once per animation frame.
+        // merge rules depend on it), but throttled to at most 4 commits/s
+        // (ci#1279). Per-frame coalescing still let a long coder turn
+        // re-render — and re-parse the whole streamed markdown — ~60x/s until
+        // the renderer crashed with SIGILL.
         const queueRef = useRef(createPartialDeltaQueue((chatUUID, deltas, sessionId) => {
             for (const delta of deltas) {
                 appendPartialMessageAction(chatUUID, delta, sessionId)
             }
-        }))
+        }, { minCommitIntervalMs: PARTIAL_DELTA_MIN_COMMIT_INTERVAL_MS }))
+
+        // ci#1280: a hidden tab must not apply deltas (no markdown, no re-render,
+        // no layout work nobody can see). They are buffered in arrival order and
+        // replayed through the very same queue once the tab is visible again, so
+        // the transcript catches up exactly - nothing lost, nothing applied twice.
+        const gateRef = useRef<ReturnType<typeof createVisibilityGate<BufferedDelta>> | null>(null)
+        if (gateRef.current === null) {
+            gateRef.current = createVisibilityGate<BufferedDelta>((item) => {
+                queueRef.current.enqueue(item.chatUUID, item.delta, item.sessionId)
+            })
+        }
+
+        useEffect(() => {
+            if (typeof document === 'undefined') {
+                return
+            }
+            const onVisibilityChange = () => {
+                if (document.visibilityState === 'hidden') {
+                    chatDiagnostics.record('visibility:hidden deltas-paused')
+                    return
+                }
+                const flushed = gateRef.current?.flush() ?? 0
+                chatDiagnostics.record(
+                    flushed > 0 ? `visibility:visible flushed=${flushed}` : 'visibility:visible',
+                )
+            }
+            document.addEventListener('visibilitychange', onVisibilityChange)
+            return () => {
+                document.removeEventListener('visibilitychange', onVisibilityChange)
+            }
+        }, [])
 
         useEffect(() => () => {
             // Never drop buffered text on teardown.
+            gateRef.current?.flush()
             queueRef.current.dispose()
         }, [])
       
@@ -156,13 +199,17 @@ export function WebsocketHandlerBase({
                 ) {
                     return;
                 }
-                queueRef.current.enqueue(chatUUID, {
-                    text: parsedMessage?.content?.text,
-                    thoughts: parsedMessage?.content?.reasoning,
-                    meta_data: parsedMessage?.content?.meta_data,
-                    tool_calls: parsedMessage?.content?.tool_calls,
-                    session_id: sessionId,
-                }, sessionId)
+                gateRef.current?.push({
+                    chatUUID,
+                    sessionId,
+                    delta: {
+                        text: parsedMessage?.content?.text,
+                        thoughts: parsedMessage?.content?.reasoning,
+                        meta_data: parsedMessage?.content?.meta_data,
+                        tool_calls: parsedMessage?.content?.tool_calls,
+                        session_id: sessionId,
+                    },
+                })
             }else if(parsedMessage.type === "start_partial_message"){
                 addPartialMessage(chatUUID, {
                     text: parsedMessage?.content?.text || "",
