@@ -25,6 +25,7 @@ import {
 } from "@open-chat-go/ui";
 import { cn, fetcher } from "@/lib/utils";
 import { useBreakpoint } from "@/components/utils";
+import { sortOverviewEntries } from "@/lib/entityOrdering";
 import { CollapseIndicator } from "@open-chat-go/ui";
 import { useSidePanelCollapse } from "@open-chat-go/ui";
 import { NotificationsBell } from "./NotificationsBell";
@@ -139,19 +140,6 @@ function toTitleCase(value: string): string {
     .replace(/\s+/g, " ")
     .trim()
     .replace(/\b\w/g, (char) => char.toUpperCase());
-}
-
-function entryRank(entry: OverviewEntry): number {
-  if (entry.sourceOwned) {
-    return 0;
-  }
-  if (entry.sourceContact) {
-    return 1;
-  }
-  if (entry.sourcePublic) {
-    return 2;
-  }
-  return 3;
 }
 
 function ViewModeToggle({
@@ -632,16 +620,7 @@ export function EntitiesOverview({
       byContactToken.set(bot.bot_contact_token, entry);
     }
 
-    return Array.from(byContactToken.values()).sort((a, b) => {
-      const rankDiff = entryRank(a) - entryRank(b);
-      if (rankDiff !== 0) {
-        return rankDiff;
-      }
-      if (a.isAutomated !== b.isAutomated) {
-        return a.isAutomated ? -1 : 1;
-      }
-      return a.name.localeCompare(b.name);
-    });
+    return sortOverviewEntries(Array.from(byContactToken.values()));
   }, [bots?.rows, contacts?.rows, selfUser?.uuid]);
 
   const integrationOptions = useMemo(() => {
