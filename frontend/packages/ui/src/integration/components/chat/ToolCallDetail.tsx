@@ -62,6 +62,38 @@ const BLOCK_CLASSES =
   "scrollbar-hidden max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-background/60 p-2 font-mono text-[11px] leading-5";
 const INLINE_CLASSES = "rounded bg-muted/60 px-1 py-px font-mono text-[11px]";
 
+// ci#1279: cap what a single tool widget can put in the DOM. A coder tool can
+// return megabytes of structured data; printing it verbatim (pretty or not)
+// makes every re-render of the transcript allocate a huge subtree. Nested
+// values are clamped to MAX_JSON_CHARS and long collections to MAX_ITEMS.
+const MAX_JSON_CHARS = 4 * 1024;
+const MAX_STRING_CHARS = 8 * 1024;
+const MAX_ITEMS = 50;
+
+function stringifyCapped(value: unknown): string {
+  let text: string;
+  try {
+    text = JSON.stringify(value, null, 2);
+  } catch {
+    text = String(value);
+  }
+  if (text.length > MAX_JSON_CHARS) {
+    return `${text.slice(0, MAX_JSON_CHARS)}\n… (${text.length - MAX_JSON_CHARS} more characters)`;
+  }
+  return text;
+}
+
+function CappedCollectionNotice({ total, shown }: { total: number; shown: number }) {
+  if (total <= shown) {
+    return null;
+  }
+  return (
+    <div className="px-1.5 py-1 text-[10px] text-muted-foreground">
+      … {total - shown} more of {total} entries
+    </div>
+  );
+}
+
 // ValueText renders a single value: long/multi-line strings become a readable
 // text block, short scalars stay inline, and structured values recurse into the
 // key/value overview.
@@ -73,36 +105,45 @@ export function ToolValueText({ value, depth = 0 }: { value: unknown; depth?: nu
   }
 
   if (typeof decoded === "string") {
-    return isBlockString(decoded) ? (
-      <pre className={BLOCK_CLASSES}>{decoded}</pre>
-    ) : (
-      <code className={INLINE_CLASSES}>{decoded}</code>
-    );
+    if (!isBlockString(decoded)) {
+      return <code className={INLINE_CLASSES}>{decoded}</code>;
+    }
+    // ci#1279: a tool result string can be a whole file; clamp what is mounted.
+    const clipped =
+      decoded.length > MAX_STRING_CHARS
+        ? `${decoded.slice(0, MAX_STRING_CHARS)}\n… (${decoded.length - MAX_STRING_CHARS} more characters)`
+        : decoded;
+    return <pre className={BLOCK_CLASSES}>{clipped}</pre>;
   }
 
   if (Array.isArray(decoded)) {
     if (decoded.every(isScalar)) {
-      return <code className={INLINE_CLASSES}>{decoded.map(formatScalar).join(", ")}</code>;
-    }
-    if (depth >= 2) {
       return (
-        <pre className={BLOCK_CLASSES}>{JSON.stringify(decoded, null, 2)}</pre>
+        <code className={INLINE_CLASSES}>
+          {decoded.slice(0, MAX_ITEMS).map(formatScalar).join(", ")}
+          {decoded.length > MAX_ITEMS ? `, … (${decoded.length - MAX_ITEMS} more)` : ""}
+        </code>
       );
     }
+    if (depth >= 2) {
+      return <pre className={BLOCK_CLASSES}>{stringifyCapped(decoded)}</pre>;
+    }
+    const shown = decoded.slice(0, MAX_ITEMS);
     return (
       <div className="space-y-1">
-        {decoded.map((item, index) => (
+        {shown.map((item, index) => (
           <div key={index} className="rounded border border-border/50 bg-muted/20 px-1.5 py-1">
             <ToolValueText value={item} depth={depth + 1} />
           </div>
         ))}
+        <CappedCollectionNotice total={decoded.length} shown={shown.length} />
       </div>
     );
   }
 
   if (isPlainObject(decoded)) {
     if (depth >= 2) {
-      return <pre className={BLOCK_CLASSES}>{JSON.stringify(decoded, null, 2)}</pre>;
+      return <pre className={BLOCK_CLASSES}>{stringifyCapped(decoded)}</pre>;
     }
     return <ToolKeyValueTable data={decoded} depth={depth} />;
   }
@@ -125,10 +166,11 @@ export function ToolKeyValueTable({
   if (entries.length === 0) {
     return null;
   }
+  const shownEntries = entries.slice(0, MAX_ITEMS);
   return (
     <div className="overflow-hidden rounded-md border border-border/60">
       <div className="divide-y divide-border/50">
-        {entries.map(([key, value]) => (
+        {shownEntries.map(([key, value]) => (
           <div key={key} className="flex flex-col gap-1 px-2 py-1.5 sm:flex-row sm:gap-2">
             <div className="shrink-0 break-words font-mono text-[11px] font-medium text-muted-foreground sm:w-32">
               {key}
@@ -139,6 +181,7 @@ export function ToolKeyValueTable({
           </div>
         ))}
       </div>
+      <CappedCollectionNotice total={entries.length} shown={shownEntries.length} />
     </div>
   );
 }

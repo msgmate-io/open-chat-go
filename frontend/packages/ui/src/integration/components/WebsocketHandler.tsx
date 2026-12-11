@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import useWebSocketModule, { ReadyState } from "react-use-websocket";
 import { usePartialMessageStore } from "./chat/PartialMessages";
 import { useAppendPartialMessage, useRemovePartialMessage, useAddPartialMessage } from "./chat/PartialMessages.selectors";
-import { createPartialDeltaQueue } from "./chat/partialDeltaQueue";
+import { PARTIAL_DELTA_MIN_COMMIT_INTERVAL_MS, createPartialDeltaQueue } from "./chat/partialDeltaQueue";
 import { revalidateChatData, revalidateChatStates } from "../lib/chat-cache";
 import { announceWebsocketReconnected } from "../lib/websocket";
 
@@ -115,12 +115,15 @@ export function WebsocketHandlerBase({
         const appendPartialMessageAction = useAppendPartialMessage()
 
         // Deltas are still applied one by one (the store's per-delta session/seq
-        // merge rules depend on it), but at most once per animation frame.
+        // merge rules depend on it), but throttled to at most 4 commits/s
+        // (ci#1279). Per-frame coalescing still let a long coder turn
+        // re-render — and re-parse the whole streamed markdown — ~60x/s until
+        // the renderer crashed with SIGILL.
         const queueRef = useRef(createPartialDeltaQueue((chatUUID, deltas, sessionId) => {
             for (const delta of deltas) {
                 appendPartialMessageAction(chatUUID, delta, sessionId)
             }
-        }))
+        }, { minCommitIntervalMs: PARTIAL_DELTA_MIN_COMMIT_INTERVAL_MS }))
 
         useEffect(() => () => {
             // Never drop buffered text on teardown.
