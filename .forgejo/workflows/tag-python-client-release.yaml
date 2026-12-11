@@ -10,7 +10,7 @@ on:
       source_repository:
         description: Source repository containing version file
         required: false
-        default: msgmate-io/open-chat-go
+        default: open-chat/open-chat-go
       source_pr_number:
         description: Source pull request number for comment context
         required: false
@@ -26,7 +26,7 @@ on:
       client_repository:
         description: Python client repository to tag
         required: false
-        default: msgmate-io/open-chat-go-python-client
+        default: open-chat/open-chat-go-python-client
       bot_user:
         description: GitHub username that owns bot comments
         required: false
@@ -44,7 +44,7 @@ jobs:
     name: Create Python Client Tag
     runs-on: ubuntu-latest
     env:
-      API_TOKEN: ${{ secrets.GH_BOT_TOKEN || secrets.BOT_TOKEN || github.token }}
+      API_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
     steps:
       - name: Install jq
         run: |
@@ -65,19 +65,25 @@ jobs:
         run: |
           set -euo pipefail
 
-          commit_json="$(curl -fsSL \
-            -H "Authorization: Bearer ${API_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${SOURCE_REPOSITORY}/commits/${SOURCE_TARGET_REF}")"
-          SOURCE_SHA="$(jq -r '.sha' <<< "$commit_json")"
+          # Forgejo exposes a single commit at /git/commits/{sha}; the
+          # GitHub-shaped /commits/{ref} path 404s, so resolve a branch first and
+          # fall back to the commit endpoint for a SHA.
+          api="${{ github.server_url }}/api/v1"
+          auth=(-H "Authorization: Bearer ${API_TOKEN}" -H "Accept: application/json")
+          commit_json="$(curl -sSL "${auth[@]}" \
+            "${api}/repos/${SOURCE_REPOSITORY}/branches/${SOURCE_TARGET_REF}" || true)"
+          SOURCE_SHA="$(jq -r '.commit.id // empty' <<< "${commit_json:-}" 2>/dev/null || true)"
+          if [ -z "${SOURCE_SHA}" ]; then
+            commit_json="$(curl -fsSL "${auth[@]}" \
+              "${api}/repos/${SOURCE_REPOSITORY}/git/commits/${SOURCE_TARGET_REF}")"
+            SOURCE_SHA="$(jq -r '.sha' <<< "$commit_json")"
+          fi
           SHORT_SHA="$(printf '%s' "$SOURCE_SHA" | cut -c1-12)"
 
           content_json="$(curl -fsSL \
             -H "Authorization: Bearer ${API_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${SOURCE_REPOSITORY}/contents/backend/api/metrics/handler.go?ref=${SOURCE_TARGET_REF}")"
+            -H "Accept: application/json" \
+            "${{ github.server_url }}/api/v1/repos/${SOURCE_REPOSITORY}/contents/backend/api/metrics/handler.go?ref=${SOURCE_TARGET_REF}")"
           VERSION_FILE="$(jq -r '.content' <<< "$content_json" | tr -d '\n' | base64 -d)"
           VERSION="$(printf '%s' "$VERSION_FILE" | sed -n 's/.*var VERSION = "\(.*\)".*/\1/p' | head -n1)"
           if [ -z "$VERSION" ]; then
@@ -120,16 +126,14 @@ jobs:
           set -euo pipefail
           repo_json="$(curl -fsSL \
             -H "Authorization: Bearer ${API_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${CLIENT_REPOSITORY}")"
+            -H "Accept: application/json" \
+            "${{ github.server_url }}/api/v1/repos/${CLIENT_REPOSITORY}")"
           default_branch="$(jq -r '.default_branch' <<< "$repo_json")"
           commit_json="$(curl -fsSL \
             -H "Authorization: Bearer ${API_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/${CLIENT_REPOSITORY}/commits/${default_branch}")"
-          client_sha="$(jq -r '.sha' <<< "$commit_json")"
+            -H "Accept: application/json" \
+            "${{ github.server_url }}/api/v1/repos/${CLIENT_REPOSITORY}/branches/${default_branch}")"
+          client_sha="$(jq -r '.commit.id' <<< "$commit_json")"
           echo "client_sha=${client_sha}" >> "$GITHUB_OUTPUT"
 
       - name: Create tag in python client repository
@@ -149,17 +153,15 @@ jobs:
 
             status_code="$(curl -s -o "$lookup_file" -w "%{http_code}" \
               -H "Authorization: Bearer ${API_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/repos/${CLIENT_REPOSITORY}/git/ref/tags/${tag_name}")"
+              -H "Accept: application/json" \
+              "${{ github.server_url }}/api/v1/repos/${CLIENT_REPOSITORY}/git/refs/tags/${tag_name}")"
 
             if [ "$status_code" = "200" ]; then
               update_payload="$(jq -n --arg sha "$CLIENT_SHA" '{sha: $sha, force: true}')"
               update_status="$(curl -s -o "$write_file" -w "%{http_code}" -X PATCH \
                 -H "Authorization: Bearer ${API_TOKEN}" \
-                -H "Accept: application/vnd.github+json" \
-                -H "X-GitHub-Api-Version: 2022-11-28" \
-                "https://api.github.com/repos/${CLIENT_REPOSITORY}/git/refs/tags/${tag_name}" \
+                -H "Accept: application/json" \
+                "${{ github.server_url }}/api/v1/repos/${CLIENT_REPOSITORY}/git/refs/tags/${tag_name}" \
                 -d "$update_payload")"
               [ "$update_status" = "200" ] && return 0
               echo "::error::Failed updating tag ${tag_name} (status ${update_status})."
@@ -171,9 +173,8 @@ jobs:
               create_payload="$(jq -n --arg ref "refs/tags/${tag_name}" --arg sha "$CLIENT_SHA" '{ref: $ref, sha: $sha}')"
               create_status="$(curl -s -o "$write_file" -w "%{http_code}" -X POST \
                 -H "Authorization: Bearer ${API_TOKEN}" \
-                -H "Accept: application/vnd.github+json" \
-                -H "X-GitHub-Api-Version: 2022-11-28" \
-                "https://api.github.com/repos/${CLIENT_REPOSITORY}/git/refs" \
+                -H "Accept: application/json" \
+                "${{ github.server_url }}/api/v1/repos/${CLIENT_REPOSITORY}/git/refs" \
                 -d "$create_payload")"
               [ "$create_status" = "201" ] && return 0
               if [ "$create_status" = "404" ]; then
@@ -229,14 +230,14 @@ jobs:
           set -euo pipefail
           if [ "$TAG_CREATED" = "true" ]; then
             if [ "$LATEST_TAG_CREATED" = "true" ] && [ -n "$LATEST_TAG_NAME" ]; then
-              latest_install="\`pip install git+https://github.com/${CLIENT_REPOSITORY}.git@${LATEST_TAG_NAME}\`"
+              latest_install="\`pip install git+https://git.msgmate.io/${CLIENT_REPOSITORY}.git@${LATEST_TAG_NAME}\`"
             else
               latest_install=""
             fi
             body="$(cat <<EOF
           Python client tag created: \`${TAG_NAME}\`
 
-          \`pip install git+https://github.com/${CLIENT_REPOSITORY}.git@${TAG_NAME}\`
+          \`pip install git+https://git.msgmate.io/${CLIENT_REPOSITORY}.git@${TAG_NAME}\`
           ${latest_install}
 
           <!-- open-chat-python-client-tag -->
@@ -259,24 +260,21 @@ jobs:
           comment_id="$({
             curl -fsSL \
               -H "Authorization: Bearer ${API_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/repos/${SOURCE_REPOSITORY}/issues/${SOURCE_PR_NUMBER}/comments" \
+              -H "Accept: application/json" \
+              "${{ github.server_url }}/api/v1/repos/${SOURCE_REPOSITORY}/issues/${SOURCE_PR_NUMBER}/comments" \
               | jq -r --arg bot_user "$BOT_USER" '[.[] | select(.user.login == $bot_user and (.body | contains("<!-- open-chat-python-client-tag -->")))][0].id // ""'
           })"
 
           if [ -n "$comment_id" ]; then
             curl -fsSL -X PATCH \
               -H "Authorization: Bearer ${API_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/repos/${SOURCE_REPOSITORY}/issues/comments/${comment_id}" \
+              -H "Accept: application/json" \
+              "${{ github.server_url }}/api/v1/repos/${SOURCE_REPOSITORY}/issues/comments/${comment_id}" \
               -d "$payload" >/dev/null
           else
             curl -fsSL -X POST \
               -H "Authorization: Bearer ${API_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/repos/${SOURCE_REPOSITORY}/issues/${SOURCE_PR_NUMBER}/comments" \
+              -H "Accept: application/json" \
+              "${{ github.server_url }}/api/v1/repos/${SOURCE_REPOSITORY}/issues/${SOURCE_PR_NUMBER}/comments" \
               -d "$payload" >/dev/null
           fi

@@ -76,7 +76,7 @@ func TestResolveProviderEndpointOpenRouterDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got != "https://openrouter.ai/api/v1/" {
+	if got != "https://openrouter.ai/api/v1" {
 		t.Fatalf("expected default openrouter endpoint, got %q", got)
 	}
 }
@@ -86,7 +86,7 @@ func TestResolveProviderEndpointIonosDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got != "https://openai.inference.de-txl.ionos.com/v1/" {
+	if got != "https://openai.inference.de-txl.ionos.com/v1" {
 		t.Fatalf("expected default ionos endpoint, got %q", got)
 	}
 }
@@ -168,5 +168,37 @@ func TestResolveChatProviderEndpointCustomWins(t *testing.T) {
 	}
 	if got != "https://api.deepinfra.com/v1" {
 		t.Fatalf("expected custom endpoint, got %q", got)
+	}
+}
+
+// TestResolveChatProviderEndpointAddsMissingV1 pins the fix for the empty-body
+// 404: a base configured as the bare host or the canonical `/api` root must
+// gain `/v1` before callers append `/chat/completions`.
+func TestResolveChatProviderEndpointAddsMissingV1(t *testing.T) {
+	cases := map[string]string{
+		"https://openrouter.ai/api":  "https://openrouter.ai/api/v1",
+		"https://openrouter.ai":      "https://openrouter.ai/v1",
+		"https://openrouter.ai/api/": "https://openrouter.ai/api/v1",
+	}
+	for in, want := range cases {
+		t.Setenv("OPENROUTER_API_HOST", in)
+		got, err := resolveChatProviderEndpoint("openrouter", "")
+		if err != nil {
+			t.Fatalf("%s: unexpected error: %v", in, err)
+		}
+		if got != want {
+			t.Fatalf("%s: expected %q, got %q", in, want, got)
+		}
+	}
+}
+
+func TestResolveChatProviderEndpointKeepsVersionedPath(t *testing.T) {
+	t.Setenv("OPENROUTER_API_HOST", "https://my-proxy.example/llm")
+	got, err := resolveChatProviderEndpoint("openrouter", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "https://my-proxy.example/llm" {
+		t.Fatalf("custom path must be preserved, got %q", got)
 	}
 }

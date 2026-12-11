@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -12,71 +13,21 @@ import (
 
 	wsapi "backend/api/websocket"
 	"backend/chatstate"
+	"backend/providerregistry"
 	client "github.com/msgmate-io/go-client-integration/goclient"
 
 	"backend/logging"
 )
 
-// providerHostEnv maps provider backends whose API host is configured through
-// a dedicated environment variable. When set, the env host overrides the
-// endpoint stored in the chat's shared config.
-var providerHostEnv = map[string]string{
-	"litellm":         "LITELLM_API_HOST",
-	"msgmate_cluster": "MSGMATE_CLUSTER_HOST",
-}
-
-// resolveProviderEndpoint applies provider-specific endpoint rules: host-env
-// providers (litellm, msgmate_cluster) require a resolvable host, and
-// anthropic falls back to its public API when no host is configured.
+// resolveProviderEndpoint applies the provider-specific endpoint rules: a host
+// env override wins over the configured endpoint, an empty endpoint falls back
+// to the provider's default base URL and providers that require an explicit
+// host (litellm, msgmate_cluster, ...) fail when neither is set. The rules live
+// in backend/providerregistry so custom providers registered by the deployment
+// (through `<NAME>_API_KEY` env vars or the open-chat.yaml `providers:` block)
+// are handled exactly like the built-in ones.
 func resolveProviderEndpoint(backend, endpoint string) (string, error) {
-	if hostEnv, ok := providerHostEnv[backend]; ok {
-		providerHost := strings.TrimSpace(os.Getenv(hostEnv))
-		if providerHost != "" {
-			endpoint = providerHost
-		}
-		endpoint = strings.TrimSpace(endpoint)
-		endpoint = strings.TrimRight(endpoint, "/")
-		if endpoint == "" {
-			return "", fmt.Errorf("missing API host for %s provider", backend)
-		}
-		return endpoint, nil
-	}
-
-	if backend == "anthropic" {
-		anthropicHost := strings.TrimSpace(os.Getenv("ANTHROPIC_API_HOST"))
-		if anthropicHost != "" {
-			endpoint = anthropicHost
-		} else if strings.TrimSpace(endpoint) == "" {
-			endpoint = "https://api.anthropic.com/v1"
-		}
-		endpoint = strings.TrimSpace(endpoint)
-		endpoint = strings.TrimRight(endpoint, "/")
-		if endpoint == "" {
-			return "", fmt.Errorf("missing API host for anthropic provider")
-		}
-	}
-
-	// Fixed public base URLs for well-known OpenAI-compatible providers when no
-	// custom endpoint is configured.
-	switch strings.ToLower(strings.TrimSpace(backend)) {
-	case "openrouter":
-		// A deployment may override the OpenRouter base URL (e.g. to route to
-		// the EU-only cloud at https://eu.openrouter.ai/api/v1 for in-region
-		// routing) without editing every bot's shared config. The env override
-		// wins over a configured endpoint; unset/blank keeps the public default.
-		if openRouterHost := strings.TrimSpace(os.Getenv("OPENROUTER_API_HOST")); openRouterHost != "" {
-			endpoint = openRouterHost
-		}
-		if strings.TrimSpace(endpoint) == "" {
-			endpoint = "https://openrouter.ai/api/v1/"
-		}
-	case "ionos":
-		if strings.TrimSpace(endpoint) == "" {
-			endpoint = "https://openai.inference.de-txl.ionos.com/v1/"
-		}
-	}
-
-	return endpoint, nil
+	return providerregistry.Default().ResolveEndpoint(backend, endpoint)
 }
 
 // resolveChatProviderEndpoint resolves the effective provider endpoint for a
@@ -93,11 +44,36 @@ func resolveChatProviderEndpoint(backend, endpoint string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	resolved = normalizeOpenAICompatibleBase(resolved)
 	resolved = strings.TrimRight(strings.TrimSpace(resolved), "/")
 	if resolved == "" {
 		resolved = "http://localai:8080"
 	}
 	return resolved, nil
+}
+
+// normalizeOpenAICompatibleBase adds the `/v1` segment to a base URL that is
+// just a host (or the canonical `/api` root). This chat path appends
+// `/chat/completions` directly, so a deployment that configured e.g.
+// `OPENROUTER_API_HOST=https://openrouter.ai/api` (a shape the opencode runtime
+// tolerates because it appends the version itself) produced an empty-body HTTP
+// 404 for every legacy/attachment chat while opencode kept working. A path that
+// already carries a version (or any other custom path) is left untouched.
+func normalizeOpenAICompatibleBase(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return raw
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return raw
+	}
+	switch strings.TrimRight(parsed.Path, "/") {
+	case "", "/api":
+		parsed.Path = strings.TrimRight(parsed.Path, "/") + "/v1"
+		return parsed.String()
+	}
+	return raw
 }
 
 func buildConfirmableActionFromToolCall(toolCall map[string]interface{}) map[string]interface{} {
@@ -234,6 +210,32 @@ func toolAskPayload(toolCall map[string]interface{}) (map[string]interface{}, bo
 		return nil, false
 	default:
 		return nil, false
+	}
+
+	// The canonical coder_ask schema (msgmate_coder tools.go coderAskInput)
+	// nests the question under `questions[]`; the flat reads below must also
+	// see a schema-compliant call, or the promoted widget drops the very
+	// options ci#945 fixed carrying (and the sandbox suite's
+	// "the coder_ask question did not carry the expected options" assertion
+	// fails for compliant models). Lift the first question's fields onto the
+	// flat keys; explicit flat keys win when both shapes are present.
+	if questions, ok := args["questions"].([]interface{}); ok && len(questions) > 0 {
+		if q, ok := questions[0].(map[string]interface{}); ok {
+			merged := make(map[string]interface{}, len(args)+len(q))
+			for k, v := range q {
+				merged[k] = v
+			}
+			for k, v := range args {
+				merged[k] = v
+			}
+			if question, ok := q["question"].(string); ok && merged["question"] == nil {
+				merged["question"] = question
+			}
+			if header, ok := q["header"].(string); ok && merged["title"] == nil {
+				merged["title"] = header
+			}
+			args = merged
+		}
 	}
 
 	payload := map[string]interface{}{

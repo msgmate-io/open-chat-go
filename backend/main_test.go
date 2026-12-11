@@ -87,6 +87,68 @@ func TestToOpenChatBootstrapRuntimeIncludesGitSpecs(t *testing.T) {
 	}
 }
 
+func TestToRuntimeCustomProvidersDerivesEnvNames(t *testing.T) {
+	out := toRuntimeCustomProviders(map[string]openChatProviderConfig{
+		"custom-2": {BaseURL: "https://custom2.internal/v1", RequiresHost: true},
+		"custom1":  {APIHostEnv: "CUSTOM1_ENDPOINT", APIKeyEnv: "CUSTOM1_SECRET"},
+		"openai":   {HostEnv: "OPENAI_GATEWAY_URL"},
+	})
+
+	if len(out) != 3 {
+		t.Fatalf("expected 3 registrations, got %d (%+v)", len(out), out)
+	}
+	if out[0].Name != "custom-2" || out[0].BaseURL != "https://custom2.internal/v1" || !out[0].RequiresHost {
+		t.Fatalf("unexpected custom-2 registration: %+v", out[0])
+	}
+	if out[0].APIKeyEnv != "" || out[0].HostEnv != "" {
+		t.Fatalf("expected derived env names to be left to the registry: %+v", out[0])
+	}
+	if out[1].Name != "custom1" || out[1].HostEnv != "CUSTOM1_ENDPOINT" || out[1].APIKeyEnv != "CUSTOM1_SECRET" {
+		t.Fatalf("unexpected custom1 registration: %+v", out[1])
+	}
+	if out[2].Name != "openai" || out[2].HostEnv != "OPENAI_GATEWAY_URL" {
+		t.Fatalf("expected the host_env alias to be honoured: %+v", out[2])
+	}
+}
+
+func TestLoadOpenChatConfigParsesProvidersBlock(t *testing.T) {
+	raw := []byte(`{
+  "providers": {
+    "custom1": {"api_key": "inline-key", "base_url": "https://custom1.internal/v1"},
+    "custom2": {"api_key_env": "CUSTOM2_KEY", "api_host_env": "CUSTOM2_ENDPOINT", "requires_host": true}
+  }
+}`)
+
+	cfg, err := loadOpenChatConfig(raw, "test")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	out := toRuntimeCustomProviders(cfg.Providers)
+	if len(out) != 2 {
+		t.Fatalf("expected 2 providers, got %d", len(out))
+	}
+	if out[0].Name != "custom1" || out[0].APIKey != "inline-key" || out[0].BaseURL != "https://custom1.internal/v1" {
+		t.Fatalf("unexpected custom1 registration: %+v", out[0])
+	}
+	if out[1].APIKeyEnv != "CUSTOM2_KEY" || out[1].HostEnv != "CUSTOM2_ENDPOINT" || !out[1].RequiresHost {
+		t.Fatalf("unexpected custom2 registration: %+v", out[1])
+	}
+}
+
+func TestLoadOpenChatConfigProvidersFromYAML(t *testing.T) {
+	raw := []byte("providers:\n  custom1:\n    base_url: https://custom1.internal/v1\n")
+
+	cfg, err := loadOpenChatConfig(raw, "test")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	out := toRuntimeCustomProviders(cfg.Providers)
+	if len(out) != 1 || out[0].Name != "custom1" || out[0].BaseURL != "https://custom1.internal/v1" {
+		t.Fatalf("unexpected providers parsed from YAML: %+v", out)
+	}
+}
+
 func TestIntegrationCommandPrecedence(t *testing.T) {
 	if !integrationCommandWins("msgmate_coder") {
 		t.Fatal("msgmate_coder must win a duplicated integration command")
