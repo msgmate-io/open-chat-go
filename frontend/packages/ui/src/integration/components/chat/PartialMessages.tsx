@@ -47,6 +47,17 @@ export const usePartialMessageStore = create<PartialMessageState>()(
                 if (currentMessage.session_id && sessionId && currentMessage.session_id !== sessionId) {
                     return { partialMessages: state.partialMessages };
                 }
+                // A delta at or below the seq already contained in the bubble
+                // (hydrated snapshot after a reload, or a redelivered frame)
+                // must be dropped, otherwise the reloaded view duplicates text.
+                if (
+                    typeof message.seq === "number" &&
+                    typeof currentMessage.seq === "number" &&
+                    message.seq > 0 &&
+                    message.seq <= currentMessage.seq
+                ) {
+                    return { partialMessages: state.partialMessages };
+                }
 
                 return { 
                     partialMessages: { 
