@@ -2532,15 +2532,27 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
             same_repo="false"
           fi
+          # The private full-profile suite is intentionally reserved for the two
+          # integration gates: a consolidation branch (chore/consolidate-*) and
+          # the automatic dev -> main promotion PR. Feature/bugfix PRs get the
+          # public Go + E2E suites only, so routine PR CI stays fast and never
+          # spends private tokens or API calls on a pre-consolidation ticket.
+          private_scope="false"
+          if [ "${{ github.event.pull_request.base.ref }}" = "main" ] && [ "${{ github.event.pull_request.head.ref }}" = "dev" ]; then
+            private_scope="true"
+          fi
+          case "${{ github.event.pull_request.head.ref }}" in
+            chore/consolidate*) private_scope="true" ;;
+          esac
           requested="false"
           if [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_test != '' }}" = "true" ] || [ "${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != '' }}" = "true" ]; then
             requested="true"
           fi
-          if [ "${same_repo}" = "true" ] && [ "${requested}" = "true" ]; then
+          if [ "${same_repo}" = "true" ] && [ "${private_scope}" = "true" ] && [ "${requested}" = "true" ]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "guard not satisfied (same_repo=${same_repo}, requested=${requested}); remaining steps are skipped"
+            echo "guard not satisfied (same_repo=${same_repo}, private_scope=${private_scope}, requested=${requested}); remaining steps are skipped"
           fi
       - name: Install CI prerequisites
         if: steps.guard.outputs.should_run == 'true'
@@ -3153,6 +3165,21 @@ jobs:
           # blocks the merge; its final label change re-triggers this workflow.
           if [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ]; then
             echo "Fork PR: the private repository is not dispatched; skipping."
+            exit 0
+          fi
+          # Only the integration gates run the private suite (see the dispatch
+          # guard): consolidation branches and the dev -> main promotion PR.
+          # Feature/bugfix PRs must not wait on a verdict that was never
+          # dispatched for them.
+          private_scope="false"
+          if [ "${{ github.event.pull_request.base.ref }}" = "main" ] && [ "${{ github.event.pull_request.head.ref }}" = "dev" ]; then
+            private_scope="true"
+          fi
+          case "${{ github.event.pull_request.head.ref }}" in
+            chore/consolidate*) private_scope="true" ;;
+          esac
+          if [ "${private_scope}" != "true" ]; then
+            echo "Private full-profile suite is reserved for consolidation and dev -> main promotion PRs; skipping this gate."
             exit 0
           fi
           sha8="$(printf '%s' "${{ github.event.pull_request.head.sha }}" | cut -c1-8)"

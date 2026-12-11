@@ -133,8 +133,9 @@ func validatePasswordStrength(password string) error {
 // - MSGMATE_CLUSTER_API_KEY and optional MSGMATE_CLUSTER_HOST
 // - OPENROUTER_API_KEY
 // - IONOS_API_KEY
-// - any <NAME>_API_KEY (and optional <NAME>_API_HOST) to register a custom
-//   provider called <name>; see backend/providerregistry (ci#1208)
+// - any <NAME>_API_KEY (and optional <NAME>_API_HOST, or the older
+//   <NAME>_HOST_URL spelling) to register a custom provider called <name>;
+//   see backend/providerregistry (ci#1208)
 // - OPEN_CHAT_SEAL_KEY for sealing sensitive values at rest
 //
 // These values are treated as secrets by the bootstrap tooling. Provide them
@@ -1016,21 +1017,31 @@ func runServer(ctx context.Context, c *cli.Command) error {
 	// provider registry exactly like a built-in provider's key (ci#1208). The
 	// built-in variables are declared above; custom ones are discovered because
 	// their names are not known in advance.
-	customProviders := providerregistry.Default().CustomProviders()
-	for _, provider := range customProviders {
-		if provider.APIKeyEnv != "" {
-			if _, exists := runtimeValues[provider.APIKeyEnv]; !exists {
-				if key := os.Getenv(provider.APIKeyEnv); key != "" {
-					runtimeValues[provider.APIKeyEnv] = runtimecfg.Value{Value: key, Sensitive: true}
-				}
-			}
+	registry := providerregistry.Default()
+	customProviders := registry.CustomProviders()
+	mirrorEnv := func(key string) {
+		if key == "" {
+			return
 		}
-		if provider.HostEnv != "" {
-			if _, exists := runtimeValues[provider.HostEnv]; !exists {
-				if host := os.Getenv(provider.HostEnv); host != "" {
-					runtimeValues[provider.HostEnv] = runtimecfg.Value{Value: host, Sensitive: true}
-				}
-			}
+		if _, exists := runtimeValues[key]; exists {
+			return
+		}
+		if value := os.Getenv(key); value != "" {
+			runtimeValues[key] = runtimecfg.Value{Value: value, Sensitive: true}
+		}
+	}
+	for _, name := range registry.Names() {
+		provider, ok := registry.Lookup(name)
+		if !ok {
+			continue
+		}
+		mirrorEnv(provider.APIKeyEnv)
+		mirrorEnv(provider.HostEnv)
+		// The older `<NAME>_HOST_URL` spelling is honoured too, so a deployment
+		// that already exports it (e.g. OPENAI_HOST_URL) reaches the registry
+		// the same way as `<NAME>_API_HOST` (ci#1208).
+		for _, alias := range provider.HostEnvAliases {
+			mirrorEnv(alias)
 		}
 	}
 
@@ -1098,6 +1109,11 @@ func runServer(ctx context.Context, c *cli.Command) error {
 	// it drove is stopped instead of running on headless.
 	logging.Infof("Sweeping local-link leases every %s (grace %s)", chats.DefaultLocalLinkSweepInterval, chats.DefaultLocalLinkGrace)
 	defer chats.StartLocalLinkLeaseSweeper(DB, queueInspector, chats.DefaultLocalLinkSweepInterval)()
+
+	// Abandoned streaming snapshots are swept here instead of inside the
+	// streaming GET, which used to issue a DELETE on every request (ci#1284).
+	logging.Infof("Sweeping abandoned streaming snapshots every %s", msgmate.DefaultStreamingSnapshotSweepInterval)
+	defer msgmate.StartStreamingSnapshotSweeper(msgmate.DefaultStreamingSnapshotSweepInterval)()
 
 	// Message history is the bulk of the SQLite volume and nothing ever removed
 	// it. Prune it off the request path on an interval, keeping a window plus a
