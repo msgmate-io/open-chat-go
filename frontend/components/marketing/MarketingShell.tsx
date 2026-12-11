@@ -181,7 +181,10 @@ function MarketingFooter() {
             { label: "Documentation", href: "/docs" },
             { label: "Tools & integrations", href: "/tools" },
             { label: "Design system", href: "https://msgmate-io.github.io/open-chat-go/" },
-            { label: "API reference", href: "/reference" },
+            // `/docs` selects its article from the URL fragment
+            // (`pages/docs/+Page.tsx`), so this is a real deep link and not a
+            // marketing section anchor - leave it to the browser.
+            { label: "API reference", href: "/docs#rest-api" },
           ]}
         />
         <FooterColumn
