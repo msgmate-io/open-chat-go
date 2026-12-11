@@ -265,10 +265,12 @@ pending child into a false `FAIL`. `FORCE_JS=1` runs the frontend legs even when
 the UI dependencies look uninstalled (CI), `--no-js` skips them entirely.
 
 The harness is itself gated: `PR Test Merge Requirement` runs
-`development/scripts/tests/test_chat_perf_dod_harness.sh` (hermetic - both
-toolchains are stubbed) to pin the verdict logic, then runs the harness against
-the checkout. Only a landed-but-red child is a regression; a pending or skipped
-child is reported, not enforced, so no child PR can block a sibling.
+`development/scripts/tests/test_chat_perf_dod_harness.sh`, which is hermetic
+(both toolchains are stubbed) and pins the verdict logic - a pending child stays
+pending and green, a landed-but-red child fails, and a skipped leg can never
+report the umbrella as complete. The harness itself is cheap enough to run by
+hand or from a child PR while iterating; it is not wired into PR CI as a
+blocking step, because the legs it runs are the child PRs' own suites.
 
 ## Clone the repository
 
