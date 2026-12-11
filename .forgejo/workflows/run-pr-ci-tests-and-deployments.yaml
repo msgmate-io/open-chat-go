@@ -81,9 +81,13 @@ on:
       - opened
       - reopened
       - synchronize
-      - labeled
-      - unlabeled
       - closed
+    # ci#1267: label events must not start a run. Forgejo emits them as
+    # `label_updated`/`label_cleared`, and each one cancelled the in-flight run
+    # through the `pr-ci-<n>` concurrency group - including the run whose merge
+    # gate was waiting for the very `ci-private-*` label that event carried.
+    # The merge gate now waits for the private verdict itself, so no label run
+    # is needed; leaving `labeled`/`unlabeled` out of `types` is the primary fix.
   # ci#1080: the `dev` -> `main` hop used to be driven only by the
   # `pull_request: closed` event of the pull request merged into `dev`. That
   # made the hop depend on *who* merged: GitHub raises no workflow run for
@@ -148,7 +152,7 @@ concurrency:
         || (github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared')
         && contains(github.event.label.name, 'ci-private-')
         && format('pr-ci-gate-{0}', github.event.pull_request.number)
-        || format('pr-ci-{0}', github.event.pull_request.number) }}
+        || format('pr-ci-{0}-{1}', github.event.pull_request.number, github.event.action || 'none') }}
   cancel-in-progress: true
 
 permissions:
