@@ -40,8 +40,18 @@ type AdminActionTaskRow = {
 
 type AdminActionTasksResponse = {
   count: number;
+  total?: number;
+  limit?: number;
+  offset?: number;
+  has_more?: boolean;
   rows: AdminActionTaskRow[];
 };
+
+// One bounded page at a time. Before this the widget requested the admin-wide
+// feed without a window, so the page rendered however many tasks the
+// cross-account scan found (and re-fetched them every 10s). The backend paging
+// keeps the payload and the serialization small.
+const ADMIN_ACTION_TASKS_PAGE_SIZE = 20;
 
 const ACTION_LABELS: Record<string, string> = {
   confirmable_action: "Confirmable action",
@@ -68,12 +78,18 @@ export function AdminActionTasksWidget({
 }: {
   navigateTo: (to: string) => void;
 }) {
-  const { data, error, isLoading, mutate } = useSWR<AdminActionTasksResponse>(
-    "/api/v1/chats/action-tasks?scope=all",
+  const [offset, setOffset] = useState(0);
+  const feedKey = `/api/v1/chats/action-tasks?scope=all&limit=${ADMIN_ACTION_TASKS_PAGE_SIZE}&offset=${offset}`;
+  const { data, error, isLoading, isValidating, mutate } = useSWR<AdminActionTasksResponse>(
+    feedKey,
     fetcher,
     {
-      refreshInterval: () => (typeof document !== "undefined" && document.hidden ? 0 : 10000),
+      // ci#1270: admin scope=all scans every chat; keep the widget on a slow tick.
+      // The admin feed is a heavier cross-account scan; poll less often than the
+      // owner-scoped view and keep the previous page visible while paging.
+      refreshInterval: () => (typeof document !== "undefined" && document.hidden ? 0 : 30000),
       revalidateOnFocus: true,
+      keepPreviousData: true,
     },
   );
   const { data: integrations } = useSWR<{ rows?: Array<{ name?: string }> }>(
@@ -126,7 +142,10 @@ export function AdminActionTasksWidget({
   }
 
   const rows = data?.rows ?? [];
-  const count = data?.count ?? rows.length;
+  const count = data?.total ?? data?.count ?? rows.length;
+  const pageStart = typeof data?.offset === "number" ? data.offset : offset;
+  const hasMore = data?.has_more === true;
+  const canGoBack = pageStart > 0;
 
   const ignoreAll = async () => {
     if (busy || count === 0) {
@@ -151,6 +170,7 @@ export function AdminActionTasksWidget({
         setActionError((await response.text()) || "Failed to ignore pending actions.");
         return;
       }
+      setOffset(0);
       await mutate();
       void globalMutate("/api/v1/chats/action-tasks?count_only=1");
     } catch (err) {
@@ -172,6 +192,16 @@ export function AdminActionTasksWidget({
           </CardTitle>
           <div className="flex items-center gap-2">
             {count > 0 ? <Badge variant="secondary">{count}</Badge> : null}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="shrink-0"
+              disabled={isValidating}
+              onClick={() => void mutate()}
+            >
+              {isValidating ? "Refreshing…" : "Refresh"}
+            </Button>
             <Button
               type="button"
               size="sm"
@@ -252,6 +282,33 @@ export function AdminActionTasksWidget({
             })}
           </div>
         )}
+        {rows.length > 0 ? (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+            <Text type={TextTypes.Body7} color="muted">
+              Showing {pageStart + 1}–{pageStart + rows.length} of {count}
+            </Text>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!canGoBack || isValidating}
+                onClick={() => setOffset(Math.max(0, pageStart - ADMIN_ACTION_TASKS_PAGE_SIZE))}
+              >
+                Previous
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!hasMore || isValidating}
+                onClick={() => setOffset(pageStart + ADMIN_ACTION_TASKS_PAGE_SIZE)}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   );

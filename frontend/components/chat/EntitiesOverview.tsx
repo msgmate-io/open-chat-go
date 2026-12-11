@@ -542,7 +542,10 @@ export function EntitiesOverview({
     "/api/v1/chats/action-tasks?count_only=1",
     fetcher,
     {
-      refreshInterval: () => (typeof document !== "undefined" && document.hidden ? 0 : 5000),
+      // ci#1270: this count poll runs a 300-chat message scan server-side; a 30 s
+      // safety poll plus the websocket-driven revalidate keeps the badge fresh
+      // without hammering the server during a long coder session.
+      refreshInterval: () => (typeof document !== "undefined" && document.hidden ? 0 : 30000),
       revalidateOnFocus: true,
     },
   );
@@ -639,6 +642,14 @@ export function EntitiesOverview({
       }
       if (a.isAutomated !== b.isAutomated) {
         return a.isAutomated ? -1 : 1;
+      }
+      // Prefer bots that come from a configured integration (the bots declared
+      // in open-chat.yaml and provisioned through an integration) over ad-hoc
+      // contacts, so the default bot overview leads with the configured fleet.
+      const integrationDiff =
+        Number(Boolean(b.integrationName)) - Number(Boolean(a.integrationName));
+      if (integrationDiff !== 0) {
+        return integrationDiff;
       }
       return a.name.localeCompare(b.name);
     });
