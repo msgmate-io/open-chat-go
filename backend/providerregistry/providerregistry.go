@@ -42,6 +42,11 @@ type Provider struct {
 	// HostEnv optionally names the environment variable that overrides the
 	// provider's API host.
 	HostEnv string
+	// HostEnvAliases lists the further environment variables consulted for the
+	// API host, in precedence order. Deployments use both the `<NAME>_API_HOST`
+	// and the older `<NAME>_HOST_URL` spelling (e.g. `OPENAI_HOST_URL`), so both
+	// are honoured for every registered provider (ci#1208).
+	HostEnvAliases []string
 	// BaseURL is the provider's default public API base URL.
 	BaseURL string
 	// RequiresHost marks providers without a usable default URL: an empty
@@ -136,6 +141,9 @@ func (r *Registry) Register(provider Provider) {
 	provider.Name = name
 	if provider.HostEnv == "" {
 		provider.HostEnv = hostEnvFor(name)
+	}
+	if len(provider.HostEnvAliases) == 0 {
+		provider.HostEnvAliases = hostEnvAliasesFor(name)
 	}
 	if provider.APIKeyEnv == "" && provider.APIKey == "" {
 		provider.APIKeyEnv = apiKeyEnvFor(name)
@@ -240,9 +248,24 @@ func (r *Registry) ResolveEndpoint(name, endpoint string) (string, error) {
 	if !ok {
 		return endpoint, nil
 	}
+	overridden := false
 	if provider.HostEnv != "" {
 		if host := strings.TrimSpace(r.env(provider.HostEnv)); host != "" {
 			endpoint = host
+			overridden = true
+		}
+	}
+	// Aliases are only a fallback: the primary `<NAME>_API_HOST` variable (or an
+	// explicitly configured HostEnv) always wins over `<NAME>_HOST_URL`.
+	if !overridden {
+		for _, alias := range provider.HostEnvAliases {
+			if alias == "" || alias == provider.HostEnv {
+				continue
+			}
+			if host := strings.TrimSpace(r.env(alias)); host != "" {
+				endpoint = host
+				break
+			}
 		}
 	}
 	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
@@ -288,10 +311,11 @@ func (r *Registry) ensureEnvDiscovery() {
 			continue
 		}
 		discovered[name] = Provider{
-			Name:      name,
-			APIKeyEnv: strings.ToUpper(name) + "_API_KEY",
-			HostEnv:   hostEnvFor(name),
-			Custom:    true,
+			Name:           name,
+			APIKeyEnv:      strings.ToUpper(name) + "_API_KEY",
+			HostEnv:        hostEnvFor(name),
+			HostEnvAliases: hostEnvAliasesFor(name),
+			Custom:         true,
 		}
 	}
 	// Runtime config values may name a provider without being exported to the
@@ -305,10 +329,11 @@ func (r *Registry) ensureEnvDiscovery() {
 			continue
 		}
 		discovered[name] = Provider{
-			Name:      name,
-			APIKeyEnv: strings.ToUpper(name) + "_API_KEY",
-			HostEnv:   hostEnvFor(name),
-			Custom:    true,
+			Name:           name,
+			APIKeyEnv:      strings.ToUpper(name) + "_API_KEY",
+			HostEnv:        hostEnvFor(name),
+			HostEnvAliases: hostEnvAliasesFor(name),
+			Custom:         true,
 		}
 	}
 
@@ -331,13 +356,14 @@ func (r *Registry) ensureEnvDiscovery() {
 			continue
 		}
 		provider := Provider{
-			Name:         name,
-			APIKey:       strings.TrimSpace(custom.APIKey),
-			APIKeyEnv:    strings.TrimSpace(custom.APIKeyEnv),
-			HostEnv:      strings.TrimSpace(custom.HostEnv),
-			BaseURL:      strings.TrimSpace(custom.BaseURL),
-			RequiresHost: custom.RequiresHost,
-			Custom:       true,
+			Name:           name,
+			APIKey:         strings.TrimSpace(custom.APIKey),
+			APIKeyEnv:      strings.TrimSpace(custom.APIKeyEnv),
+			HostEnv:        strings.TrimSpace(custom.HostEnv),
+			BaseURL:        strings.TrimSpace(custom.BaseURL),
+			RequiresHost:   custom.RequiresHost,
+			HostEnvAliases: hostEnvAliasesFor(name),
+			Custom:         true,
 		}
 		if provider.HostEnv == "" {
 			provider.HostEnv = hostEnvFor(name)
@@ -376,14 +402,35 @@ func providerNameFromEnvKey(entry string) (string, bool) {
 	return name, true
 }
 
-// hostEnvFor derives the host override variable of a provider name.
+// hostEnvFor derives the primary host override variable of a provider name.
 func hostEnvFor(name string) string {
-	return strings.ToUpper(strings.ReplaceAll(NormalizeName(name), "-", "_")) + "_API_HOST"
+	return envPrefixFor(name) + "_API_HOST"
+}
+
+// envPrefixFor returns the upper-case, underscore separated variable prefix of a
+// provider name (`custom-1` -> `CUSTOM_1`).
+func envPrefixFor(name string) string {
+	return strings.ToUpper(strings.ReplaceAll(NormalizeName(name), "-", "_"))
+}
+
+// hostEnvAliasesFor returns the host override variables honoured for a provider,
+// in precedence order: the primary `<NAME>_API_HOST` first, then the older
+// `<NAME>_HOST_URL` spelling used by some deployments (ci#1208).
+func hostEnvAliasesFor(name string) []string {
+	prefix := envPrefixFor(name)
+	return []string{prefix + "_API_HOST", prefix + "_HOST_URL"}
+}
+
+// HostEnvNames exposes the environment variables that can override a provider's
+// API host in precedence order. Callers use it to document configuration; they
+// never log values.
+func HostEnvNames(name string) []string {
+	return hostEnvAliasesFor(name)
 }
 
 // apiKeyEnvFor derives the API key variable of a provider name.
 func apiKeyEnvFor(name string) string {
-	return strings.ToUpper(strings.ReplaceAll(NormalizeName(name), "-", "_")) + "_API_KEY"
+	return envPrefixFor(name) + "_API_KEY"
 }
 
 // DefaultHostEnv exposes the derived host override variable name for callers
