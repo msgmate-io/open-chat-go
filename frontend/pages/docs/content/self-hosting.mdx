@@ -198,7 +198,11 @@ change is needed to add a backend:
 ```
 CUSTOM1_API_KEY=...
 CUSTOM1_API_HOST=https://custom1.internal/v1   # optional, overrides the endpoint
+CUSTOM1_HOST_URL=https://custom1.internal/v1   # older alias, also honoured
 ```
+
+The endpoint override is read from `<NAME>_API_HOST` first and then from the
+older `<NAME>_HOST_URL` spelling, so both conventions keep working.
 
 The same registrations can be declared up front in the config file, which is the
 place to pin a default base URL, rename the key variable or repoint a built-in
