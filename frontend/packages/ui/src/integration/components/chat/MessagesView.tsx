@@ -15,6 +15,7 @@ import { MessageInputOptionsMenuItems } from "./MessageInputOptionsButton";
 import { APIRequestError, fetcher, cn } from "../../lib/utils";
 import { revalidateChatData } from "../../lib/chat-cache";
 import { WEBSOCKET_RECONNECTED_EVENT } from "../../lib/websocket";
+import { chatDiagnostics, isDocumentHidden } from "./chat-diagnostics";
 import {
     buildSendMessageBody,
     type BotReplyDeliveryMode,
@@ -60,10 +61,29 @@ const ScrollButton = React.memo(({ scrollRef }: { scrollRef: React.RefObject<HTM
 
     useEffect(() => {
         const scrollElement = scrollRef.current;
-        if (scrollElement) {
+        if (!scrollElement) return;
+        // ci#1280: a hidden tab cannot be scrolled by the user, so the scroll
+        // listener (and its debounce timer) is detached while the document is
+        // hidden and re-attached on the next visibility change.
+        const sync = () => {
+            if (typeof document === "undefined") return;
+            if (document.hidden) {
+                scrollElement.removeEventListener('scroll', handleScroll);
+                if (scrollTimeoutRef.current) {
+                    clearTimeout(scrollTimeoutRef.current);
+                    scrollTimeoutRef.current = null;
+                }
+                return;
+            }
+            scrollElement.removeEventListener('scroll', handleScroll);
             scrollElement.addEventListener('scroll', handleScroll);
-            return () => scrollElement.removeEventListener('scroll', handleScroll);
-        }
+        };
+        sync();
+        document.addEventListener("visibilitychange", sync);
+        return () => {
+            document.removeEventListener("visibilitychange", sync);
+            scrollElement.removeEventListener('scroll', handleScroll);
+        };
     }, [handleScroll]);
 
     useEffect(() => {
@@ -166,6 +186,7 @@ export function MessagesScroll({
     useEffect(() => {
         if (typeof window === "undefined") return;
         const onReconnected = () => {
+            chatDiagnostics.record("socket:reconnect");
             void hydrateStreamingSnapshot();
             void mutateMessages();
         };
@@ -226,8 +247,20 @@ export function MessagesScroll({
     }
 
     useEffect(() => {
+        // ci#1280: no layout work for a tab nobody sees; the pin resumes on the
+        // next visibility change (and the buffered deltas are applied then).
+        if (isDocumentHidden()) return;
         scrollPinRef.current?.schedule();
     }, [messages, partialMessage]);
+
+    useEffect(() => {
+        if (typeof document === "undefined") return;
+        const onVisible = () => {
+            if (!isDocumentHidden()) scrollPinRef.current?.schedule();
+        };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => document.removeEventListener("visibilitychange", onVisible);
+    }, []);
 
     useEffect(() => () => scrollPinRef.current?.cancel(), []);
 
@@ -256,6 +289,8 @@ export function MessagesScroll({
         });
 
         if (!messageData.text && !messageData.attachments) return;
+
+        chatDiagnostics.record(`send chat=${chatUUID ?? "?"} chars=${(normalized.text ?? "").length}`);
 
         setIsSendingMessage(true);
         try {

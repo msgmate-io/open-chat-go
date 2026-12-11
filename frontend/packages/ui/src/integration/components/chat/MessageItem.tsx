@@ -2,8 +2,9 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import logoUrl from "../../assets/logo.png?inline";
 import Prism from "prismjs";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/utils";
+import { chatDiagnostics, isDocumentHidden, RENDER_BREADCRUMB_THROTTLE_MS } from "./chat-diagnostics";
 import "prismjs/themes/prism-tomorrow.css";
 import "prismjs/components/prism-python";
 import "prismjs/components/prism-javascript";
@@ -182,6 +183,47 @@ class MessageMarkdownErrorBoundary extends React.Component<
 }
 
 export function MessageMarkdown({ children }: { children: string | null | undefined }) {
+  // ci#1280: markdown parsing is the most expensive thing the transcript does,
+  // so it must not run for a tab nobody is looking at. While the document is
+  // hidden we keep the raw text (no react-markdown, no Prism highlighting) and
+  // render the parsed markdown once the tab becomes visible again. Nothing is
+  // dropped: the final `children` value is what gets rendered.
+  const [, forceVisibleRender] = useState(0);
+  const deferredHidden = useRef(isDocumentHidden());
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisibilityChange = () => {
+      const hidden = isDocumentHidden();
+      const wasDeferred = deferredHidden.current;
+      deferredHidden.current = hidden;
+      if (wasDeferred && !hidden) {
+        forceVisibleRender((tick) => tick + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
+
+  const hidden = deferredHidden.current || isDocumentHidden();
+
+  // ci#1280 breadcrumb: how long a markdown render took (`markdown-parse Nms`).
+  // Throttled so a fast stream of deltas cannot evict the interesting
+  // breadcrumbs from the 50-entry ring.
+  const renderStartedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+  useEffect(() => {
+    const endedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    chatDiagnostics.recordTiming("markdown-parse", endedAt - renderStartedAt, RENDER_BREADCRUMB_THROTTLE_MS);
+  });
+
+  if (hidden) {
+    return (
+      <div className="chat-markdown-pending whitespace-pre-wrap break-words" data-markdown-deferred="1">
+        {children || ""}
+      </div>
+    );
+  }
+
   return (
     <MessageMarkdownErrorBoundary>
       <Markdown
