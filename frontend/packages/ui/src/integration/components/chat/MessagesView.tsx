@@ -28,6 +28,7 @@ import { Skeleton } from "../../../components/skeleton";
 import {
     INTERACTION_STATUS_POST_SEND_FAST_WINDOW_MS,
     interactionStatusRefreshInterval,
+    type InteractionStatusLike,
 } from "./interactionStatusPolling";
 
 const ScrollButton = React.memo(({ scrollRef }: { scrollRef: React.RefObject<HTMLDivElement> }) => {
@@ -739,14 +740,14 @@ export function MessagesView({
         document.addEventListener("visibilitychange", onVisibilityChange);
         return () => document.removeEventListener("visibilitychange", onVisibilityChange);
     }, []);
-    const { data: interactionStatus, mutate: mutateInteractionStatus } = useSWR(
+    const { data: interactionStatus, mutate: mutateInteractionStatus } = useSWR<InteractionStatusLike>(
         shouldPollStatus ? `/api/v1/chats/${chatUUID}/status` : null,
         fetcher,
         {
             // Called by SWR on every tick, so a status (or visibility) change
             // takes effect on the next interval instead of restarting the timer
             // through a setState-in-effect loop.
-            refreshInterval: () =>
+            refreshInterval: (): number =>
                 interactionStatusRefreshInterval(interactionStatus, {
                     documentHidden: isDocumentHidden,
                     postSendFastUntil,
