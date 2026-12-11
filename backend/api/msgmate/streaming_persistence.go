@@ -150,9 +150,13 @@ func (p *partialMessagePersister) dispose() {
 	}
 }
 
-// cleanStaleStreamingMessages removes snapshot rows that were never disposed
+// CleanStaleStreamingMessages removes snapshot rows that were never disposed
 // (e.g. after a worker crash) and are older than streamingSnapshotStaleAfter.
-func cleanStaleStreamingMessages() {
+//
+// It runs off the request path (see StartStreamingSnapshotSweeper): the
+// streaming GET used to run this DELETE on every request, which turned a
+// latency-critical read into a write and locked streaming_messages rows.
+func CleanStaleStreamingMessages() {
 	db := database.GetGlobalDB()
 	if db == nil {
 		return
@@ -161,4 +165,33 @@ func cleanStaleStreamingMessages() {
 	if err := db.Unscoped().Where("updated_at < ?", cutoff).Delete(&database.StreamingMessage{}).Error; err != nil {
 		logging.Errorf("streaming persistence: stale snapshot cleanup failed: %v", err)
 	}
+}
+
+// DefaultStreamingSnapshotSweepInterval is how often abandoned streaming
+// snapshots are removed. Stale rows are older than streamingSnapshotStaleAfter,
+// so a minute is safely below that window.
+const DefaultStreamingSnapshotSweepInterval = time.Minute
+
+// StartStreamingSnapshotSweeper sweeps abandoned streaming snapshots on a
+// ticker off the request path. It runs once immediately, then every interval.
+// The returned function stops the sweeper.
+func StartStreamingSnapshotSweeper(interval time.Duration) func() {
+	if interval <= 0 {
+		interval = DefaultStreamingSnapshotSweepInterval
+	}
+	CleanStaleStreamingMessages()
+	stop := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				CleanStaleStreamingMessages()
+			case <-stop:
+				return
+			}
+		}
+	}()
+	return func() { close(stop) }
 }
