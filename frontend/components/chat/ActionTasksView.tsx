@@ -377,7 +377,9 @@ export function ActionTasksView({ navigateTo }: { navigateTo: (to: string) => vo
     feedKey,
     fetcher,
     {
-      refreshInterval: () => (typeof document !== "undefined" && document.hidden ? 0 : 5000),
+      // ci#1270: 15 s is enough for the action list; live changes arrive via the
+      // websocket invalidation, and the server scan is expensive.
+      refreshInterval: () => (typeof document !== "undefined" && document.hidden ? 0 : 15000),
       revalidateOnFocus: true,
       // Keep the drained window on screen while the next one loads, so walking
       // forward does not flash the full-page spinner.
