@@ -71,32 +71,45 @@ else
 fi
 
 # --- stub curl: answers the label list, the repo probe and the dispatch -----
+# The helper library passes `-o <file>` for the body and prints the status code
+# via `-w '%{http_code}'`, so the stub writes the body to the -o target and
+# echoes a status code, exactly like curl would.
 mkdir -p "${work}/bin"
 cat > "${work}/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 # Minimal curl stand-in: no network, and it records the dispatched payload.
-out=""; data=""; url=""
+out=""; data=""; url=""; method="GET"
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift 2 ;;
     --data-binary) data="$2"; shift 2 ;;
-    -X|-H|-w|--connect-timeout|--max-time) shift 2 ;;
+    -X) method="$2"; shift 2 ;;
+    -H|-w|--connect-timeout|--max-time) shift 2 ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac
 done
+emit() { # <body> <status>
+  [ -n "$out" ] && printf '%s' "$1" > "$out"
+  printf '%s' "$2"
+}
 case "$url" in
   */actions/workflows/*/dispatches)
     printf '%s' "$data" > "${SANDBOX_DISPATCH_CAPTURE:?SANDBOX_DISPATCH_CAPTURE must be set}"
-    [ -n "$out" ] && printf '{}' > "$out"
-    printf '204'
+    emit '{}' 204
     ;;
-  */issues/*/labels)
-    printf '[]'
+  */issues/*/labels*)
+    case "$method" in
+      # Claiming the per-head handshake label: accept and report success.
+      POST) emit '[]' 200 ;;
+      *) emit '[]' 200 ;;
+    esac
+    ;;
+  */repos/*/labels*)
+    emit '[]' 200
     ;;
   *)
-    [ -n "$out" ] && printf '{}' > "$out"
-    printf 'repo probe (dispatch token) 200\n'
+    emit '{}' 200
     ;;
 esac
 STUB
@@ -153,8 +166,11 @@ if run_step "sandbox-test" "" "$capture"; then
   pass "dispatch step succeeds for a plain sandbox label"
   assert_eq "true" "$(jq -r '.inputs.sandbox_enabled' "$capture")" \
     "a plain 'sandbox-test' label dispatches sandbox_enabled=true"
-  assert_eq "all" "$(jq -r '.inputs.tags' "$capture")" \
-    "an empty tag set asks for the whole suite"
+  # A plain `sandbox-test` label has no tag set, so the step falls back to the
+  # default private suite (`lw`, which the private workflow expands to the
+  # native coder + private tests) instead of the unrunnable `all` priority set.
+  assert_eq "lw" "$(jq -r '.inputs.tags' "$capture")" \
+    "an empty tag set falls back to the default private suite (lw)"
 else
   fail "dispatch step succeeds for a plain sandbox label"
 fi
