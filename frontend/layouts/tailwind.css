@@ -136,6 +136,23 @@
 .landing-float { animation: marketingFloat 6s ease-in-out infinite; }
 .landing-pulse-dot { animation: marketingPulseDot 2.4s ease-in-out infinite; }
 
+/* ci#1314: long-form marketing tail rendered below the cinematic landing hero.
+   The hero keeps `AUTH_SHELL_CLASSES` (`h-full`), so the tail starts one viewport
+   down inside the scrollable `.oc-app-content` wrapper. The native mobile shell
+   is a native-first surface and has no room for a second scroll region, so it
+   hides the tail entirely instead of nesting scroll containers. */
+.landing-marketing-tail {
+  width: 100%;
+}
+
+.landing-marketing-tail [id] {
+  scroll-margin-top: 5rem;
+}
+
+html[data-openchat-runtime="mobile"] .landing-marketing-tail {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .marketing-fade-up,
   .marketing-gradient-text,
