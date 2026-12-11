@@ -36,6 +36,7 @@ import {
 import { ConfirmableActionWidget, type ConfirmableAction } from "./ConfirmableActionWidget";
 import { ChatUIMessageExtras } from "./ChatUIMessageExtras";
 import { ToolValueText } from "./ToolCallDetail";
+import { splitSettledAndLive } from "./partialLiveBuffer";
 import {
   formatToolDuration,
   isCompletedToolStatus,
@@ -71,6 +72,16 @@ import { MoreHorizontal } from "lucide-react";
 
 export { PendingMessageItem, ShinyText };
 
+/**
+ * ci#1279: a code block larger than this is rendered without Prism
+ * highlighting. Prism tokenises the whole block synchronously on the main
+ * thread; on a streamed coder answer a single fenced block can be hundreds of
+ * KB, and highlighting it (plus the DOM it produces) was part of what crashed
+ * long streaming tabs.
+ */
+const MAX_HIGHLIGHT_CHARS = 12 * 1024;
+
+
 const CodeWrapper = ({ children }: { children: React.ReactNode }) => {
   return <div>{children}</div>;
 };
@@ -99,16 +110,27 @@ const CodeBlock = ({
 }) => {
   const language = className?.replace("language-", "") || "text";
   const codeRef = React.useRef<HTMLElement>(null);
+  const codeText = typeof children === "string" ? children : String(children ?? "");
+  // ci#1279: syntax highlighting is O(n) in Prism and allocates a token tree
+  // per code block. Only highlight blocks that can plausibly be highlighted
+  // cheaply; a multi-hundred-KB block is rendered as plain code instead of
+  // driving the renderer out of memory.
+  const shouldHighlight = codeText.length <= MAX_HIGHLIGHT_CHARS;
 
   useEffect(() => {
-    if (typeof children === "string" && children.includes("\n") && codeRef.current) {
+    if (
+      shouldHighlight &&
+      typeof children === "string" &&
+      children.includes("\n") &&
+      codeRef.current
+    ) {
       try {
         Prism.highlightElement(codeRef.current);
       } catch (error) {
         console.error("Prism highlighting error:", error);
       }
     }
-  }, [children, language]);
+  }, [children, language, shouldHighlight]);
 
   const handleCopy = () => {
     const code = typeof children === "string" ? children : String(children);
@@ -181,7 +203,7 @@ class MessageMarkdownErrorBoundary extends React.Component<
   }
 }
 
-export function MessageMarkdown({ children }: { children: string | null | undefined }) {
+function MessageMarkdownImpl({ children }: { children: string | null | undefined }) {
   return (
     <MessageMarkdownErrorBoundary>
       <Markdown
@@ -219,6 +241,48 @@ export function MessageMarkdown({ children }: { children: string | null | undefi
   );
 }
 
+/**
+ * Markdown renderer, memoised by text (ci#1279).
+ *
+ * A streamed turn re-rendered this component for every delta. Without the memo
+ * `react-markdown` re-parsed the entire accumulated answer (including tables and
+ * code fences) on each commit, and Prism re-highlighted every code block. The
+ * settled/live split keeps the streaming path away from markdown entirely, and
+ * this memo keeps a re-render of the surrounding bubble from re-parsing text
+ * that did not change.
+ */
+export const MessageMarkdown = React.memo(MessageMarkdownImpl);
+
+/**
+ * Streaming message body (ci#1279): markdown only for the *settled* prefix,
+ * plain text for the trailing block that is still growing.
+ *
+ * The streamed text is split at the last blank line outside a code fence. That
+ * prefix only changes when a block is completed, so the memoised
+ * `MessageMarkdown` above parses it a bounded number of times instead of once
+ * per delta, and the tail - which changes on every frame - never enters the
+ * markdown/Prism pipeline at all. Once the turn finishes the bubble renders the
+ * normal `MessageMarkdown` over the persisted text, so finished messages keep
+ * their full markdown, tables and syntax highlighting.
+ */
+const StreamingMessageBody = React.memo(function StreamingMessageBody({ text }: { text: string }) {
+  const { settled, live } = splitSettledAndLive(text);
+  return (
+    <>
+      {settled ? <MessageMarkdown>{settled}</MessageMarkdown> : null}
+      {live ? (
+        <div
+          data-testid="streaming-live-tail"
+          className="chat-markdown whitespace-pre-wrap break-words"
+        >
+          {live}
+        </div>
+      ) : null}
+    </>
+  );
+});
+
+
 function mapAttachments(message: { meta_data?: { attachments?: Array<Record<string, unknown>> } }) {
   const rawAttachments = message?.meta_data?.attachments || [];
   return rawAttachments.map((att) => ({
@@ -238,12 +302,27 @@ function wrapInBlockquote(children: React.ReactNode) {
 // consume; keep the alias so the surrounding call sites stay unchanged.
 type MessageToolCall = ToolCallLike;
 
-function safeJSONStringify(value: unknown, pretty = false): string {
+/**
+ * Byte cap for a pretty-printed JSON widget (ci#1279).
+ *
+ * `JSON.stringify(value, null, 2)` renders the whole tool payload into the DOM.
+ * A large tool result then becomes a huge text node (and a huge layout box) per
+ * call, on every render of the transcript. Widgets cap what they print and say
+ * how much was elided instead.
+ */
+const PRETTY_JSON_LIMIT_CHARS = 8 * 1024;
+
+function safeJSONStringify(value: unknown, pretty = false, maxChars?: number): string {
+  let text: string;
   try {
-    return JSON.stringify(value, null, pretty ? 2 : 0);
+    text = JSON.stringify(value, null, pretty ? 2 : 0);
   } catch {
-    return String(value);
+    text = String(value);
   }
+  if (maxChars && text.length > maxChars) {
+    return `${text.slice(0, maxChars)}\n… (${text.length - maxChars} more characters)`;
+  }
+  return text;
 }
 
 function hasRenderableValue(value: unknown): boolean {
@@ -820,7 +899,7 @@ function ToolInitViewer({
             <div className="mb-3">
               <p className="mb-1 text-xs font-medium text-muted-foreground">Update sent with this message</p>
               <pre className="max-h-60 overflow-auto rounded-lg border border-border/60 bg-muted/30 p-3 text-xs leading-5">
-                {JSON.stringify(update, null, 2)}
+                {safeJSONStringify(update, true, PRETTY_JSON_LIMIT_CHARS)}
               </pre>
             </div>
           ) : null}
@@ -828,7 +907,7 @@ function ToolInitViewer({
             <div>
               <p className="mb-1 text-xs font-medium text-muted-foreground">Effective tool init after this message</p>
               <pre className="max-h-60 overflow-auto rounded-lg border border-border/60 bg-muted/30 p-3 text-xs leading-5">
-                {JSON.stringify(effective, null, 2)}
+                {safeJSONStringify(effective, true, PRETTY_JSON_LIMIT_CHARS)}
               </pre>
             </div>
           ) : null}
@@ -1205,7 +1284,11 @@ export function BotMessageItem({
   ) : providerRetryEvent ? (
     <ProviderRetryEventWidget event={providerRetryEvent} />
   ) : (
-    <MessageMarkdown>{normalizedMessageText}</MessageMarkdown>
+    metaFinished ? (
+      <MessageMarkdown>{normalizedMessageText}</MessageMarkdown>
+    ) : (
+      <StreamingMessageBody text={normalizedMessageText} />
+    )
   );
 
   // ci#1105: while a turn is still running, the reasoning/tool-call step must
