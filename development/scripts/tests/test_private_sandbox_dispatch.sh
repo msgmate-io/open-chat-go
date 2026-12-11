@@ -100,6 +100,68 @@ else
   pass "dispatch shell does not compare the label output against \"true\""
 fi
 
+# --- the rest of the wiring: guard, label reset and the label's shape --------
+# A payload pin only proves what the dispatch step posts for a *given* output
+# value. The ci#1242 symptom (no private run for a PR that asked for one) can
+# also reappear one step earlier: a guard that never runs the dispatch step for
+# a sandbox label, or a reset that blanks the output, both leave the payload
+# assertions above untouched while silently skipping the suite forever.
+job_block="$(
+  awk '
+    /^  dispatch-private-sandbox-tests:/ { job = 1; next }
+    job && /^  [a-zA-Z0-9_-]+:$/ { exit }
+    job { print }
+  ' "$workflow"
+)"
+if [ -n "$job_block" ]; then
+  pass "private dispatch job extracted from the workflow"
+else
+  fail "private dispatch job extracted from the workflow (anchor moved?)"
+fi
+
+# The job guard decides whether the dispatch step runs at all. It must treat a
+# sandbox label like a test label: both outputs are label *strings*, so the
+# non-empty check is the only correct truthiness test for them.
+if grep -Fq "outputs.should_sandbox_test != ''" <<< "$job_block"; then
+  pass "the private dispatch guard runs for a sandbox label output"
+else
+  fail "the private dispatch guard runs for a sandbox label output"
+fi
+
+# The promotion PR (the one PR that must always run the heavy private suite)
+# carries every suite label, but `sandbox-test` has no tag suffix. Pinning the
+# label shape catches a tag selector that would otherwise dispatch a suite the
+# runner cannot run, and it documents that the output really is a label string.
+promotion_block="$(
+  awk '
+    /Production promotion PR: forcing full test suite/ { found = 1; next }
+    found && /SHOULD_ANDROID_BUILD_TEST=/ { exit }
+    found { print }
+  ' "$workflow"
+)"
+if [ -n "$promotion_block" ]; then
+  pass "production promotion label block extracted from the workflow"
+else
+  fail "production promotion label block extracted from the workflow (anchor moved?)"
+fi
+assert_eq "sandbox-test" "$(sed -n 's/^ *SHOULD_SANDBOX_TEST="\(.*\)"$/\1/p' <<< "$promotion_block")" \
+  "the promotion PR requests the private suite with the plain 'sandbox-test' label"
+assert_eq "" "$(sed -n 's/^ *SHOULD_SANDBOX_TAGS="\(.*\)"$/\1/p' <<< "$promotion_block")" \
+  "the promotion PR's plain label carries no explicit tag set"
+
+# The `ci-private-*` handshake label events only re-evaluate the merge gate:
+# they reset the outputs so the suites are not dispatched a second time. If that
+# reset kept `should_sandbox_test` populated, every private status label change
+# would dispatch the heavy suite again.
+reset_line="$(grep -F 'SHOULD_TEST="";' "$workflow" || true)"
+if [ -n "$reset_line" ] \
+  && grep -Fq 'SHOULD_SANDBOX_TEST="";' <<< "$reset_line" \
+  && grep -Fq 'SHOULD_SANDBOX_TAGS=""' <<< "$reset_line"; then
+  pass "the private-CI handshake label events reset the sandbox output"
+else
+  fail "the private-CI handshake label events reset the sandbox output"
+fi
+
 # --- stub curl: answers the label list, the repo probe and the dispatch -----
 # The helper library passes `-o <file>` for the body and prints the status code
 # via `-w '%{http_code}'`, so the stub writes the body to the -o target and
