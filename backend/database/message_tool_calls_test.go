@@ -51,9 +51,10 @@ func legacyToolCalls(t *testing.T) []json.RawMessage {
 	return raw
 }
 
-func seedToolCallMessage(t *testing.T, DB *gormDB, raw []json.RawMessage) Message {
+func seedToolCallMessage(t *testing.T, DB *gorm.DB, raw []json.RawMessage) Message {
 	t.Helper()
-	sender := User{Username: "sender", UUID: "sender-uuid"}
+	sender := User{Username: "sender"}
+	sender.UUID = "sender-uuid"
 	if err := DB.Create(&sender).Error; err != nil {
 		t.Fatalf("create sender: %v", err)
 	}
@@ -61,7 +62,8 @@ func seedToolCallMessage(t *testing.T, DB *gormDB, raw []json.RawMessage) Messag
 	if err := DB.Create(&chat).Error; err != nil {
 		t.Fatalf("create chat: %v", err)
 	}
-	message := Message{UUID: "message-a", SenderId: sender.ID, ReceiverId: sender.ID, ChatId: chat.ID, ToolCalls: &raw}
+	message := Message{SenderId: sender.ID, ReceiverId: sender.ID, ChatId: chat.ID, ToolCalls: &raw}
+	message.UUID = "message-a"
 	if err := DB.Create(&message).Error; err != nil {
 		t.Fatalf("create message: %v", err)
 	}
