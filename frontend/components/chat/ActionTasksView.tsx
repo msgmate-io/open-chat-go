@@ -367,6 +367,11 @@ function TaskCard({
 }
 
 export function ActionTasksView({ navigateTo }: { navigateTo: (to: string) => void }) {
+  // Admins get a second, opt-in tab for the cross-account feed. It must never be
+  // mounted on the default view: the `scope=all` scan walks every user's chats,
+  // and mounting it here on page load made the whole "Actions required" view
+  // appear to hang while the admin-wide scan ran.
+  const [activeTab, setActiveTab] = useState<"mine" | "all">("mine");
   // One page per poll (ci#801): the endpoint used to serialize the whole pending
   // backlog on every 5s revalidation, and this view only ever renders a handful
   // of cards. The key carries the window, so SWR keeps one cache entry per
@@ -392,6 +397,8 @@ export function ActionTasksView({ navigateTo }: { navigateTo: (to: string) => vo
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const isAdmin = Boolean(selfUser?.is_admin);
+  const showAdminTab = isAdmin && activeTab === "all";
 
   const visibleTasks = useMemo(
     () => (data?.rows ?? []).filter((task) => !dismissed.has(task.task_key)),
@@ -505,85 +512,125 @@ export function ActionTasksView({ navigateTo }: { navigateTo: (to: string) => vo
             Actions required
           </Text>
           <Text type={TextTypes.Body7} color="muted" className="mt-1">
-            Chats and interactions currently waiting on you.
+            {showAdminTab
+              ? "Pending actions across every account (admin view)."
+              : "Chats and interactions currently waiting on you."}
           </Text>
         </div>
         <div className="flex items-center gap-2">
-          {total > 0 ? (
-            <Badge variant="secondary">
-              {total} pending
-            </Badge>
+          {!showAdminTab && total > 0 ? <Badge variant="secondary">{total} pending</Badge> : null}
+          {!showAdminTab ? (
+            <Button type="button" size="sm" variant="outline" onClick={refresh}>
+              Refresh
+            </Button>
           ) : null}
-          <Button type="button" size="sm" variant="outline" onClick={refresh}>
-            Refresh
-          </Button>
         </div>
       </div>
 
-      {selfUser?.is_admin ? <AdminActionTasksWidget navigateTo={navigateTo} /> : null}
-
-      {actionError ? (
-        <Card className="border-destructive/30 bg-destructive/5">
-          <CardContent className="pt-4">
-            <Text type={TextTypes.Body7} color="destructive">
-              {actionError}
-            </Text>
-          </CardContent>
-        </Card>
+      {isAdmin ? (
+        <div
+          role="tablist"
+          aria-label="Action task scope"
+          className="flex w-full items-center gap-1 rounded-lg border border-border/70 bg-muted/40 p-1"
+        >
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "mine"}
+            size="sm"
+            variant={activeTab === "mine" ? "secondary" : "ghost"}
+            className="flex-1"
+            onClick={() => setActiveTab("mine")}
+          >
+            My actions
+          </Button>
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "all"}
+            size="sm"
+            variant={activeTab === "all" ? "secondary" : "ghost"}
+            className="flex-1"
+            onClick={() => setActiveTab("all")}
+          >
+            All users
+            <Badge variant="outline" className="ml-2 text-[10px]">
+              Admin
+            </Badge>
+          </Button>
+        </div>
       ) : null}
 
-      {isLoading || (loadedOffset !== offset && !current) ? (
-        <div className="flex h-40 items-center justify-center">
-          <LoadingSpinner />
-        </div>
-      ) : loadError ? (
-        <Card className="border-destructive/30 bg-destructive/5">
-          <CardHeader>
-            <CardTitle className="text-base">Could not load action tasks</CardTitle>
-            <CardDescription>Reload the page or try again in a moment.</CardDescription>
-          </CardHeader>
-        </Card>
-      ) : !current ? (
-        <Card className="border-dashed border-border/70 bg-muted/30">
-          <CardHeader>
-            <CardTitle className="text-lg">You&apos;re all caught up</CardTitle>
-            <CardDescription>No interactions currently require your action.</CardDescription>
-          </CardHeader>
-        </Card>
+      {showAdminTab ? (
+        // Mounted only while this tab is active: the cross-account feed is the
+        // expensive one and must not run on the default view.
+        <AdminActionTasksWidget navigateTo={navigateTo} />
       ) : (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <Text type={TextTypes.Body7} color="muted">
-              Task {Math.min(loadedOffset + safeIndex + 1, Math.max(total, 1))} / {total}
-            </Text>
-            {total > 1 ? (
-              <Button type="button" size="sm" variant="ghost" onClick={skipTask}>
-                Next task
-              </Button>
-            ) : null}
-          </div>
+        <>
+          {actionError ? (
+            <Card className="border-destructive/30 bg-destructive/5">
+              <CardContent className="pt-4">
+                <Text type={TextTypes.Body7} color="destructive">
+                  {actionError}
+                </Text>
+              </CardContent>
+            </Card>
+          ) : null}
 
-          <div className="relative pb-3">
-            {peeks[1] ? (
-              <div className="pointer-events-none absolute inset-0 translate-y-3 scale-[0.97] rounded-xl border border-border/50 bg-card/50" />
-            ) : null}
-            {peeks[0] ? (
-              <div className="pointer-events-none absolute inset-0 translate-y-1.5 scale-[0.985] rounded-xl border border-border/60 bg-card/70" />
-            ) : null}
-            <div className="relative z-10">
-              <TaskCard
-                task={current}
-                selfUUID={selfUser?.uuid}
-                busy={busy}
-                onResolved={markResolved}
-                onError={setActionError}
-                onOpen={openChat}
-                onSkip={skipTask}
-                onDismiss={dismissTask}
-              />
+          {isLoading || (loadedOffset !== offset && !current) ? (
+            <div className="flex h-40 items-center justify-center">
+              <LoadingSpinner />
             </div>
-          </div>
-        </div>
+          ) : loadError ? (
+            <Card className="border-destructive/30 bg-destructive/5">
+              <CardHeader>
+                <CardTitle className="text-base">Could not load action tasks</CardTitle>
+                <CardDescription>Reload the page or try again in a moment.</CardDescription>
+              </CardHeader>
+            </Card>
+          ) : !current ? (
+            <Card className="border-dashed border-border/70 bg-muted/30">
+              <CardHeader>
+                <CardTitle className="text-lg">You&apos;re all caught up</CardTitle>
+                <CardDescription>No interactions currently require your action.</CardDescription>
+              </CardHeader>
+            </Card>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <Text type={TextTypes.Body7} color="muted">
+                  Task {Math.min(loadedOffset + safeIndex + 1, Math.max(total, 1))} / {total}
+                </Text>
+                {total > 1 ? (
+                  <Button type="button" size="sm" variant="ghost" onClick={skipTask}>
+                    Next task
+                  </Button>
+                ) : null}
+              </div>
+
+              <div className="relative pb-3">
+                {peeks[1] ? (
+                  <div className="pointer-events-none absolute inset-0 translate-y-3 scale-[0.97] rounded-xl border border-border/50 bg-card/50" />
+                ) : null}
+                {peeks[0] ? (
+                  <div className="pointer-events-none absolute inset-0 translate-y-1.5 scale-[0.985] rounded-xl border border-border/60 bg-card/70" />
+                ) : null}
+                <div className="relative z-10">
+                  <TaskCard
+                    task={current}
+                    selfUUID={selfUser?.uuid}
+                    busy={busy}
+                    onResolved={markResolved}
+                    onError={setActionError}
+                    onOpen={openChat}
+                    onSkip={skipTask}
+                    onDismiss={dismissTask}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
