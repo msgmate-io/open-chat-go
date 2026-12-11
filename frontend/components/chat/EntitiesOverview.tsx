@@ -640,6 +640,14 @@ export function EntitiesOverview({
       if (a.isAutomated !== b.isAutomated) {
         return a.isAutomated ? -1 : 1;
       }
+      // Prefer bots that come from a configured integration (the bots declared
+      // in open-chat.yaml and provisioned through an integration) over ad-hoc
+      // contacts, so the default bot overview leads with the configured fleet.
+      const integrationDiff =
+        Number(Boolean(b.integrationName)) - Number(Boolean(a.integrationName));
+      if (integrationDiff !== 0) {
+        return integrationDiff;
+      }
       return a.name.localeCompare(b.name);
     });
   }, [bots?.rows, contacts?.rows, selfUser?.uuid]);
