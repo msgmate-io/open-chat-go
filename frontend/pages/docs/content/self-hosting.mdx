@@ -198,7 +198,12 @@ change is needed to add a backend:
 ```
 CUSTOM1_API_KEY=...
 CUSTOM1_API_HOST=https://custom1.internal/v1   # optional, overrides the endpoint
+CUSTOM1_HOST_URL=https://custom1.internal/v1   # equivalent alias, same effect
 ```
+
+Both host spellings are accepted (the explicitly configured variable first, then
+`<NAME>_API_HOST`, then `<NAME>_HOST_URL`), so `OPENAI_HOST_URL` works for a
+built-in provider exactly like `OPENAI_API_HOST`.
 
 The same registrations can be declared up front in the config file, which is the
 place to pin a default base URL, rename the key variable or repoint a built-in

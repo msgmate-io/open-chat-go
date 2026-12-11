@@ -1025,11 +1025,14 @@ func runServer(ctx context.Context, c *cli.Command) error {
 				}
 			}
 		}
-		if provider.HostEnv != "" {
-			if _, exists := runtimeValues[provider.HostEnv]; !exists {
-				if host := os.Getenv(provider.HostEnv); host != "" {
-					runtimeValues[provider.HostEnv] = runtimecfg.Value{Value: host, Sensitive: true}
-				}
+		// Every accepted host spelling is mirrored, so an operator may set
+		// either `<NAME>_API_HOST` or `<NAME>_HOST_URL` (ci#1208).
+		for _, hostEnv := range providerregistry.HostEnvNames(provider) {
+			if _, exists := runtimeValues[hostEnv]; exists {
+				continue
+			}
+			if host := os.Getenv(hostEnv); host != "" {
+				runtimeValues[hostEnv] = runtimecfg.Value{Value: host, Sensitive: true}
 			}
 		}
 	}

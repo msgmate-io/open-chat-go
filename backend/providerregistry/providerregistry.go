@@ -240,9 +240,12 @@ func (r *Registry) ResolveEndpoint(name, endpoint string) (string, error) {
 	if !ok {
 		return endpoint, nil
 	}
-	if provider.HostEnv != "" {
-		if host := strings.TrimSpace(r.env(provider.HostEnv)); host != "" {
+	// A host override may be spelled in more than one way; the explicitly
+	// registered variable wins, then the conventional aliases (ci#1208).
+	for _, env := range hostEnvCandidates(provider) {
+		if host := strings.TrimSpace(r.env(env)); host != "" {
 			endpoint = host
+			break
 		}
 	}
 	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
@@ -374,6 +377,42 @@ func providerNameFromEnvKey(entry string) (string, bool) {
 		return "", false
 	}
 	return name, true
+}
+
+// hostURLEnvFor derives the legacy `<NAME>_HOST_URL` spelling of a provider's
+// host override variable.
+func hostURLEnvFor(name string) string {
+	return strings.ToUpper(strings.ReplaceAll(NormalizeName(name), "-", "_")) + "_HOST_URL"
+}
+
+// hostEnvCandidates lists the environment variables that may override a
+// provider's API host, in priority order: the explicitly registered variable,
+// then the conventional spellings `<NAME>_API_HOST` and `<NAME>_HOST_URL`.
+// Accepting both aliases keeps a custom provider configurable as either
+// `CUSTOM1_API_HOST` or `CUSTOM1_HOST_URL` (ci#1208).
+func hostEnvCandidates(provider Provider) []string {
+	candidates := make([]string, 0, 3)
+	seen := make(map[string]bool, 3)
+	add := func(env string) {
+		env = strings.TrimSpace(env)
+		if env == "" || seen[env] {
+			return
+		}
+		seen[env] = true
+		candidates = append(candidates, env)
+	}
+	add(provider.HostEnv)
+	add(hostEnvFor(provider.Name))
+	add(hostURLEnvFor(provider.Name))
+	return candidates
+}
+
+// HostEnvNames returns the environment variables that may carry a provider's API
+// host, in priority order: the explicitly registered variable (when set), then
+// the conventional `<NAME>_API_HOST` and `<NAME>_HOST_URL` spellings. Callers use
+// it to document or mirror configuration; the values are never logged.
+func HostEnvNames(provider Provider) []string {
+	return hostEnvCandidates(provider)
 }
 
 // hostEnvFor derives the host override variable of a provider name.

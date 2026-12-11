@@ -115,6 +115,71 @@ func TestBuiltinHostOverrideWins(t *testing.T) {
 	}
 }
 
+// The ticket spells the built-in host override `<NAME>_HOST_URL`, so both
+// spellings must configure a provider (ci#1208).
+func TestBuiltinHostURLAliasIsAccepted(t *testing.T) {
+	registry := newTestRegistry(t, []string{"OPENAI_HOST_URL=https://openai-host-url.internal/v1/"})
+
+	endpoint, err := registry.ResolveEndpoint("openai", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if endpoint != "https://openai-host-url.internal/v1" {
+		t.Fatalf("expected OPENAI_HOST_URL to override the endpoint, got %q", endpoint)
+	}
+}
+
+func TestHostAPIHostWinsOverHostURLAlias(t *testing.T) {
+	registry := newTestRegistry(t, []string{
+		"OPENAI_API_HOST=https://api-host.internal/v1",
+		"OPENAI_HOST_URL=https://host-url.internal/v1",
+	})
+
+	endpoint, err := registry.ResolveEndpoint("openai", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if endpoint != "https://api-host.internal/v1" {
+		t.Fatalf("expected OPENAI_API_HOST to win over OPENAI_HOST_URL, got %q", endpoint)
+	}
+}
+
+// A custom provider registered from `<NAME>_API_KEY` must accept either host
+// spelling, because deployments already use `<NAME>_HOST_URL`.
+func TestCustomProviderHostURLAliasIsAccepted(t *testing.T) {
+	registry := newTestRegistry(t, []string{
+		"CUSTOM3_API_KEY=custom-three-key",
+		"CUSTOM3_HOST_URL=https://custom3.internal/v1/",
+	})
+
+	provider, ok := registry.Lookup("custom3")
+	if !ok {
+		t.Fatalf("expected custom3 to be discovered from its API key variable")
+	}
+	if !provider.Custom {
+		t.Fatalf("expected custom3 to be marked custom")
+	}
+
+	endpoint, err := registry.ResolveEndpoint("custom3", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if endpoint != "https://custom3.internal/v1" {
+		t.Fatalf("expected the CUSTOM3_HOST_URL override, got %q", endpoint)
+	}
+
+	hosts := HostEnvNames(provider)
+	want := []string{"CUSTOM3_API_HOST", "CUSTOM3_HOST_URL"}
+	if len(hosts) != len(want) {
+		t.Fatalf("expected host candidates %v, got %v", want, hosts)
+	}
+	for i, env := range want {
+		if hosts[i] != env {
+			t.Fatalf("expected host candidates %v, got %v", want, hosts)
+		}
+	}
+}
+
 func TestRequiresHostProviderFailsWithoutHost(t *testing.T) {
 	registry := newTestRegistry(t, nil)
 
