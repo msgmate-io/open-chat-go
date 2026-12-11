@@ -64,6 +64,14 @@ merge the promotion pull request (ci#833, ci#931).
   Get `base=dev` right at creation time - `github_pr_create` takes the base and
   a later retarget costs a full CI cycle.
 
+### Closing a pull request requires a reason (ci#1232)
+
+`github_pr_edit` refuses `state=closed` unless `state_reason` is passed too. The
+reason is posted as a comment *before* the state change, so the reason is on the
+record even if the PATCH fails, and a close that reads back with zero comments
+and zero reviews is reported `verified:false` instead of passing as done. A
+silent close - no comment, no review, branch gone - is not a reviewable write.
+
 ## Pull request conventions (ci#1032)
 
 Every agent-authored pull request must satisfy all five checks below *before*

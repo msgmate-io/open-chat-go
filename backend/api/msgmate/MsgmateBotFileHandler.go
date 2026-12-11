@@ -1,6 +1,7 @@
 package msgmate
 
 import (
+	"backend/providerregistry"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
@@ -55,7 +56,7 @@ func (fh *FileHandlerImpl) ProcessAttachments(attachments []interface{}, backend
 					})
 				} else {
 					// For non-images, handle based on backend
-					if backend != "openai" && strings.HasPrefix(mimeType, "text/") {
+					if !providerregistry.Default().IsOpenAICompatible(backend) && strings.HasPrefix(mimeType, "text/") {
 						// Non-OpenAI backends have no file-upload API, so inline
 						// small text attachments directly into the prompt. Larger
 						// files are skipped to avoid blowing the provider body
@@ -78,7 +79,7 @@ func (fh *FileHandlerImpl) ProcessAttachments(attachments []interface{}, backend
 							"type": "text",
 							"text": "Attached file content:\n" + string(fileBytes),
 						})
-					} else if backend == "openai" {
+					} else if providerregistry.Default().IsOpenAICompatible(backend) {
 						// For OpenAI backend, use file ID approach
 						openAIFileID, err := fh.getOpenAIFileID(fileID)
 						if err != nil {
@@ -203,7 +204,8 @@ func (fh *FileHandlerImpl) UploadToOpenAI(fileID, mimeType string) (string, erro
 	writer.Close()
 
 	// Create request to OpenAI
-	req, err := http.NewRequest("POST", "https://api.openai.com/v1/files", &buf)
+	filesURL := openAIFilesURL()
+	req, err := http.NewRequest("POST", filesURL, &buf)
 	if err != nil {
 		return "", fmt.Errorf("error creating request: %w", err)
 	}
@@ -343,4 +345,15 @@ func (fh *FileHandlerImpl) getFileInfo(fileID string) (*struct {
 // FileHandlerFactory creates a file handler with the given context
 func FileHandlerFactory(botContext *BotContext) FileHandler {
 	return NewFileHandler(botContext)
+}
+
+// openAIFilesURL resolves the OpenAI files endpoint through the provider
+// registry so a deployment can point OpenAI-compatible uploads at its own host
+// (OPENAI_API_HOST) instead of api.openai.com.
+func openAIFilesURL() string {
+	endpoint, err := providerregistry.Default().ResolveEndpoint("openai", "https://api.openai.com/v1/files")
+	if err != nil || strings.TrimSpace(endpoint) == "" {
+		return "https://api.openai.com/v1/files"
+	}
+	return endpoint
 }

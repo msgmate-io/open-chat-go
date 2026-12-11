@@ -961,17 +961,6 @@ func runServer(ctx context.Context, c *cli.Command) error {
 		"REDIS_ADDR":                        {Value: c.String("redis-addr"), Sensitive: false},
 		"REDIS_PASSWORD":                    {Value: c.String("redis-password"), Sensitive: true},
 		"REDIS_DB":                          {Value: fmt.Sprintf("%d", c.Int("redis-db")), Sensitive: false},
-		"OPENAI_API_KEY":                    {Value: os.Getenv("OPENAI_API_KEY"), Sensitive: true},
-		"ANTHROPIC_API_KEY":                 {Value: os.Getenv("ANTHROPIC_API_KEY"), Sensitive: true},
-		"ANTHROPIC_API_HOST":                {Value: os.Getenv("ANTHROPIC_API_HOST"), Sensitive: true},
-		"DEEPINFRA_API_KEY":                 {Value: os.Getenv("DEEPINFRA_API_KEY"), Sensitive: true},
-		"GROQ_API_KEY":                      {Value: os.Getenv("GROQ_API_KEY"), Sensitive: true},
-		"LITELLM_API_KEY":                   {Value: os.Getenv("LITELLM_API_KEY"), Sensitive: true},
-		"LITELLM_API_HOST":                  {Value: os.Getenv("LITELLM_API_HOST"), Sensitive: true},
-		"MSGMATE_CLUSTER_API_KEY":           {Value: os.Getenv("MSGMATE_CLUSTER_API_KEY"), Sensitive: true},
-		"MSGMATE_CLUSTER_HOST":              {Value: os.Getenv("MSGMATE_CLUSTER_HOST"), Sensitive: true},
-		"OPENROUTER_API_KEY":                {Value: os.Getenv("OPENROUTER_API_KEY"), Sensitive: true},
-		"IONOS_API_KEY":                     {Value: os.Getenv("IONOS_API_KEY"), Sensitive: true},
 		"OPEN_CHAT_SEAL_KEY":                {Value: os.Getenv("OPEN_CHAT_SEAL_KEY"), Sensitive: true},
 		"OPEN_CHAT_DEPLOYMENT_TYPE":         {Value: os.Getenv("OPEN_CHAT_DEPLOYMENT_TYPE"), Sensitive: false},
 		"MOBILE_ROUTE_API_WS_TO_UPSTREAM": {
@@ -1000,6 +989,20 @@ func runServer(ctx context.Context, c *cli.Command) error {
 		},
 	}
 
+	// Declare the provider variables from the registry instead of a hard-coded
+	// per-provider list (ci#1208): every registered provider - built-in or one
+	// the deployment added through the open-chat config `providers:` block or
+	// through a `<NAME>_API_KEY` environment variable - contributes the names of
+	// its key/host variables here, so a custom provider's variables show up in
+	// the admin settings view exactly like a built-in provider's. Only names are
+	// declared; the values are marked sensitive, hence always rendered redacted.
+	for key, sensitive := range providerregistry.Default().EnvDeclarations() {
+		if _, exists := runtimeValues[key]; exists {
+			continue
+		}
+		runtimeValues[key] = runtimecfg.Value{Value: os.Getenv(key), Sensitive: sensitive}
+	}
+
 	for _, decl := range integrations.RuntimeEnvDeclarations() {
 		if _, exists := runtimeValues[decl.Key]; exists {
 			continue
@@ -1010,39 +1013,20 @@ func runServer(ctx context.Context, c *cli.Command) error {
 		}
 	}
 
-	// Mirror the providers registered by the deployment into the runtime config
-	// so that a `<NAME>_API_KEY` / `<NAME>_API_HOST` value inherited from the
-	// environment (or from the open-chat config `env:` block) reaches the
-	// provider registry exactly like a built-in provider's key (ci#1208). The
-	// built-in variables are declared above; custom ones are discovered because
-	// their names are not known in advance.
-	customProviders := providerregistry.Default().CustomProviders()
-	for _, provider := range customProviders {
-		if provider.APIKeyEnv != "" {
-			if _, exists := runtimeValues[provider.APIKeyEnv]; !exists {
-				if key := os.Getenv(provider.APIKeyEnv); key != "" {
-					runtimeValues[provider.APIKeyEnv] = runtimecfg.Value{Value: key, Sensitive: true}
-				}
-			}
-		}
-		if provider.HostEnv != "" {
-			if _, exists := runtimeValues[provider.HostEnv]; !exists {
-				if host := os.Getenv(provider.HostEnv); host != "" {
-					runtimeValues[provider.HostEnv] = runtimecfg.Value{Value: host, Sensitive: true}
-				}
-			}
-		}
-	}
-
 	runtimecfg.SetAll(runtimeValues)
 
+	// Custom providers are registered by the deployment, so their names are not
+	// known in advance; log them (redacted) so an operator can confirm what was
+	// picked up from the environment or from open-chat.yaml.
+	customProviders := providerregistry.Default().CustomProviders()
 	if len(customProviders) > 0 {
-		names := make([]string, 0, len(customProviders))
+		descriptions := make([]string, 0, len(customProviders))
 		for _, provider := range customProviders {
-			names = append(names, provider.Name)
+			// Describe() is redacted by construction: it prints the *names* of
+			// the key/host variables and the flags, never their values.
+			descriptions = append(descriptions, provider.Describe())
 		}
-		// Never log key or host values, only which providers were registered.
-		logging.Infof("Registered custom model providers: %s", strings.Join(names, ", "))
+		logging.Infof("Registered custom model providers: %s", strings.Join(descriptions, "; "))
 	}
 
 	redisRuntime, err := resolveRedisRuntime(c)
