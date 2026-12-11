@@ -425,6 +425,12 @@ func botReplyFailureMessage(err error) string {
 		// back-pressure, never a provider fault. It must not suggest switching
 		// model/provider or blame credits/outage.
 		return "Too many AI requests are queued for this provider key right now, so this reply was stopped before reaching the AI provider. Please lower the number of concurrent requests (or wait a moment) and try again. The work already done is kept."
+	case msgmate.FailureReasonProviderBudgetExhausted:
+		// ci#1288: the deployment's provider key hit its spend limit
+		// (OpenRouter 403 key_limit). Every turn fails this way until the
+		// budget is restored, so this must not read like a model or code
+		// error - it is a provider-account capacity stop.
+		return "The AI provider stopped this reply because the provider key has reached its spend limit (provider budget exhausted). This is a limit of the provider account, not an error in this chat, the model or the code. The work already done is kept. An administrator has to raise or rotate the provider key (or enable the documented fallback provider key), then retry."
 	case msgmate.FailureReasonTimeout:
 		return "This turn ran longer than the server's time limit for a single reply and was stopped. The work already done is kept - send another message to continue from here."
 	case msgmate.FailureReasonToolCallBudget:
@@ -486,6 +492,12 @@ func botFailureMessageMetadata(err error) map[string]interface{} {
 	}
 	classification := msgmate.ClassifyGenerationFailure(err)
 	metadata["failure_reason"] = classification.Reason
+	if classification.Reason == msgmate.FailureReasonProviderBudgetExhausted {
+		// ci#1288: distinct, machine-readable budget class so a provider
+		// key_limit stop is never read as a code/model error (and so the
+		// guard/triage can count it).
+		metadata["provider_budget_exhausted"] = true
+	}
 	if msgmate.IsCapacityStopReason(classification.Reason) {
 		// Capacity stop, not a fault: keep it out of the error surface, exactly
 		// like the handler-side applyTerminalFailureMetadata does, and record it

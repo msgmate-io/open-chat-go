@@ -440,3 +440,60 @@ func DefaultHostEnv(name string) string { return hostEnvFor(name) }
 // DefaultAPIKeyEnv exposes the derived API key variable name for callers that
 // document or log configuration (never values).
 func DefaultAPIKeyEnv(name string) string { return apiKeyEnvFor(name) }
+
+// FallbackBackendSuffix is appended to a provider name to name its documented
+// budget fallback provider (ci#1288): `openrouter` -> `openrouter_fallback`.
+const FallbackBackendSuffix = "_fallback"
+
+// BudgetFallbackBackend returns the provider that takes over when primary runs
+// out of budget, and whether one is configured (ci#1288).
+//
+// A per-key spend limit on the deployment key takes every agent turn down at
+// once, so a deployment registers a second key as an ordinary provider - the
+// environment discovery above already does that:
+// `OPENROUTER_FALLBACK_API_KEY` registers the provider `openrouter_fallback`
+// (plus `OPENROUTER_FALLBACK_API_HOST` / its `_HOST_URL` alias when the host
+// differs from the primary's). Nothing has to be hard-coded per provider here;
+// any provider name gets the same treatment.
+//
+// The helper reports the backend name only; it never reads or returns a key
+// value.
+func (r *Registry) BudgetFallbackBackend(primary string) (string, bool) {
+	primary = NormalizeName(primary)
+	if primary == "" || strings.HasSuffix(primary, FallbackBackendSuffix) {
+		// A fallback provider has no fallback of its own: no chains.
+		return "", false
+	}
+	candidate := primary + FallbackBackendSuffix
+	if !r.HasAPIKey(candidate) {
+		return "", false
+	}
+	return candidate, true
+}
+
+// BudgetFallbackBackend is the Default()-registry convenience wrapper around
+// (*Registry).BudgetFallbackBackend.
+func BudgetFallbackBackend(primary string) (string, bool) {
+	return Default().BudgetFallbackBackend(primary)
+}
+
+// FallbackEndpoint resolves the endpoint a budget fallback provider should use.
+// A fallback that configures its own host (or has a default base URL) wins;
+// otherwise the primary's resolved endpoint is reused, because a fallback is
+// normally a second key for the same provider host (ci#1288).
+func (r *Registry) FallbackEndpoint(primary, fallback, primaryEndpoint string) (string, error) {
+	endpoint, err := r.ResolveEndpoint(fallback, "")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(endpoint) == "" {
+		endpoint = strings.TrimRight(strings.TrimSpace(primaryEndpoint), "/")
+	}
+	if endpoint == "" {
+		if _, ok := r.Lookup(primary); !ok {
+			return "", fmt.Errorf("missing API host for %s fallback provider", NormalizeName(primary))
+		}
+		return "", fmt.Errorf("missing API host for %s fallback provider", NormalizeName(fallback))
+	}
+	return endpoint, nil
+}
