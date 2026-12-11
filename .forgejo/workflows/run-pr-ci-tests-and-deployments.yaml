@@ -5953,9 +5953,14 @@ jobs:
             exit 0
           fi
 
+          # Forgejo ignores the head/base query filters on the pulls list and
+          # returns every open PR, so `.[0]` picked an unrelated feature PR and
+          # the guard failed with "titled 'feat...' is not a [Dev promotion] PR".
+          # Filter client-side exactly like the promotion job does.
           pr_json="$(curl -fsSL "${auth[@]}" \
-            "${api}/repos/${REPOSITORY}/pulls?state=open&head=${REPO_OWNER}:dev&base=main&per_page=1")"
-          pr_number="$(jq -r '.[0].number // ""' <<< "$pr_json")"
+            "${api}/repos/${REPOSITORY}/pulls?state=open&per_page=50")"
+          pr="$(jq -c '[.[] | select(.state == "open" and (.head.ref // "") == "dev" and (.base.ref // "") == "main")][0] // null' <<< "$pr_json")"
+          pr_number="$(jq -r '.number // ""' <<< "$pr")"
 
           promotion_job_result="${{ needs.open-dev-to-main-promotion-pr.result }}"
 
@@ -5964,9 +5969,9 @@ jobs:
             exit 1
           fi
 
-          pr_title="$(jq -r '.[0].title // ""' <<< "$pr_json")"
-          pr_head="$(jq -r '.[0].head.sha // ""' <<< "$pr_json")"
-          pr_labels="$(jq -r '[.[0].labels[]?.name] | sort | join(",")' <<< "$pr_json")"
+          pr_title="$(jq -r '.title // ""' <<< "$pr")"
+          pr_head="$(jq -r '.head.sha // ""' <<< "$pr")"
+          pr_labels="$(jq -r '[.labels[]?.name] | sort | join(",")' <<< "$pr")"
 
           case "$pr_title" in
             "[Dev promotion]"*) ;;
@@ -5978,7 +5983,7 @@ jobs:
 
           missing=()
           for label in deploy sandbox-test; do
-            if ! jq -e --arg l "$label" '.[0].labels[]?.name | select(. == $l)' >/dev/null <<< "$pr_json"; then
+            if ! jq -e --arg l "$label" '.labels[]?.name | select(. == $l)' >/dev/null <<< "$pr"; then
               missing+=("$label")
             fi
           done
