@@ -62,6 +62,36 @@ else
   fail "dispatch step shell extracted from the workflow (anchor moved?)"
 fi
 
+# The step's `env:` block that binds the label outputs into the shell. The
+# truthiness test below only matters if the label output actually reaches the
+# step: dropping the binding (or renaming the output) would leave
+# SHOULD_SANDBOX empty and silently post sandbox_enabled=false again.
+step_env="$(
+  awk '
+    /- name: Dispatch private sandbox workflow in CI repository/ { step = 1; next }
+    step && /^        run: \|/ { exit }
+    step { print }
+  ' "$workflow"
+)"
+if [ -n "$step_env" ]; then
+  pass "dispatch step env block extracted from the workflow"
+else
+  fail "dispatch step env block extracted from the workflow (anchor moved?)"
+fi
+
+# ci#1242: the label output must be forwarded as-is (the label string is the
+# payload), and the tag selector must come from the same label detection.
+if grep -Eq 'SHOULD_SANDBOX:.*outputs\.should_sandbox_test' <<< "$step_env"; then
+  pass "the dispatch step is wired to outputs.should_sandbox_test"
+else
+  fail "the dispatch step is wired to outputs.should_sandbox_test"
+fi
+if grep -Eq 'LABEL_TAGS:.*outputs\.should_sandbox_tags' <<< "$step_env"; then
+  pass "the dispatch step is wired to outputs.should_sandbox_tags"
+else
+  fail "the dispatch step is wired to outputs.should_sandbox_tags"
+fi
+
 # The old, broken truthiness test must not come back: `should_sandbox_test` is a
 # label string, so only "non-empty" can mean enabled.
 if grep -q 'SHOULD_SANDBOX:-}" = "true"' <<< "$run_block"; then
