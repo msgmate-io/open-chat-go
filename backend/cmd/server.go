@@ -1013,6 +1013,33 @@ func runServer(ctx context.Context, c *cli.Command) error {
 		}
 	}
 
+	// Mirror the providers registered by the deployment into the runtime config
+	// so that a `<NAME>_API_KEY` / `<NAME>_API_HOST` value inherited from the
+	// environment (or from the open-chat config `env:` block) reaches the
+	// provider registry exactly like a built-in provider's key (ci#1208). The
+	// built-in variables are declared above; custom ones are discovered because
+	// their names are not known in advance.
+	customProviders := providerregistry.Default().CustomProviders()
+	for _, provider := range customProviders {
+		if provider.APIKeyEnv != "" {
+			if _, exists := runtimeValues[provider.APIKeyEnv]; !exists {
+				if key := os.Getenv(provider.APIKeyEnv); key != "" {
+					runtimeValues[provider.APIKeyEnv] = runtimecfg.Value{Value: key, Sensitive: true}
+				}
+			}
+		}
+		// Every accepted host spelling is mirrored, so an operator may set
+		// either `<NAME>_API_HOST` or `<NAME>_HOST_URL` (ci#1208).
+		for _, hostEnv := range providerregistry.HostEnvNames(provider) {
+			if _, exists := runtimeValues[hostEnv]; exists {
+				continue
+			}
+			if host := os.Getenv(hostEnv); host != "" {
+				runtimeValues[hostEnv] = runtimecfg.Value{Value: host, Sensitive: true}
+			}
+		}
+	}
+
 	runtimecfg.SetAll(runtimeValues)
 
 	// Custom providers are registered by the deployment, so their names are not

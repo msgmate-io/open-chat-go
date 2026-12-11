@@ -91,8 +91,12 @@ case "$url" in
     [ -n "$out" ] && printf '{}' > "$out"
     printf '204'
     ;;
-  */issues/*/labels)
-    printf '[]'
+  */issues/*/labels*)
+    # The per-head handshake claim reads the label list with a ?limit query, so
+    # match the path prefix rather than the exact URL. Like real `curl -o`, the
+    # body goes to the -o file and only the status is printed.
+    [ -n "$out" ] && printf '[]' > "$out"
+    printf '200'
     ;;
   *)
     [ -n "$out" ] && printf '{}' > "$out"
@@ -153,8 +157,8 @@ if run_step "sandbox-test" "" "$capture"; then
   pass "dispatch step succeeds for a plain sandbox label"
   assert_eq "true" "$(jq -r '.inputs.sandbox_enabled' "$capture")" \
     "a plain 'sandbox-test' label dispatches sandbox_enabled=true"
-  assert_eq "all" "$(jq -r '.inputs.tags' "$capture")" \
-    "an empty tag set asks for the whole suite"
+  assert_eq "lw" "$(jq -r '.inputs.tags' "$capture")" \
+    "a plain 'sandbox-test' label asks for the default private suite"
 else
   fail "dispatch step succeeds for a plain sandbox label"
 fi
