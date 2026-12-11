@@ -72,7 +72,8 @@ export function AdminActionTasksWidget({
     "/api/v1/chats/action-tasks?scope=all",
     fetcher,
     {
-      refreshInterval: () => (typeof document !== "undefined" && document.hidden ? 0 : 10000),
+      // ci#1270: admin scope=all scans every chat; keep the widget on a slow tick.
+      refreshInterval: () => (typeof document !== "undefined" && document.hidden ? 0 : 30000),
       revalidateOnFocus: true,
     },
   );
