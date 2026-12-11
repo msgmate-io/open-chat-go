@@ -145,6 +145,9 @@ concurrency:
         && format('{0}-push', github.ref_name)
         || github.event.action == 'closed'
         && format('merged-deploy-{0}-{1}', github.event.pull_request.base.ref, github.event.pull_request.merge_commit_sha)
+        || (github.event.action == 'labeled' || github.event.action == 'unlabeled')
+        && contains(github.event.label.name, 'ci-private-')
+        && format('pr-ci-gate-{0}', github.event.pull_request.number)
         || format('pr-ci-{0}', github.event.pull_request.number) }}
   cancel-in-progress: true
 
@@ -3028,7 +3031,8 @@ jobs:
     if: |
       always() &&
       github.event_name == 'pull_request' &&
-      github.event.action != 'closed'
+      github.event.action != 'closed' &&
+      !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && contains(github.event.label.name, 'ci-private-'))
     steps:
       - name: Install CI prerequisites
         run: |
@@ -3122,20 +3126,36 @@ jobs:
             exit 0
           fi
           sha8="$(printf '%s' "${{ github.event.pull_request.head.sha }}" | cut -c1-8)"
-          if grep -qx "ci-private-failed-${sha8}" "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
-            echo "::error::The private full-profile suite failed for ${sha8}; see the private results in the CI repository."
-            exit 1
-          fi
-          if grep -qx "ci-private-pending-${sha8}" "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
-            echo "::error::Private CI is still running asynchronously (ci-private-pending-${sha8}). This gate re-evaluates when the label changes."
-            exit 1
-          fi
-          if grep -qx "ci-private-passed-${sha8}" "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
-            echo "Private full-profile gate: passed for ${sha8}."
-            exit 0
-          fi
-          echo "::error::Private CI has not reported for ${sha8} yet (no ci-private-passed label). Re-run once it starts."
-          exit 1
+          # The private suite is dispatched asynchronously by the same PR run.
+          # Waiting for its per-head verdict here (instead of failing on
+          # `pending`) is what lets the normal run settle the gate; a separate
+          # ci-private-* label-event run must never cancel the run it is
+          # waiting on (its concurrency group is distinct). Bounded so a stuck
+          # private run still fails the gate instead of hanging forever.
+          wait_seconds="${PRIVATE_LABEL_WAIT_SECONDS:-2400}"
+          deadline=$(( $(date +%s) + wait_seconds ))
+          reload_labels() {
+            curl -fsSL -H "Authorization: Bearer ${LABEL_TOKEN}" -H 'Accept: application/json' \
+              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels?per_page=100" \
+              | jq -r '.[].name' > "${RUNNER_TEMP}/pr-labels.txt" || true
+          }
+          while :; do
+            if grep -qx "ci-private-failed-${sha8}" "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
+              echo "::error::The private full-profile suite failed for ${sha8}; see the private results in the CI repository."
+              exit 1
+            fi
+            if grep -qx "ci-private-passed-${sha8}" "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
+              echo "Private full-profile gate: passed for ${sha8}."
+              exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Private CI did not report a verdict for ${sha8} within ${wait_seconds}s (labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt"))."
+              exit 1
+            fi
+            echo "Waiting for the private suite verdict (ci-private-*-${sha8}); re-reading labels in 30s."
+            sleep 30
+            reload_labels
+          done
 
       - name: Require a linked open-chat-go-ci leaf issue
         # ci#813: every feature/bugfix PR implements exactly one leaf issue in
@@ -3512,7 +3532,8 @@ jobs:
     if: |
       always() &&
       github.event_name == 'pull_request' &&
-      github.event.pull_request.base.ref == 'production'
+      github.event.pull_request.base.ref == 'production' &&
+      !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && contains(github.event.label.name, 'ci-private-'))
     steps:
       - name: Install CI prerequisites
         run: |
@@ -3595,6 +3616,7 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.action != 'closed' &&
       needs.run-pr-ci-tests-and-deployments.result != 'skipped'
+      && !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && contains(github.event.label.name, 'ci-private-'))
     steps:
       - name: Install CI prerequisites
         run: |
