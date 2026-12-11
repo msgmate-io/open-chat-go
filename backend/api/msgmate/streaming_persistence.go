@@ -2,6 +2,7 @@ package msgmate
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"backend/database"
@@ -38,6 +39,15 @@ type partialMessagePersister struct {
 // newPartialMessagePersister resolves the chat and creates the initial
 // snapshot row. Returns nil when persistence is not possible (no DB handle,
 // unknown chat); callers must therefore nil-check.
+//
+// ci#1284: `streaming_messages(session_id)` carries a unique index
+// (idx_streaming_messages_session_id_unique), so a duplicated stream start - a
+// double POST, a retried completion after a worker restart, two workers racing
+// on the same session - cannot leave two live snapshots for one session. The
+// start is therefore an idempotent "resume or create": an existing row for the
+// session is reused (with its ownership refreshed) instead of inserting a
+// second one, and a concurrent create that loses the unique-index race is
+// resolved by re-reading the winner's row.
 func newPartialMessagePersister(chatUUID, sessionID string, senderID uint) *partialMessagePersister {
 	db := database.GetGlobalDB()
 	if db == nil || chatUUID == "" || sessionID == "" {
@@ -57,15 +67,73 @@ func newPartialMessagePersister(chatUUID, sessionID string, senderID uint) *part
 	} else {
 		row.ReceiverId = chat.User1Id
 	}
+
+	if existing, found := streamingSnapshotBySession(db, sessionID); found {
+		refreshStreamingSnapshotOwnership(db, chatUUID, existing.ID, row)
+		return &partialMessagePersister{
+			db:        db,
+			chatUUID:  chatUUID,
+			sessionID: sessionID,
+			senderID:  senderID,
+			chatID:    chat.ID,
+			rowID:     existing.ID,
+			lastFlush: time.Now(),
+		}
+	}
+
 	if err := db.Create(row).Error; err != nil {
+		// A concurrent start won the unique-index race: resume its row instead
+		// of reporting a persistence failure.
+		if existing, found := streamingSnapshotBySession(db, sessionID); found {
+			return &partialMessagePersister{
+				db:        db,
+				chatUUID:  chatUUID,
+				sessionID: sessionID,
+				senderID:  senderID,
+				chatID:    chat.ID,
+				rowID:     existing.ID,
+				lastFlush: time.Now(),
+			}
+		}
 		logging.Errorf("streaming persistence: failed to create snapshot row (chat %s): %v", chatUUID, err)
 		return nil
 	}
 	return &partialMessagePersister{
 		db:        db,
 		chatUUID:  chatUUID,
+		sessionID: sessionID,
+		senderID:  senderID,
+		chatID:    chat.ID,
 		rowID:     row.ID,
 		lastFlush: time.Now(),
+	}
+}
+
+// streamingSnapshotBySession returns the live snapshot of a stream session, if
+// one exists. Unscoped: an abandoned row that a sweeper soft-deleted must still
+// be detectable, otherwise the next start would insert a duplicate.
+func streamingSnapshotBySession(db *gorm.DB, sessionID string) (*database.StreamingMessage, bool) {
+	var existing database.StreamingMessage
+	err := db.Unscoped().Where("session_id = ?", sessionID).Order("id DESC").First(&existing).Error
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			logging.Errorf("streaming persistence: failed to look up snapshot by session %s: %v", sessionID, err)
+		}
+		return nil, false
+	}
+	return &existing, true
+}
+
+// refreshStreamingSnapshotOwnership keeps a resumed snapshot pointing at the
+// chat/participants of the new stream start.
+func refreshStreamingSnapshotOwnership(db *gorm.DB, chatUUID string, rowID uint, row *database.StreamingMessage) {
+	err := db.Unscoped().Model(&database.StreamingMessage{}).Where("id = ?", rowID).Updates(map[string]interface{}{
+		"chat_id":     row.ChatId,
+		"sender_id":   row.SenderId,
+		"receiver_id": row.ReceiverId,
+	}).Error
+	if err != nil {
+		logging.Errorf("streaming persistence: failed to refresh snapshot ownership (chat %s): %v", chatUUID, err)
 	}
 }
 
