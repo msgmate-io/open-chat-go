@@ -32,7 +32,7 @@
 #       frontend/packages/ui/.../chat/transcriptRenderProfiler.test.ts,
 #       .forgejo/workflows/perf-budgets-nightly.yaml
 #
-# Usage: development/scripts/verify_chat_perf_dod.sh [--json]
+# Usage: development/scripts/verify_chat_perf_dod.sh [--json] [--no-js]
 # Env:   GO_BIN (default: go), NPM_BIN (default: npx),
 #        FORCE_JS=1 to run the frontend legs even when node_modules is absent.
 #
@@ -41,7 +41,17 @@
 set -uo pipefail
 
 json=0
-[ "${1:-}" = "--json" ] && json=1
+no_js=0
+for arg in "$@"; do
+    case "$arg" in
+        --json) json=1 ;;
+        --no-js) no_js=1 ;;
+        *)
+            echo "harness error: unknown argument '$arg'" >&2
+            exit 2
+            ;;
+    esac
+done
 
 root=$(cd "$(dirname "$0")/../.." && pwd) || exit 2
 [ -d "$root/backend" ] || { echo "harness error: $root is not the repo root" >&2; exit 2; }
@@ -100,6 +110,10 @@ run_go() {
 # run_js <item> <label> <test file relative to frontend/packages/ui>
 run_js() {
     local item=$1 label=$2 file=$3
+    if [ "$no_js" -eq 1 ]; then
+        report "$item" "$label" 'SKIP (--no-js)'
+        return
+    fi
     if [ ! -f "$UI_DIR/$file" ]; then
         report "$item" "$label" 'PENDING (acceptance test not landed yet)'
         return

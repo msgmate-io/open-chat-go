@@ -88,6 +88,11 @@ run_harness() { # env assignments...; FORCE_JS is on so the frontend legs run
         FORCE_JS=1 "$@" ./development/scripts/verify_chat_perf_dod.sh 2>&1 )
 }
 
+run_harness_args() { # script arguments... (no env overrides)
+    ( cd "$repo" && env PATH="$repo/bin:$PATH" GO_BIN="$repo/bin/go" NPM_BIN="$repo/bin/npx" \
+        FORCE_JS=1 ./development/scripts/verify_chat_perf_dod.sh "$@" 2>&1 )
+}
+
 record() { # ok|not-ok, description, detail
     case_no=$(( case_no + 1 ))
     if [ "$1" = ok ]; then
@@ -197,6 +202,30 @@ expect_exit 0 "an empty frontend suite is pending, not a regression" \
     GO_STUB_MODE=pass JS_STUB_MODE=notests
 expect_contains 'PENDING' 'the empty suite is reported as pending'
 expect_contains 'ci#1275 DoD: incomplete' 'the empty suite keeps the DoD incomplete'
+
+# --- --no-js skips the frontend legs, and unknown args are an error --------
+new_repo
+set +e
+case_out=$(run_harness_args --no-js)
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] && printf '%s' "$case_out" | grep -q 'SKIP (--no-js)'; then
+    record ok "--no-js skips the frontend legs"
+else
+    record "not ok" "--no-js skips the frontend legs (exit $rc)" "$case_out"
+fi
+expect_contains 'ci#1275 DoD: incomplete' 'a skipped frontend leg keeps the DoD incomplete'
+
+new_repo
+set +e
+case_out=$(run_harness_args --nonsense)
+rc=$?
+set -e
+if [ "$rc" -eq 2 ]; then
+    record ok "an unknown argument is a harness error"
+else
+    record "not ok" "an unknown argument is a harness error (exit $rc)" "$case_out"
+fi
 
 # --- a missing child acceptance file is pending, not skipped ---------------
 new_repo
