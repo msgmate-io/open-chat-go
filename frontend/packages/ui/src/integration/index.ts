@@ -197,6 +197,7 @@ export * from "./lib/confirmable-actions";
 export * from "./lib/chat-state";
 export * from "./lib/pinned-integrations";
 export * from "./lib/use-pinned-integration-pages";
+export * from "./lib/bot-overview-order";
 
 export * from "./lib/open-chat-run";
 export * from "./lib/terminal-zoom";
