@@ -191,7 +191,7 @@ func (h *ChatsHandler) GetActionTasks(w http.ResponseWriter, r *http.Request) {
 	// users always stay scoped to their own chats.
 	adminScope := user.IsAdmin && strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("scope")), "all")
 
-	tasks, err := collectPendingActionTasks(DB, user, adminScope, database.IsBrowserToken(r.Context()))
+	tasks, err := collectPendingActionTasksDeduped(DB, user, adminScope, database.IsBrowserToken(r.Context()))
 	if err != nil {
 		http.Error(w, "Unable to resolve action tasks", http.StatusInternalServerError)
 		return
@@ -249,7 +249,7 @@ func (h *ChatsHandler) DismissAllActionTasks(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	tasks, err := collectPendingActionTasks(DB, user, true, database.IsBrowserToken(r.Context()))
+	tasks, err := collectPendingActionTasksDeduped(DB, user, true, database.IsBrowserToken(r.Context()))
 	if err != nil {
 		http.Error(w, "Unable to resolve action tasks", http.StatusInternalServerError)
 		return
@@ -291,6 +291,11 @@ func collectPendingActionTasks(DB *gorm.DB, user *database.User, adminScope bool
 	// Dismissals are per-user. Loading the acting admin's own dismissals means
 	// the admin-wide scope stops surfacing tasks the admin has acknowledged,
 	// while other users keep seeing their own pending state.
+	//
+	// This stays a live read on every poll (one indexed lookup by user) so a
+	// dismissal is honoured immediately no matter which process or code path
+	// recorded it; only the expensive per-chat transcript scan is cached
+	// (ci#1270).
 	dismissed, err := loadDismissedActionTaskKeys(DB, user.ID)
 	if err != nil {
 		return nil, err
@@ -327,27 +332,26 @@ func collectPendingActionTasks(DB *gorm.DB, user *database.User, adminScope bool
 		}
 		scannedChats += len(chats)
 
-		// One batched message read for the whole chat batch instead of one query
-		// per chat (ci#801): the per-chat scan was the dominant cost of the
-		// admin-wide action-tasks poll.
-		chatIDs := make([]uint, 0, len(chats))
-		for _, chat := range chats {
-			chatIDs = append(chatIDs, chat.ID)
-		}
-		messagesByChat, err := recentMessagesByChat(DB, chatIDs)
+		// One batched message read per chat batch instead of one query per chat
+		// (ci#801), and only for the chats whose newest message actually
+		// changed since the last poll (ci#1270): a quiet chat's verdict is
+		// served from the poll cache, so the heavy metadata/tool-call columns
+		// are read for the handful of chats that moved instead of all 300.
+		verdicts, err := cachedChatVerdicts(DB, chats)
 		if err != nil {
 			return nil, err
 		}
 		for _, chat := range chats {
-			message, actions, ok := latestPendingActionFrom(messagesByChat[chat.ID])
-			if !ok {
+			verdict, ok := verdicts[chat.ID]
+			if !ok || !verdict.Found {
 				continue
 			}
+			message := verdict.Message
 			taskKey := actionTaskKey(chat.UUID, message.UUID)
 			if _, skip := dismissed[taskKey]; skip {
 				continue
 			}
-			tasks = append(tasks, pendingActionTask{Chat: chat, Message: message, Actions: actions})
+			tasks = append(tasks, pendingActionTask{Chat: chat, Message: message, Actions: verdict.Actions})
 		}
 
 		// A short batch means the candidate set is exhausted.
