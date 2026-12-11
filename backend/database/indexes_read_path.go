@@ -9,7 +9,7 @@ package database
 //   - streaming_messages(session_id) is unique, so a duplicated stream start
 //     cannot leave two live snapshots for one session.
 //
-// The unique index is only enforced for real session ids (session_id <> ''),
+// The unique index is only enforced for real session ids (session_id <> ”),
 // which postgres and sqlite both support as a partial index.
 var readPathHygieneIndexes = []indexStatement{
 	{
