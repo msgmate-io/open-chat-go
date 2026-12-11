@@ -60,3 +60,89 @@
 @keyframes slideUp {
   to { opacity: 10%; transform: translateY(-1rem); }
 }
+
+/* Marketing surface primitives: shared by the public landing/comparison pages. */
+@keyframes marketingFadeUp {
+  from { opacity: 0; transform: translateY(1rem); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes marketingFloat {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-6px); }
+}
+
+@keyframes marketingPulseDot {
+  0%, 100% { opacity: 0.45; transform: scale(0.9); }
+  50%      { opacity: 1; transform: scale(1.15); }
+}
+
+@keyframes marketingSheen {
+  0%   { background-position: 0% 50%; }
+  50%  { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.marketing-surface {
+  position: relative;
+  isolation: isolate;
+}
+
+.marketing-fade-up {
+  animation: marketingFadeUp 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.marketing-stagger-1 { animation-delay: 80ms; }
+.marketing-stagger-2 { animation-delay: 160ms; }
+.marketing-stagger-3 { animation-delay: 240ms; }
+.marketing-stagger-4 { animation-delay: 320ms; }
+
+.marketing-gradient-text {
+  background: linear-gradient(-45deg, #ee7752, #e73c7e, #23a6d5, #23d5ab);
+  background-size: 400% 400%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: marketingSheen 12s ease-in-out infinite;
+}
+
+.marketing-card {
+  border-radius: 1rem;
+  border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  background: color-mix(in oklab, var(--card) 60%, transparent);
+  padding: 1rem;
+  transition: transform 220ms ease, box-shadow 220ms ease;
+}
+
+.marketing-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 30px -18px rgba(0, 0, 0, 0.45);
+}
+
+.marketing-pill {
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  padding: 0.4rem 0.8rem;
+  color: var(--muted-foreground);
+  transition: background-color 200ms ease, color 200ms ease, transform 200ms ease;
+}
+
+.marketing-pill:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  transform: translateY(-1px);
+}
+
+.landing-float { animation: marketingFloat 6s ease-in-out infinite; }
+.landing-pulse-dot { animation: marketingPulseDot 2.4s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .marketing-fade-up,
+  .marketing-gradient-text,
+  .landing-float,
+  .landing-pulse-dot,
+  .landing-video-glow {
+    animation: none !important;
+    transition: none !important;
+  }
+}
