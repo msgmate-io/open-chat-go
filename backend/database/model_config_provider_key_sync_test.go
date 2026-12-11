@@ -166,6 +166,63 @@ func TestSyncBotModelsFromBotMirrorsDefaultModelAssignments(t *testing.T) {
 	}
 }
 
+func TestSyncDefaultBotModelsByProviderKeysHandlesCustomProviders(t *testing.T) {
+	prevCustom := runtimecfg.GetCustomProviders()
+	t.Cleanup(func() { runtimecfg.SetCustomProviders(prevCustom) })
+	runtimecfg.SetCustomProviders([]runtimecfg.CustomProvider{
+		{
+			Name:      "custom2",
+			BaseURL:   "https://custom2.example.invalid/v1",
+			APIKey:    "inline-custom2-key",
+			HostEnv:   "CUSTOM2_API_HOST",
+			APIKeyEnv: "",
+		},
+	})
+
+	setRuntimeValuesForTest(t, map[string]string{
+		"CUSTOM1_API_KEY": "env-custom1-key",
+		"OPENAI_API_KEY":  "",
+	})
+
+	DB := SetupTestDatabase(t, DBConfig{
+		Backend:  "sqlite",
+		FilePath: filepath.Join(t.TempDir(), "provider_key_sync_custom.db"),
+		Debug:    false,
+		ResetDB:  true,
+	})
+
+	createDefaultModelForTest(t, DB, "custom1-model", "custom1", []string{}, "")
+	createDefaultModelForTest(t, DB, "custom2-model", "custom2", []string{}, "")
+
+	result, err := SyncDefaultBotModelsByProviderKeys(DB, "bot")
+	if err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+	if result.Assigned != 2 || result.Unassigned != 0 {
+		t.Fatalf("expected both custom providers to be assigned, got %+v", result)
+	}
+
+	// Dropping the environment key unassigns the env-discovered provider, while
+	// the inline key of the config-declared provider keeps its model assigned.
+	setRuntimeValuesForTest(t, map[string]string{"CUSTOM1_API_KEY": ""})
+
+	result, err = SyncDefaultBotModelsByProviderKeys(DB, "bot")
+	if err != nil {
+		t.Fatalf("second sync failed: %v", err)
+	}
+	if result.Assigned != 0 || result.Unassigned != 1 {
+		t.Fatalf("unexpected second sync counts: %+v", result)
+	}
+
+	var inlineAssigned ModelConfig
+	if err := DB.Where("model_id = ?", "custom2-model").First(&inlineAssigned).Error; err != nil {
+		t.Fatalf("failed loading custom2-model: %v", err)
+	}
+	if !inlineAssigned.AssignedToBot("bot") {
+		t.Fatal("expected the inline registered custom provider to stay assigned")
+	}
+}
+
 func TestManagedProviderAPIKeyEnvNewProviders(t *testing.T) {
 	cases := map[string]string{
 		"openrouter":      "OPENROUTER_API_KEY",

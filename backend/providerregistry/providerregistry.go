@@ -20,6 +20,7 @@
 package providerregistry
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"sort"
@@ -47,6 +48,19 @@ type Provider struct {
 	// RequiresHost marks providers without a usable default URL: an empty
 	// endpoint is an error for them instead of falling back to localai.
 	RequiresHost bool
+	// OpenAICompatible marks providers that speak the OpenAI request dialect
+	// including its non-portable extras (files API, max_completion_tokens).
+	OpenAICompatible bool
+	// StreamUsage marks providers that accept stream_options.include_usage so
+	// the final stream chunk carries token accounting.
+	StreamUsage bool
+	// MaxCompletionTokens marks providers that accept the newer
+	// max_completion_tokens parameter instead of max_tokens.
+	MaxCompletionTokens bool
+	// AnthropicDialect marks providers that speak the Anthropic messages
+	// dialect: they reject presence_penalty/frequency_penalty and must not be
+	// sent a trailing assistant message (prefill).
+	AnthropicDialect bool
 	// Custom is true for providers registered by the deployment rather than
 	// shipped as built-ins.
 	Custom bool
@@ -95,13 +109,13 @@ func NewWithEnv(lookup EnvLookup, environ func() []string) *Registry {
 // on a provider name.
 func builtinProviders() []Provider {
 	return []Provider{
-		{Name: "openai", APIKeyEnv: "OPENAI_API_KEY", HostEnv: "OPENAI_API_HOST"},
-		{Name: "anthropic", APIKeyEnv: "ANTHROPIC_API_KEY", HostEnv: "ANTHROPIC_API_HOST", BaseURL: "https://api.anthropic.com/v1"},
+		{Name: "openai", APIKeyEnv: "OPENAI_API_KEY", HostEnv: "OPENAI_API_HOST", OpenAICompatible: true, StreamUsage: true, MaxCompletionTokens: true},
+		{Name: "anthropic", APIKeyEnv: "ANTHROPIC_API_KEY", HostEnv: "ANTHROPIC_API_HOST", BaseURL: "https://api.anthropic.com/v1", AnthropicDialect: true},
 		{Name: "deepinfra", APIKeyEnv: "DEEPINFRA_API_KEY"},
 		{Name: "groq", APIKeyEnv: "GROQ_API_KEY"},
 		{Name: "litellm", APIKeyEnv: "LITELLM_API_KEY", HostEnv: "LITELLM_API_HOST", RequiresHost: true},
 		{Name: "msgmate_cluster", APIKeyEnv: "MSGMATE_CLUSTER_API_KEY", HostEnv: "MSGMATE_CLUSTER_HOST", RequiresHost: true},
-		{Name: "openrouter", APIKeyEnv: "OPENROUTER_API_KEY", HostEnv: "OPENROUTER_API_HOST", BaseURL: "https://openrouter.ai/api/v1/"},
+		{Name: "openrouter", APIKeyEnv: "OPENROUTER_API_KEY", HostEnv: "OPENROUTER_API_HOST", BaseURL: "https://openrouter.ai/api/v1/", StreamUsage: true},
 		{Name: "ionos", APIKeyEnv: "IONOS_API_KEY", BaseURL: "https://openai.inference.de-txl.ionos.com/v1/"},
 	}
 }
@@ -171,6 +185,21 @@ func (r *Registry) Names() []string {
 	return names
 }
 
+// All returns every registered provider in name order. The providers carry
+// their inline API keys, so callers that render or log them must go through
+// Provider.Describe / Provider.MarshalJSON instead of the struct fields.
+func (r *Registry) All() []Provider {
+	r.ensureEnvDiscovery()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]Provider, 0, len(r.providers))
+	for _, provider := range r.providers {
+		out = append(out, provider)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
 // CustomProviders returns the providers registered by the deployment (through
 // `<NAME>_API_KEY` environment variables or the open-chat config `providers:`
 // block) in name order. Callers use it to mirror, document or validate the
@@ -186,6 +215,35 @@ func (r *Registry) CustomProviders() []Provider {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// EnvDeclarations returns the environment variables read by the registered
+// providers, mapped to whether their value is sensitive. It is the single
+// source of truth for the provider variables a deployment may set, so the server
+// declares them from the registry instead of a hard-coded per-provider list
+// (ci#1208): registering a provider - through `providers:` in open-chat.yaml or
+// through `<NAME>_API_KEY` in the environment - is enough for its variables to be
+// declared. Only variable *names* are returned; values are never read here.
+func (r *Registry) EnvDeclarations() map[string]bool {
+	r.ensureEnvDiscovery()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := map[string]bool{}
+	for _, provider := range r.providers {
+		// The host override is accepted under two spellings (see hostOverride),
+		// so both are declared and both are sensitive.
+		keys := []string{provider.APIKeyEnv, provider.HostEnv, hostEnvForURL(provider.Name)}
+		for _, key := range keys {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			// Provider credentials (key and host) are sensitive: render them
+			// redacted in the admin settings view.
+			out[key] = true
+		}
+	}
 	return out
 }
 
@@ -229,6 +287,41 @@ func (r *Registry) HasAPIKey(name string) bool {
 	return r.APIKey(name) != ""
 }
 
+// IsOpenAICompatible reports whether the provider speaks the OpenAI request
+// dialect (including the files API and max_completion_tokens). Unregistered
+// providers are treated as non-compatible, which is the conservative default.
+func (r *Registry) IsOpenAICompatible(name string) bool {
+	provider, ok := r.Lookup(name)
+	return ok && provider.OpenAICompatible
+}
+
+// SupportsStreamUsage reports whether the provider accepts
+// stream_options.include_usage. Unregistered providers get false.
+func (r *Registry) SupportsStreamUsage(name string) bool {
+	provider, ok := r.Lookup(name)
+	return ok && provider.StreamUsage
+}
+
+// SupportsMaxCompletionTokens reports whether the provider accepts the newer
+// max_completion_tokens parameter instead of max_tokens.
+func (r *Registry) SupportsMaxCompletionTokens(name string) bool {
+	provider, ok := r.Lookup(name)
+	return ok && provider.MaxCompletionTokens
+}
+
+// UsesAnthropicDialect reports whether the provider speaks the Anthropic
+// messages dialect. Callers use it instead of comparing the backend name
+// against "anthropic", so a custom provider (eg a self-hosted Anthropic-compatible
+// gateway) can opt in through the open-chat.yaml `providers:` block.
+func (r *Registry) UsesAnthropicDialect(name string) bool {
+	provider, ok := r.Lookup(name)
+	return ok && provider.AnthropicDialect
+}
+
+// ProviderNames is a convenience wrapper around Default().Names() for callers
+// that only need the registered backend identifiers.
+func ProviderNames() []string { return Default().Names() }
+
 // ResolveEndpoint applies the provider's endpoint rules to the endpoint stored
 // in a model configuration. A host env override wins over the configured
 // endpoint, an empty endpoint falls back to the provider's default base URL and
@@ -240,10 +333,8 @@ func (r *Registry) ResolveEndpoint(name, endpoint string) (string, error) {
 	if !ok {
 		return endpoint, nil
 	}
-	if provider.HostEnv != "" {
-		if host := strings.TrimSpace(r.env(provider.HostEnv)); host != "" {
-			endpoint = host
-		}
+	if host := r.hostOverride(provider); host != "" {
+		endpoint = host
 	}
 	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
 	if endpoint == "" {
@@ -264,6 +355,24 @@ func (r *Registry) Refresh() {
 	r.ensureEnvDiscovery()
 }
 
+// reservedProviderNames lists the `<name>` values that must never become a model
+// provider from a `<NAME>_API_KEY` variable, because that variable carries a
+// credential of the server (or of an integration) rather than a model provider
+// key (ci#1208). `OPEN_CHAT_API_KEY`/`OPEN_CHAT_API_TOKEN` is the server's own
+// API token, so a deployment that sets it must not end up with a bogus
+// `open_chat` model provider holding that token.
+var reservedProviderNames = map[string]struct{}{
+	"open_chat": {},
+	"openchat":  {},
+}
+
+// isReservedProviderName reports whether name belongs to the server itself and
+// therefore cannot be registered as a model provider by env discovery.
+func isReservedProviderName(name string) bool {
+	_, reserved := reservedProviderNames[NormalizeName(name)]
+	return reserved
+}
+
 // ensureEnvDiscovery registers providers implied by the environment exactly
 // once per registry and re-runs when the runtime configuration changed (admin
 // settings can add a `<NAME>_API_KEY` live). A `<NAME>_API_KEY` variable whose
@@ -281,7 +390,7 @@ func (r *Registry) ensureEnvDiscovery() {
 	discovered := map[string]Provider{}
 	for _, entry := range r.environment() {
 		name, ok := providerNameFromEnvKey(entry)
-		if !ok {
+		if !ok || isReservedProviderName(name) {
 			continue
 		}
 		if _, exists := discovered[name]; exists {
@@ -298,7 +407,7 @@ func (r *Registry) ensureEnvDiscovery() {
 	// process environment (admin settings, config file env block).
 	for key := range runtimecfg.GetAll() {
 		name, ok := providerNameFromEnvKey(key + "=")
-		if !ok {
+		if !ok || isReservedProviderName(name) {
 			continue
 		}
 		if _, exists := discovered[name]; exists {
@@ -331,13 +440,17 @@ func (r *Registry) ensureEnvDiscovery() {
 			continue
 		}
 		provider := Provider{
-			Name:         name,
-			APIKey:       strings.TrimSpace(custom.APIKey),
-			APIKeyEnv:    strings.TrimSpace(custom.APIKeyEnv),
-			HostEnv:      strings.TrimSpace(custom.HostEnv),
-			BaseURL:      strings.TrimSpace(custom.BaseURL),
-			RequiresHost: custom.RequiresHost,
-			Custom:       true,
+			Name:                name,
+			APIKey:              strings.TrimSpace(custom.APIKey),
+			APIKeyEnv:           strings.TrimSpace(custom.APIKeyEnv),
+			HostEnv:             strings.TrimSpace(custom.HostEnv),
+			BaseURL:             strings.TrimSpace(custom.BaseURL),
+			RequiresHost:        custom.RequiresHost,
+			OpenAICompatible:    custom.OpenAICompatible,
+			StreamUsage:         custom.StreamUsage,
+			MaxCompletionTokens: custom.MaxCompletionTokens,
+			AnthropicDialect:    custom.AnthropicDialect,
+			Custom:              true,
 		}
 		if provider.HostEnv == "" {
 			provider.HostEnv = hostEnvFor(name)
@@ -381,6 +494,27 @@ func hostEnvFor(name string) string {
 	return strings.ToUpper(strings.ReplaceAll(NormalizeName(name), "-", "_")) + "_API_HOST"
 }
 
+// hostEnvForURL is the documented alias of hostEnvFor: `<NAME>_HOST_URL` is
+// accepted alongside `<NAME>_API_HOST` so operators can keep the historic
+// `OPENAI_HOST_URL` spelling.
+func hostEnvForURL(name string) string {
+	return strings.ToUpper(strings.ReplaceAll(NormalizeName(name), "-", "_")) + "_HOST_URL"
+}
+
+// hostOverride returns the first non-empty host override for the provider,
+// checking the configured variable first and the `_HOST_URL` alias second.
+func (r *Registry) hostOverride(provider Provider) string {
+	for _, key := range []string{provider.HostEnv, hostEnvForURL(provider.Name)} {
+		if key == "" {
+			continue
+		}
+		if value := strings.TrimSpace(r.env(key)); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 // apiKeyEnvFor derives the API key variable of a provider name.
 func apiKeyEnvFor(name string) string {
 	return strings.ToUpper(strings.ReplaceAll(NormalizeName(name), "-", "_")) + "_API_KEY"
@@ -393,3 +527,94 @@ func DefaultHostEnv(name string) string { return hostEnvFor(name) }
 // DefaultAPIKeyEnv exposes the derived API key variable name for callers that
 // document or log configuration (never values).
 func DefaultAPIKeyEnv(name string) string { return apiKeyEnvFor(name) }
+
+// Describe renders a provider as one line that is safe to log or return over
+// the API: name, the *name* of the key variable (never its value), whether an
+// inline key is configured, the host variable, the base URL and the dialect
+// flags. Custom providers are registered by the deployment, so rendering one
+// must never leak its secret (ci#1208) - Describe and String are the only
+// supported ways to render a Provider.
+func (p Provider) Describe() string {
+	parts := []string{"name=" + p.Name}
+	if p.APIKeyEnv != "" {
+		parts = append(parts, "api_key_env="+p.APIKeyEnv)
+	}
+	parts = append(parts, fmt.Sprintf("inline_api_key=%t", p.hasInlineAPIKey()))
+	if p.HostEnv != "" {
+		parts = append(parts, "host_env="+p.HostEnv)
+	}
+	if p.BaseURL != "" {
+		parts = append(parts, "base_url="+p.BaseURL)
+	}
+	if p.RequiresHost {
+		parts = append(parts, "requires_host=true")
+	}
+	if p.OpenAICompatible {
+		parts = append(parts, "openai_compatible=true")
+	}
+	if p.StreamUsage {
+		parts = append(parts, "stream_usage=true")
+	}
+	if p.MaxCompletionTokens {
+		parts = append(parts, "max_completion_tokens=true")
+	}
+	if p.AnthropicDialect {
+		parts = append(parts, "anthropic_dialect=true")
+	}
+	if p.Custom {
+		parts = append(parts, "custom=true")
+	}
+	return strings.Join(parts, " ")
+}
+
+// String implements fmt.Stringer so that logging a provider by accident prints
+// the redacted description instead of the struct (which holds the key).
+func (p Provider) String() string { return p.Describe() }
+
+// hasInlineAPIKey reports whether an explicit key was configured. The key
+// itself is never handed to a renderer.
+func (p Provider) hasInlineAPIKey() bool { return strings.TrimSpace(p.APIKey) != "" }
+
+// MarshalJSON renders a provider with the inline API key omitted, so a custom
+// provider can be exposed by an API handler without leaking the secret it was
+// registered with.
+func (p Provider) MarshalJSON() ([]byte, error) {
+	type redacted struct {
+		Name                string `json:"name"`
+		APIKeyEnv           string `json:"api_key_env,omitempty"`
+		InlineAPIKey        bool   `json:"inline_api_key"`
+		HostEnv             string `json:"host_env,omitempty"`
+		BaseURL             string `json:"base_url,omitempty"`
+		RequiresHost        bool   `json:"requires_host,omitempty"`
+		OpenAICompatible    bool   `json:"openai_compatible,omitempty"`
+		StreamUsage         bool   `json:"stream_usage,omitempty"`
+		MaxCompletionTokens bool   `json:"max_completion_tokens,omitempty"`
+		AnthropicDialect    bool   `json:"anthropic_dialect,omitempty"`
+		Custom              bool   `json:"custom,omitempty"`
+	}
+	return json.Marshal(redacted{
+		Name:                p.Name,
+		APIKeyEnv:           p.APIKeyEnv,
+		InlineAPIKey:        p.hasInlineAPIKey(),
+		HostEnv:             p.HostEnv,
+		BaseURL:             p.BaseURL,
+		RequiresHost:        p.RequiresHost,
+		OpenAICompatible:    p.OpenAICompatible,
+		StreamUsage:         p.StreamUsage,
+		MaxCompletionTokens: p.MaxCompletionTokens,
+		AnthropicDialect:    p.AnthropicDialect,
+		Custom:              p.Custom,
+	})
+}
+
+// Describe returns the redacted description of every registered provider in
+// name order. Startup logging and admin surfaces use it instead of iterating
+// the providers themselves.
+func (r *Registry) Describe() []string {
+	providers := r.All()
+	out := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		out = append(out, provider.Describe())
+	}
+	return out
+}

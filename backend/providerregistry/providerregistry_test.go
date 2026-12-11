@@ -1,6 +1,8 @@
 package providerregistry
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"backend/runtimecfg"
@@ -175,6 +177,116 @@ func TestCustomProvidersFromRuntimeConfig(t *testing.T) {
 	}
 }
 
+// TestCapabilityFlagsReplaceProviderNameSwitches pins the abstraction that lets
+// custom providers opt into the OpenAI dialect: callers ask the registry about a
+// capability instead of comparing the backend name against "openai".
+func TestCapabilityFlagsReplaceProviderNameSwitches(t *testing.T) {
+	registry := newTestRegistry(t, nil)
+
+	if !registry.IsOpenAICompatible("openai") {
+		t.Fatal("expected the built-in openai provider to be OpenAI compatible")
+	}
+	if registry.IsOpenAICompatible("openrouter") {
+		t.Fatal("expected openrouter not to be marked OpenAI compatible (no files API)")
+	}
+	if registry.IsOpenAICompatible("not-registered") {
+		t.Fatal("expected an unregistered provider to be treated as not OpenAI compatible")
+	}
+	if !registry.SupportsStreamUsage("openai") || !registry.SupportsStreamUsage("openrouter") {
+		t.Fatal("expected openai and openrouter to support stream usage accounting")
+	}
+	if registry.SupportsStreamUsage("anthropic") {
+		t.Fatal("expected anthropic not to advertise stream_options.include_usage")
+	}
+	if !registry.SupportsMaxCompletionTokens("openai") {
+		t.Fatal("expected openai to accept max_completion_tokens")
+	}
+	if registry.SupportsMaxCompletionTokens("openrouter") {
+		t.Fatal("expected openrouter to keep max_tokens")
+	}
+	if !registry.UsesAnthropicDialect("anthropic") {
+		t.Fatal("expected the built-in anthropic provider to declare the anthropic dialect")
+	}
+	if registry.UsesAnthropicDialect("openai") || registry.UsesAnthropicDialect("not-registered") {
+		t.Fatal("expected only the anthropic dialect provider to declare it")
+	}
+}
+
+// TestCustomProviderCapabilitiesFromRuntimeConfig verifies that a custom
+// provider registered through the open-chat.yaml `providers:` block can declare
+// the same capabilities as a built-in one.
+func TestCustomProviderCapabilitiesFromRuntimeConfig(t *testing.T) {
+	resetRuntimeConfig(t)
+	registry := newTestRegistry(t, nil)
+
+	runtimecfg.SetCustomProviders([]runtimecfg.CustomProvider{{
+		Name:                "custom gateway",
+		BaseURL:             "https://gateway.internal/v1",
+		APIKeyEnv:           "CUSTOM_GATEWAY_API_KEY",
+		OpenAICompatible:    true,
+		StreamUsage:         true,
+		MaxCompletionTokens: true,
+	}})
+
+	if !registry.IsOpenAICompatible("custom gateway") {
+		t.Fatal("expected the configured capability flags to register a compatible provider")
+	}
+	if !registry.SupportsStreamUsage("custom gateway") {
+		t.Fatal("expected the configured stream usage flag to be honoured")
+	}
+	if !registry.SupportsMaxCompletionTokens("custom gateway") {
+		t.Fatal("expected the configured max_completion_tokens flag to be honoured")
+	}
+
+	// An Anthropic-compatible gateway can opt into that dialect by config, so
+	// the sampling/message normalisation is no longer keyed on the name.
+	runtimecfg.SetCustomProviders([]runtimecfg.CustomProvider{{
+		Name:             "custom anthropic gateway",
+		BaseURL:          "https://claude.internal/v1",
+		AnthropicDialect: true,
+	}})
+	if !registry.UsesAnthropicDialect("custom anthropic gateway") {
+		t.Fatal("expected the configured anthropic dialect flag to be honoured")
+	}
+	if registry.UsesAnthropicDialect("custom gateway") {
+		t.Fatal("expected providers without the flag to keep the OpenAI-style defaults")
+	}
+
+	// A provider discovered purely from `<NAME>_API_KEY` keeps the conservative
+	// defaults: no capability is inferred from the name.
+	envRegistry := newTestRegistry(t, []string{"CUSTOM3_API_KEY=custom-three-key"})
+	if envRegistry.IsOpenAICompatible("custom3") || envRegistry.SupportsStreamUsage("custom3") {
+		t.Fatal("expected an env-discovered provider to declare no capabilities")
+	}
+}
+
+// TestHostURLEnvAliasIsHonoured covers the historic `<NAME>_HOST_URL` spelling
+// next to the derived `<NAME>_API_HOST` variable.
+func TestHostURLEnvAliasIsHonoured(t *testing.T) {
+	registry := newTestRegistry(t, []string{"OPENAI_HOST_URL=https://openai-url-alias.internal/v1/"})
+
+	endpoint, err := registry.ResolveEndpoint("openai", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if endpoint != "https://openai-url-alias.internal/v1" {
+		t.Fatalf("expected the _HOST_URL alias to override the endpoint, got %q", endpoint)
+	}
+
+	// The configured host variable still wins over the alias.
+	both := newTestRegistry(t, []string{
+		"OPENAI_API_HOST=https://openai-api-host.internal/v1",
+		"OPENAI_HOST_URL=https://openai-url-alias.internal/v1",
+	})
+	endpoint, err = both.ResolveEndpoint("openai", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if endpoint != "https://openai-api-host.internal/v1" {
+		t.Fatalf("expected _API_HOST to win over the alias, got %q", endpoint)
+	}
+}
+
 func TestCustomProviderRegisteredLiveIsPickedUp(t *testing.T) {
 	resetRuntimeConfig(t)
 	registry := newTestRegistry(t, nil)
@@ -220,6 +332,125 @@ func TestCustomProvidersListedSeparatelyFromBuiltins(t *testing.T) {
 		}
 	}
 	t.Fatal("expected the built-in providers to stay registered")
+}
+
+func TestReservedServerCredentialIsNotRegisteredAsProvider(t *testing.T) {
+	resetRuntimeConfig(t)
+	registry := newTestRegistry(t, []string{
+		"OPEN_CHAT_API_KEY=server-token",
+		"CUSTOM1_API_KEY=custom-one-key",
+	})
+
+	if _, ok := registry.Lookup("open_chat"); ok {
+		t.Fatalf("OPEN_CHAT_API_KEY is the server token and must not register a provider")
+	}
+	for _, provider := range registry.CustomProviders() {
+		if provider.APIKeyEnv == "OPEN_CHAT_API_KEY" {
+			t.Fatalf("the server token leaked into the provider %q", provider.Name)
+		}
+	}
+	if _, ok := registry.Lookup("custom1"); !ok {
+		t.Fatalf("expected the ordinary custom provider to stay registered")
+	}
+}
+
+func TestReservedServerCredentialIsNotDiscoveredFromRuntimeConfig(t *testing.T) {
+	resetRuntimeConfig(t)
+	registry := newTestRegistry(t, nil)
+	runtimecfg.SetValue("OPEN_CHAT_API_KEY", runtimecfg.Value{Value: "server-token", Sensitive: true})
+
+	if _, ok := registry.Lookup("open_chat"); ok {
+		t.Fatalf("a runtime-config server token must not register a provider")
+	}
+	if names := registry.Names(); len(names) != len(builtinProviders()) {
+		t.Fatalf("expected only the built-in providers, got %v", names)
+	}
+}
+
+// TestProviderRenderingNeverLeaksCustomSecrets pins the redaction surface used
+// by startup logging and admin handlers: a custom provider registered with an
+// inline key may be described or marshalled, but the key itself must never show
+// up in the rendered output (ci#1208).
+func TestProviderRenderingNeverLeaksCustomSecrets(t *testing.T) {
+	resetRuntimeConfig(t)
+	registry := newTestRegistry(t, []string{"CUSTOM1_API_KEY=custom-one-key"})
+	runtimecfg.SetCustomProviders([]runtimecfg.CustomProvider{{
+		Name:             "custom gateway",
+		BaseURL:          "https://gateway.internal/v1",
+		APIKey:           "inline-secret-value",
+		APIKeyEnv:        "CUSTOM_GATEWAY_API_KEY",
+		OpenAICompatible: true,
+	}})
+
+	rendered := strings.Join(registry.Describe(), "\n")
+	if strings.Contains(rendered, "inline-secret-value") || strings.Contains(rendered, "custom-one-key") {
+		t.Fatalf("provider description leaked an API key: %s", rendered)
+	}
+	if !strings.Contains(rendered, "api_key_env=CUSTOM_GATEWAY_API_KEY") {
+		t.Fatalf("expected the key variable name to be documented, got %s", rendered)
+	}
+
+	providers := registry.All()
+	if len(providers) != len(registry.Names()) {
+		t.Fatalf("All() returned %d providers, Names() %d", len(providers), len(registry.Names()))
+	}
+	for i := 1; i < len(providers); i++ {
+		if providers[i-1].Name > providers[i].Name {
+			t.Fatalf("All() must be sorted by name, got %q before %q", providers[i-1].Name, providers[i].Name)
+		}
+	}
+	for _, provider := range providers {
+		if strings.Contains(provider.String(), "inline-secret-value") {
+			t.Fatalf("String() leaked the API key of %q", provider.Name)
+		}
+		encoded, err := json.Marshal(provider)
+		if err != nil {
+			t.Fatalf("marshalling %q: %v", provider.Name, err)
+		}
+		if strings.Contains(string(encoded), "inline-secret-value") {
+			t.Fatalf("JSON rendering leaked the API key of %q: %s", provider.Name, encoded)
+		}
+	}
+}
+
+func TestEnvDeclarationsCoverBuiltinAndCustomProviders(t *testing.T) {
+	resetRuntimeConfig(t)
+	registry := newTestRegistry(t, []string{"CUSTOM1_API_KEY=custom-one-key"})
+	runtimecfg.SetCustomProviders([]runtimecfg.CustomProvider{{
+		Name:      "gateway",
+		APIKeyEnv: "GATEWAY_TOKEN",
+		HostEnv:   "GATEWAY_HOST",
+	}})
+
+	declarations := registry.EnvDeclarations()
+	// Built-in providers must declare their variables so a deployment keeps
+	// configuring them exactly as before the provider abstraction (ci#1208).
+	for _, key := range []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_API_HOST", "OPENROUTER_API_KEY"} {
+		sensitive, ok := declarations[key]
+		if !ok {
+			t.Fatalf("expected the built-in variable %s to be declared, got %v", key, declarations)
+		}
+		if !sensitive {
+			t.Fatalf("expected %s to be declared sensitive", key)
+		}
+	}
+	// Custom providers registered through the environment and through the
+	// open-chat config block must declare their own variables.
+	for _, key := range []string{"CUSTOM1_API_KEY", "GATEWAY_TOKEN", "GATEWAY_HOST"} {
+		if _, ok := declarations[key]; !ok {
+			t.Fatalf("expected the custom variable %s to be declared, got %v", key, declarations)
+		}
+	}
+	// The historic `_HOST_URL` spelling is accepted by the registry, so it must
+	// be declarable too.
+	if _, ok := declarations["OPENAI_HOST_URL"]; !ok {
+		t.Fatalf("expected the OPENAI_HOST_URL alias to be declared, got %v", declarations)
+	}
+	for key := range declarations {
+		if strings.Contains(key, "custom-one-key") {
+			t.Fatalf("EnvDeclarations leaked a value: %s", key)
+		}
+	}
 }
 
 func TestRuntimeConfigVersionAdvancesOnMutation(t *testing.T) {
