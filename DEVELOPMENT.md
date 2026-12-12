@@ -54,15 +54,32 @@ Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
 #### Who verifies packages the core build cannot compile
 
-The core-only CI (`pr-ci.yaml`) has no credential for the private integration
-repositories, so a package that (transitively) imports a private
-`github.com/msgmate-io/*` module cannot be compiled there. The authoritative
-verifier for those packages is the forge `run-pr-ci-go-tests` job in
-`.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml` (integration profile
-`full`), which runs on the promotion PR and its re-runs. A core-only pass
-carries **no verdict** for such a package - neither green nor red - so read a
-core-only green as "the private-free subset compiled", not as coverage of the
-whole tree.
+The public PR pipeline
+(`.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml`) has no credential
+for the private integration repositories, so a package that (transitively)
+imports a private `github.com/msgmate-io/*` module cannot be compiled there: its
+`run-pr-ci-go-tests` job materializes integration profile `core-only`
+(`sync --frozen --profile core-only`) and compiles the private-free subset of
+`backend/` only. That is the whole of the "19 packages" gap of ci#1223.
+
+The authoritative verifier for those packages is the **private full-profile Go
+suite**, which the public pipeline hands off to in its
+`dispatch-private-sandbox-tests` job. It runs from the CI repository on the two
+integration gates only - a `chore/consolidate-*` branch and the automatic
+`dev` -> `main` promotion PR - and builds the full-profile image itself, so it is
+the only job with both the credential and the materialized module set needed to
+compile them.
+
+A public core-only pass therefore carries **no verdict** for such a package -
+neither green nor red - and a public PR green means "the private-free subset
+compiled", not coverage of the whole tree. Do not wait on a feature/bugfix PR for
+a verdict it can never produce: the promotion PR is where those packages are
+verified, and its re-runs are what refresh that verdict.
+
+`development/scripts/tests/test_authoritative_verifier_doc.sh` keeps this
+section honest - it fails if the doc stops naming the private full-profile suite
+as the verifier, or if the `run-pr-ci-go-tests` job stops being the core-only job
+described here.
 
 ### The promotion hop is agent-closable, and verifying it is the price
 
@@ -235,6 +252,42 @@ plain and the ANSI-coloured shape live in
 Agent coordination and operational runbooks are maintained outside this
 repository. Do not add agent runbooks, private integration documentation or
 deployment secrets to this repository.
+
+### The chat performance definition of done (ci#1275)
+
+The chat streaming/transcript/reload umbrella is only done when all of its
+children have landed, and each child ships its own acceptance test. One command
+checks that instead of five:
+
+```bash
+development/scripts/verify_chat_perf_dod.sh          # human table, exit 1 on a regression
+development/scripts/verify_chat_perf_dod.sh --json   # machine-readable verdict
+```
+
+It prints one row per DoD item (`a`..`e`) and classifies every child check as:
+
+| Verdict | Meaning | Affects the exit code |
+| --- | --- | --- |
+| `ok` | the child's acceptance test is present and green | no |
+| `PENDING` | the child has not landed yet (no acceptance test in the tree) | no |
+| `SKIP` | the toolchain for that leg is absent (e.g. no `go` on `PATH`, or `--no-js`) | no |
+| `FAIL` | the child landed but its acceptance test is red | yes, exit 1 |
+
+`PENDING`/`SKIP` keep the umbrella `incomplete`, never `complete`, and never
+fail the run - the umbrella is simply not done yet. The legs are ordinary
+targeted suites (`go test` per package, `vitest --project unit run <file>`), so
+the harness is cheap; the frontend legs use `--passWithNoTests` because vitest
+exits non-zero when a filter matches nothing, which would otherwise turn a
+pending child into a false `FAIL`. `FORCE_JS=1` runs the frontend legs even when
+the UI dependencies look uninstalled (CI), `--no-js` skips them entirely.
+
+The harness is itself gated: `PR Test Merge Requirement` runs
+`development/scripts/tests/test_chat_perf_dod_harness.sh`, which is hermetic
+(both toolchains are stubbed) and pins the verdict logic - a pending child stays
+pending and green, a landed-but-red child fails, and a skipped leg can never
+report the umbrella as complete. The harness itself is cheap enough to run by
+hand or from a child PR while iterating; it is not wired into PR CI as a
+blocking step, because the legs it runs are the child PRs' own suites.
 
 ## Clone the repository
 
@@ -551,3 +604,47 @@ Diagnostics checklist for a recurrence:
   Broken pipe`, so `sandbox_turn_stall_class` correctly stays empty for it. That is
   a SIGPIPE/`pipefail` bug in the harness helper, which lives in
   `open-chat-go-ci` - do not chase it here as a model regression.
+
+## Deploy-approval dispatch tickets (`[Deploy approval] ...`)
+
+An issue titled `[Deploy approval] <trigger> <repo>@<ref>` (e.g. ci#1316) is a
+record of a manual deploy dispatch in the CI repository, not a code task:
+`deploy-trigger.yaml` files it, dispatches `test-api-deploy.yaml` for the target
+profile and closes the issue itself once the deploy settles. Do not open a
+speculative code PR for one; triage it with the points below.
+
+- The body starts with `<!-- open-chat-deploy-approval dispatch:<id> -->`, and
+  `<id>` tells you who dispatched. The dispatching workflows set
+  `DISPATCH_RUN_ID` to `<run_id>-<run_attempt>` (PR preview), `merged-<run_id>-
+  <run_attempt>` (main/production merge) or `ci-merged-<run_id>-<run_attempt>`
+  (CI deploy after a push to `main`). Anything else - e.g. `manual-...` or
+  `retry-...` as in ci#1316 (`manual-company-workspace`) - is a hand-typed
+  correlation id from a manual `workflow_dispatch`, i.e. a human re-running the
+  trigger. Those are the dispatches that go red and stay red: a manual
+  `DISPATCH_RUN_ID` no longer matches what the dispatching run waited for, so
+  nothing closes the approval issue. A failed manual/retry dispatch followed by
+  a green automated `ci-merged-*` dispatch for the same target means the target
+  recovered; close the stale approval issue, do not open a monorepo PR for it.
+- The per-dispatch verdict is readable without run logs: the approval issue is
+  closed with a comment `Deploy trigger \`ci\` finished: **deployed**` plus
+  `- <target>: success (run <n>)`. List them with
+  `curl -G .../issues --data-urlencode state=closed --data-urlencode q="Deploy approval"`.
+  That run number is the authoritative "did this target deploy" answer.
+- `TARGET_REF` may be a branch name (`main`) or a commit SHA; both resolve via
+  `/git/commits/{ref}`. Forgejo 404s the GitHub-shaped `/commits/{sha}` path.
+- `ci` and `staging` are bound to `main` by "Assert the deploy target tracks the
+  dispatched revision" (ci#890): a revision not contained in its tracked branch
+  is refused rather than deployed. So a `ci` failure is *not* a ref-mismatch
+  story unless that assertion says so - compare `origin/main` with the `@<ref>`
+  in the title first and drop the hypothesis if they agree.
+- A live `ci.msgmate.io/api/version` one patch **above** `origin/main`'s
+  `backend/api/metrics/handler.go` `VERSION` is expected, not drift: release
+  images are compiled with an inline `x.y.(z+1)` bump and the post-rollout
+  assertion accepts exactly that one-step bump. Version-provenance drift looks
+  like a version that exists only on an unmerged branch (ci#890), not like
+  `main + 1`.
+- Forgejo exposes no jobs/steps/logs endpoint (`actions/runs/{n}/jobs` and
+  `.../logs` -> 404, the run page is not fetchable with a bot credential), so the
+  failing step of a red deploy cannot be read from a sandbox. Use the approval
+  issue verdict above, and otherwise ask for the log lines or re-dispatch -
+  never guess at a root cause.

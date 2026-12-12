@@ -740,6 +740,13 @@ func streamChatCompletion(
 					break
 				}
 				delay := providerRetryBackoffDelay(attempts, retryOpts.BaseBackoff, retryOpts.MaxBackoff)
+				if isProviderKeyLimitError(err) && delay < providerKeyLimitBackoffFloor {
+					// ci#1288: a per-key spend limit only clears when the key's
+					// budget is raised or rotated, so the retry must not burn the
+					// remaining attempts in seconds; back off on the slow scale
+					// of the operator action.
+					delay = providerKeyLimitBackoffFloor
+				}
 				retryAt := time.Now().Add(delay)
 				logging.Debugf(
 					"Provider request failed (attempt %d/%d): %v; retrying in %s",

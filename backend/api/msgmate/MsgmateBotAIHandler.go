@@ -13,6 +13,7 @@ import (
 
 	wsapi "backend/api/websocket"
 	"backend/chatstate"
+	"backend/providerfallback"
 	"backend/providerregistry"
 	client "github.com/msgmate-io/go-client-integration/goclient"
 
@@ -668,6 +669,23 @@ func (aih *AIHandlerImpl) GenerateResponse(ctx context.Context, message wsapi.Ne
 	// default merge wrote that default into every agent config and the env lever
 	// was only read when the key was absent.
 	providerAPIKey := aih.botContext.Client.GetApiKey(backend)
+	// ci#1288: when the deployment's primary provider key has exhausted its
+	// spend limit (OpenRouter 403 `key_limit`), a `key_limit` failure has marked
+	// it out of budget and a documented fallback provider key is configured
+	// (`OPENROUTER_FALLBACK_API_KEY` -> provider `openrouter_fallback`), the turn
+	// is routed to that fallback instead of failing on the same exhausted key.
+	// The primary backend name is kept for wire-format decisions, because the
+	// fallback is normally a second key for the same provider host.
+	providerRoute := providerfallback.Default().Select(
+		backend, endpoint, providerAPIKey, aih.botContext.Client.GetApiKey,
+	)
+	if providerRoute.Switched {
+		logging.Infof("[provider_fallback] chat=%s primary=%s out of budget since %s, routing turn to fallback provider=%s (ci#1288)",
+			message.Content.ChatUUID, backend,
+			providerRoute.Since.UTC().Format(time.RFC3339), providerRoute.Backend)
+		endpoint = providerRoute.Endpoint
+		providerAPIKey = providerRoute.APIKey
+	}
 	providerAdmission := ResolveProviderAdmissionConfig(configMap)
 	providerAdmissionKey := ProviderAdmissionKeyFor(backend, endpoint, providerAPIKey)
 	logging.Debugf("[provider_admission] chat=%s resolved %s for key=%s (ci#620)",
@@ -750,7 +768,7 @@ func (aih *AIHandlerImpl) GenerateResponse(ctx context.Context, message wsapi.Ne
 	)
 
 	// Process the streaming response
-	return aih.processStreamingResponse(ctx, message, chunks, usage, toolCalls, errs, startTime, thinkingTime, thinkingStart, reasoning, model, backend, turnOutcome)
+	return aih.processStreamingResponse(ctx, message, chunks, usage, toolCalls, errs, startTime, thinkingTime, thinkingStart, reasoning, model, backend, providerRoute, turnOutcome)
 }
 
 // ProcessCommand processes bot commands (like /pong, /loop)
@@ -1273,7 +1291,7 @@ func (aih *AIHandlerImpl) setupTools(message wsapi.NewMessage, tools []string, t
 }
 
 // processStreamingResponse processes the streaming response from the AI
-func (aih *AIHandlerImpl) processStreamingResponse(ctx context.Context, message wsapi.NewMessage, chunks <-chan string, usage <-chan *TokenUsage, toolCalls <-chan ToolCall, errs <-chan error, startTime time.Time, thinkingTime time.Duration, thinkingStart time.Time, reasoning bool, model, backend string, turnOutcome *TurnOutcome) error {
+func (aih *AIHandlerImpl) processStreamingResponse(ctx context.Context, message wsapi.NewMessage, chunks <-chan string, usage <-chan *TokenUsage, toolCalls <-chan ToolCall, errs <-chan error, startTime time.Time, thinkingTime time.Duration, thinkingStart time.Time, reasoning bool, model, backend string, fallbackRouting providerfallback.Selection, turnOutcome *TurnOutcome) error {
 	var allToolCalls []interface{}
 	var fullText, thoughtBuffer, currentThoughtStep strings.Builder
 	var reasoningEntries []string
@@ -1543,6 +1561,14 @@ func (aih *AIHandlerImpl) processStreamingResponse(ctx context.Context, message 
 		if streamErr != nil {
 			text = strings.TrimSpace(text)
 			streamFailure = ClassifyGenerationFailure(streamErr)
+			// ci#1288: a `key_limit` stop means the deployment's provider key is
+			// out of budget, which no per-request retry can fix. Mark the primary
+			// out of budget so the *next* turn is routed to the documented
+			// fallback provider key instead of failing on the same exhausted key
+			// again.
+			if streamFailure.Reason == FailureReasonProviderBudgetExhausted {
+				providerfallback.Default().NoteKeyLimit(backend)
+			}
 			reasoningEntry := ""
 			switch streamFailure.Reason {
 			case FailureReasonContextWindow:
@@ -1620,6 +1646,24 @@ func (aih *AIHandlerImpl) processStreamingResponse(ctx context.Context, message 
 				} else {
 					text += "\n\n" + guidance
 				}
+			case FailureReasonProviderBudgetExhausted:
+				// ci#1288: the deployment's provider key reached its spend
+				// limit. No retry fixes it and the user cannot act on it from
+				// the chat, so say exactly that - and say whether the next turn
+				// will use the documented fallback provider key.
+				guidance := terminalTextGuidance(streamErr, outcome)
+				reasoningEntry = "Response stopped because the provider key reached its spend limit (provider budget exhausted)."
+				if fallbackRouting.Switched {
+					guidance = fmt.Sprintf(
+						"This turn ran on the fallback provider key (%s) because the primary provider key is out of budget, and that fallback key is out of budget too. An administrator has to raise or rotate a provider key before new turns can run. The work already done is kept.",
+						fallbackRouting.Backend,
+					)
+				}
+				if text == "" {
+					text = guidance
+				} else {
+					text += "\n\n" + guidance
+				}
 			case FailureReasonToolCallBudget:
 				// ci#1160: a reached tool-call budget is a capacity stop, not
 				// a fault. The server ended the turn exactly as designed, so
@@ -1663,6 +1707,12 @@ func (aih *AIHandlerImpl) processStreamingResponse(ctx context.Context, message 
 		}
 		if backend != "" {
 			metadata["backend"] = backend
+		}
+		// ci#1288: record the provider routing decision (never the key), so a
+		// turn that ran on the documented fallback provider is inspectable and
+		// the pipeline can tell a primary budget stop from a fallback one.
+		if fallbackRouting.Switched {
+			metadata["provider_fallback"] = fallbackRouting.Metadata()
 		}
 
 		// ci#747 RC2/RC3 + ci#1179: the automatic continuation is decided and

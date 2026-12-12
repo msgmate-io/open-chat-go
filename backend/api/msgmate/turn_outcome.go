@@ -175,6 +175,11 @@ func ResolveTerminalAssistantText(text string, toolCalls int, cancelled bool, st
 	if errors.As(streamErr, &capErr) {
 		return guidance
 	}
+	// ci#1288: a provider budget stop is also a capacity stop, not "I could not
+	// produce a reply" - the guidance alone says what happened and how to fix it.
+	if streamErr != nil && ClassifyGenerationFailure(streamErr).Reason == FailureReasonProviderBudgetExhausted {
+		return guidance
+	}
 	return "I could not produce a reply for this message. " + guidance
 }
 
@@ -200,6 +205,11 @@ func terminalTextGuidance(streamErr error, outcome *TurnOutcome) string {
 			// back-pressure, never a provider fault: the user (or pipeline)
 			// must lower concurrent agents, not switch model/provider.
 			return "Too many AI requests are queued for this provider key right now, so this turn was stopped before reaching the AI provider. Please lower the number of concurrent requests (or wait a moment) and try again. The work already done is kept."
+		case FailureReasonProviderBudgetExhausted:
+			// ci#1288: the deployment's provider key hit its spend limit. Every
+			// turn fails this way until the budget is restored, so say exactly
+			// that instead of blaming the model, the prompt or the code.
+			return "The AI provider stopped this turn because the provider key has reached its spend limit (provider budget exhausted). This is a limit of the provider account - not an error in this chat, the model or the code. The work already done is kept. An administrator has to raise or rotate the provider key (or enable the documented fallback provider key) before new turns can run; then retry."
 		case FailureReasonProviderError:
 			return fmt.Sprintf("The AI provider failed the request (%s). This error comes from the AI provider, not from OpenChat - retry in a moment or switch model/provider. The work already done is kept.", classification.ProviderSummary)
 		case FailureReasonTransientNetwork:
@@ -287,7 +297,12 @@ func applyTerminalFailureMetadata(metadata map[string]interface{}, streamErr err
 // self-inflicted capacity stop look like a defect.
 func failureReasonExemptFromErrorFlag(reason string) bool {
 	switch reason {
-	case FailureReasonToolCallBudget, FailureReasonProviderBackpressure:
+	case FailureReasonToolCallBudget, FailureReasonProviderBackpressure,
+		// ci#1288: a provider key that is out of budget is a capacity stop of
+		// the provider account, not a fault of this server, the model or the
+		// chat - flagging it as an error is what made a budget outage read as a
+		// code failure.
+		FailureReasonProviderBudgetExhausted:
 		return true
 	default:
 		return false

@@ -253,6 +253,7 @@ var Tabels []interface{} = []interface{}{
 	&SharedChatInstance{},
 	&ChatPin{},
 	&Message{},
+	&MessageToolCallDetail{},
 	&StreamingMessage{},
 	&UploadedFile{},
 	&FileAccess{},
@@ -280,7 +281,12 @@ var Migrations []Migration = []Migration{
 	TableMigration{&Contact{}},
 	ChatAndMessageMigration{}, // Migrates: 'Chat', 'SharedChatConfig', 'Message'
 	NormalizeMessageMetaDataMigration{},
+	// Tool-call arguments/results move off the hot messages row (ci#1283).
+	MessageToolCallDetailMigration{},
 	TableMigration{&StreamingMessage{}},
+	// Append-only live-streaming deltas (ci#1282); compacted into the snapshot
+	// row every checkpoint window and then deleted, so the table stays bounded.
+	TableMigration{&StreamDelta{}},
 	TableMigration{&ChatSettings{}},
 	TableMigration{&SharedChatInstance{}},
 	TableMigration{&ChatPin{}},

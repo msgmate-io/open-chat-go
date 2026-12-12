@@ -152,7 +152,7 @@ func defaultTuiDetachedCandidate(event TuiDetachedEvent) string {
 // follows an expiry) does not post a duplicate.
 func tuiDetachedAlreadyReported(db *gorm.DB, chatID uint) bool {
 	var messages []database.Message
-	if err := db.Where("chat_id = ?", chatID).Order("id DESC").Limit(tuiDetachedScanLimit).Find(&messages).Error; err != nil {
+	if err := db.Select(messageTailColumns).Where("chat_id = ?", chatID).Order("id DESC").Limit(tuiDetachedScanLimit).Find(&messages).Error; err != nil {
 		return false
 	}
 	for _, message := range messages {
