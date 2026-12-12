@@ -4207,12 +4207,22 @@ jobs:
       # cannot merge a workspace that does not compile.
       - name: Check the pinned workspace still builds
         run: |
-          set -euo pipefail
+          set -uo pipefail
           PYTHON="python3"
           if [ -x ".venv/bin/python" ]; then
             PYTHON=".venv/bin/python"
           fi
-          "$PYTHON" development/scripts/check_frozen_workspace.py --root .
+          log="$(mktemp)"
+          "$PYTHON" development/scripts/check_frozen_workspace.py --root . >"$log" 2>&1
+          rc=$?
+          cat "$log"
+          if [ "$rc" -ne 0 ]; then
+            # The runner log is not readable through the API, so put the
+            # itemised failure on the step summary and as an annotation.
+            tail -n 40 "$log" | sed 's/\r$//' > "${GITHUB_STEP_SUMMARY:-/dev/null}" || true
+            tail -n 8 "$log" | sed 's/^/frozen-workspace: /' | while IFS= read -r line; do echo "::error::${line}"; done
+          fi
+          exit "$rc"
 
   approve-and-dispatch-deploy:
     name: Dispatch Approved Deploy
