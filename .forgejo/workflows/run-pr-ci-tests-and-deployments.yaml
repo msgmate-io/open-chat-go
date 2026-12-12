@@ -5769,7 +5769,13 @@ jobs:
             echo "Not a dev merge; skipping the dev -> main promotion PR."
             exit 0
           fi
-          api="${GITHUB_API_URL:-${{ github.server_url }}/api/v1}"
+          # ci#1067 follow-up: a nested `${{ ... }}` template inside a
+          # `${VAR:-fallback}` expansion is ambiguous - bash can close the
+          # parameter expansion at the template's brace, which appends the
+          # tail of the fallback to a *set* GITHUB_API_URL (`.../api/v1}`) and
+          # breaks every request. Resolve the override first, then fall back.
+          api="${GITHUB_API_URL:-}"
+          [ -n "$api" ] || api="${{ github.server_url }}/api/v1"
           compare_json="$(curl -fsSL \
             -H "Authorization: Bearer ${PR_TOKEN}" \
             -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
@@ -6018,7 +6024,13 @@ jobs:
             echo "Not a dev merge; skipping the divergence guard."
             exit 0
           fi
-          api="${GITHUB_API_URL:-${{ github.server_url }}/api/v1}"
+          # ci#1067 follow-up: a nested `${{ ... }}` template inside a
+          # `${VAR:-fallback}` expansion is ambiguous - bash can close the
+          # parameter expansion at the template's brace, which appends the
+          # tail of the fallback to a *set* GITHUB_API_URL (`.../api/v1}`) and
+          # breaks every request. Resolve the override first, then fall back.
+          api="${GITHUB_API_URL:-}"
+          [ -n "$api" ] || api="${{ github.server_url }}/api/v1"
           auth=(-H "Authorization: Bearer ${PR_TOKEN}"
                 -H "Accept: application/vnd.github+json" -H "Content-Type: application/json"
                 -H "X-GitHub-Api-Version: 2022-11-28")
