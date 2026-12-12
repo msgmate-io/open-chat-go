@@ -42,7 +42,39 @@ Both tools are usable for reading; the decisions they must make live in
   qualifier the caller wrote is never replaced by the workspace origin, and no
   second scope (`--repo` or an appended `repo:`) is injected next to one the
   query already carries. The payload always echoes `repo`, `repo_source` and
-  `repo_scope_injected`, so a substituted scope cannot pass unnoticed.
+  `repo_scope_injected`, so a substituted scope cannot pass unnoticed. A
+  qualifier that **contradicts** the `repo` argument is rejected (never
+  silently substituted), and the query is passed to `gh` as separate terms
+  (`SearchTermArgs`): handed over as one token, gh quotes the qualifier's spaces
+  into `repo:"owner/name is:issue is:open"` and the search fails or returns
+  another repository's rows.
+
+### Reading lists: `github_issue_list` / `github_pr_list` (ci#1220)
+
+The list tools previously dead-ended with `returned more output than a tool
+result can carry; narrow it (lower limit, or ask for fewer fields)` — while the
+payload was dominated by issue **bodies and comment threads**, so lowering
+`limit` (100 → 15 → 3) changed nothing and there was no field or page parameter.
+The decisions live in `backend/githubsearch` (`PlanList`, `ClassifyListResult`)
+and are pinned by unit tests:
+
+- the lean field set (`number,title,state,labels,updatedAt,url`) is the default;
+  `include_body`/`include_comments` are opt-in;
+- `page` exists, and a page beyond the first is fetched over REST, because
+  `gh issue list`/`gh pr list` have no page flag;
+- an over-budget result is no longer a dead end: the hint names bodies/comment
+  threads as the cost centre, offers the lean retry, and prints the working
+  escape `gh api -X GET 'repos/<owner>/<repo>/issues?state=…&per_page=…&page=…'`
+  for `coder_bash`.
+
+### `github_api` on `search/*` endpoints (ci#1220)
+
+`gh api search/issues -f q=…` is a **POST** (gh switches method as soon as a
+field is present) and GitHub answers it with `404 Not Found`. `PlanAPIRequest`
+plans `search/*` endpoints as an explicit `-X GET` with the fields encoded as
+query parameters, and otherwise rejects them with a message that names the fix
+(read-only → use GET; a search needs a `q=` field). A leading `/` and an inline
+`?a=b` query string are accepted.
 
 ### `gh pr edit` is broken in the coding sandbox
 
