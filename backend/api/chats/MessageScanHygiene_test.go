@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gorm.io/gorm"
 )
 
 // TestTranscriptScansAreProjected is the lint rule of ci#1284: every
@@ -88,6 +90,61 @@ func statementSelectsProjection(lines []string, call int) bool {
 		}
 	}
 	return false
+}
+
+// captureWrites registers GORM callbacks that record every INSERT/UPDATE/DELETE
+// the given DB issues while the test runs. It is how the "a GET must not write"
+// acceptance criterion of ci#1284 is asserted: a read path that writes is a
+// regression, but it is invisible in a plain response-code test.
+func captureWrites(t *testing.T, DB *gorm.DB) *[]string {
+	t.Helper()
+	writes := make([]string, 0, 4)
+
+	recorder := func(verb string) func(*gorm.DB) {
+		return func(tx *gorm.DB) {
+			writes = append(writes, verb+" "+tx.Statement.Table)
+		}
+	}
+
+	type registration struct {
+		prefix   string
+		callback func(*gorm.DB, string, func(*gorm.DB)) error
+		remove   func(string)
+	}
+	registrations := []registration{
+		{
+			prefix: "create",
+			callback: func(db *gorm.DB, name string, fn func(*gorm.DB)) error {
+				return db.Callback().Create().After("gorm:create").Register(name, fn)
+			},
+			remove: func(name string) { DB.Callback().Create().Remove(name) },
+		},
+		{
+			prefix: "update",
+			callback: func(db *gorm.DB, name string, fn func(*gorm.DB)) error {
+				return db.Callback().Update().After("gorm:update").Register(name, fn)
+			},
+			remove: func(name string) { DB.Callback().Update().Remove(name) },
+		},
+		{
+			prefix: "delete",
+			callback: func(db *gorm.DB, name string, fn func(*gorm.DB)) error {
+				return db.Callback().Delete().After("gorm:delete").Register(name, fn)
+			},
+			remove: func(name string) { DB.Callback().Delete().Remove(name) },
+		},
+	}
+	for _, registration := range registrations {
+		name := "test:capture_writes_" + registration.prefix
+		verb := strings.ToUpper(registration.prefix)
+		if err := registration.callback(DB, name, recorder(verb)); err != nil {
+			t.Fatalf("failed to register %s write capture: %v", registration.prefix, err)
+		}
+		remove := registration.remove
+		t.Cleanup(func() { remove(name) })
+	}
+
+	return &writes
 }
 
 // itoa is a tiny strconv.Itoa so the failure message stays allocation-cheap and

@@ -50,7 +50,16 @@ func TestListMessagesProjectionSkipsLegacyContent(t *testing.T) {
 		DB.Callback().Query().Remove("test:capture_message_projection")
 	})
 
+	// "GET issues no writes": the list endpoint used to touch rows on read (a
+	// DELETE on the streaming GET, marker updates on the status paths). A write
+	// here is a regression, so any create/update/delete during the request fails
+	// the test instead of only showing up as load in production.
+	writes := captureWrites(t, DB)
+
 	page := listMessagesPage(t, DB, owner, chat.UUID, 10, 1)
+	if len(*writes) != 0 {
+		t.Fatalf("message list GET issued writes (ci#1284): %v", *writes)
+	}
 	if len(page.Rows) != 1 {
 		t.Fatalf("expected 1 listed message, got %d", len(page.Rows))
 	}
