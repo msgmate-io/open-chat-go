@@ -29,12 +29,40 @@ type TokenUsage struct {
 	// turn that re-sends the whole (growing) context should hit the cache for
 	// the stable prefix, not pay full price for all ~15k prompt tokens again.
 	PromptTokensDetails PromptTokensDetails `json:"prompt_tokens_details"`
+	// CompletionTokensDetails carries the reasoning split some providers report
+	// (ci#1358): reasoning models bill reasoning tokens as completion tokens, so
+	// without this split we cannot see how much of a turn's output was actually
+	// thinking rather than answer.
+	CompletionTokensDetails CompletionTokensDetails `json:"completion_tokens_details"`
+	// ReasoningTokens is the flat reasoning count some providers return instead
+	// of (or in addition to) `completion_tokens_details`.
+	ReasoningTokens int `json:"reasoning_tokens"`
 }
 
 // PromptTokensDetails mirrors the OpenAI-compatible `prompt_tokens_details`
 // object. Providers that do not report caching leave CachedTokens at 0.
 type PromptTokensDetails struct {
 	CachedTokens int `json:"cached_tokens"`
+}
+
+// CompletionTokensDetails mirrors the OpenAI-compatible
+// `completion_tokens_details` object. Providers that do not report reasoning
+// leave ReasoningTokens at 0.
+type CompletionTokensDetails struct {
+	ReasoningTokens int `json:"reasoning_tokens"`
+}
+
+// ResolvedReasoningTokens is the reasoning-token count of this usage, accepting
+// both the nested `completion_tokens_details.reasoning_tokens` shape and the
+// flat `reasoning_tokens` one (ci#1358).
+func (u TokenUsage) ResolvedReasoningTokens() int {
+	if u.CompletionTokensDetails.ReasoningTokens > 0 {
+		return u.CompletionTokensDetails.ReasoningTokens
+	}
+	if u.ReasoningTokens > 0 {
+		return u.ReasoningTokens
+	}
+	return 0
 }
 
 // CachedTokens is the number of prompt tokens served from the provider's
