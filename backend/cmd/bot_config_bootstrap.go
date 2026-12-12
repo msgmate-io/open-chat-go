@@ -36,13 +36,43 @@ type BotPushPolicy struct {
 	PushDenylist []string `json:"push_denylist,omitempty"`
 }
 
+// botIdentityConfigFile is the on-disk shape of the `bot` block of a bot
+// config: the shared integration-interface identity config plus the documented
+// `bot.is_automated` key (ci#1246). A separate wrapper is required because
+// botIdentityConfig aliases the integration-interface type, which cannot grow a
+// backend-specific field.
+//
+// IsAutomated is a pointer so "key absent" and "explicitly false" stay apart:
+// the documented examples set `is_automated: true` and a bot account is always
+// automated, so an explicit false is rejected with an actionable error instead
+// of being silently ignored.
+type botIdentityConfigFile struct {
+	botIdentityConfig
+	IsAutomated *bool `json:"is_automated,omitempty"`
+}
+
 // botBootstrapConfigFile is the on-disk shape of a bot config: the shared
 // integration-interface bootstrap config plus the optional ci#1138 `policy`
-// block. A separate wrapper is required because botBootstrapConfig aliases the
-// integration-interface type, which cannot grow a ci-specific field.
+// block and the documented ci#1246 `bot.is_automated` key. A separate wrapper
+// is required because botBootstrapConfig aliases the integration-interface
+// type, which cannot grow a ci-specific field. The explicit `Bot` field shadows
+// the promoted `bot` of the embedded config so the nested block is decoded
+// strictly into botIdentityConfigFile.
 type botBootstrapConfigFile struct {
 	botBootstrapConfig
-	Policy *BotPushPolicy `json:"policy,omitempty"`
+	Bot    botIdentityConfigFile `json:"bot"`
+	Policy *BotPushPolicy        `json:"policy,omitempty"`
+}
+
+// validateBotIsAutomated enforces the documented meaning of `bot.is_automated`
+// (ci#1246) on the value decoded from a bot config. Bots are automated accounts
+// by construction, so `true` (and an omitted key) is accepted while an explicit
+// `false` fails the boot with the offending config named.
+func validateBotIsAutomated(isAutomated *bool, source string) error {
+	if isAutomated == nil || *isAutomated {
+		return nil
+	}
+	return fmt.Errorf("bot config %q: bot.is_automated must be true: a bot account is always automated", source)
 }
 
 // DefaultProtectedBranches is the protected list every bot inherits when it
@@ -404,21 +434,41 @@ func syncBotsInheritingDefaultModelAccess(DB *gorm.DB, defaultBotUsername string
 	return nil
 }
 
-func decodeBotBootstrapConfig(raw []byte, source string) (botBootstrapConfig, error) {
+// decodeBotBootstrapConfigFile strict-decodes a bot config document into the
+// on-disk shape: unknown fields are rejected, trailing JSON is rejected and the
+// ci-specific keys (`bot.is_automated`, `policy`) are decoded alongside the
+// embedded integration-interface bootstrap config.
+func decodeBotBootstrapConfigFile(raw []byte, source string) (botBootstrapConfigFile, error) {
 	var file botBootstrapConfigFile
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&file); err != nil {
-		return file.botBootstrapConfig, fmt.Errorf("invalid bot config JSON in %q: %w", source, err)
+		return file, fmt.Errorf("invalid bot config JSON in %q: %w", source, err)
 	}
 	var trailing interface{}
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		if err == nil {
-			return file.botBootstrapConfig, fmt.Errorf("invalid bot config JSON in %q: unexpected trailing JSON", source)
+			return file, fmt.Errorf("invalid bot config JSON in %q: unexpected trailing JSON", source)
 		}
-		return file.botBootstrapConfig, fmt.Errorf("invalid bot config JSON in %q: %w", source, err)
+		return file, fmt.Errorf("invalid bot config JSON in %q: %w", source, err)
+	}
+	return file, nil
+}
+
+func decodeBotBootstrapConfig(raw []byte, source string) (botBootstrapConfig, error) {
+	file, err := decodeBotBootstrapConfigFile(raw, source)
+	if err != nil {
+		return file.botBootstrapConfig, err
 	}
 	cfg := file.botBootstrapConfig
+	// botBootstrapConfigFile shadows the promoted `bot` field with
+	// botIdentityConfigFile so the documented `bot.is_automated` key (ci#1246)
+	// decodes under the strict decoder; fold the decoded block back onto the
+	// integration-interface config before it is used.
+	cfg.Bot = file.Bot.botIdentityConfig
+	if err := validateBotIsAutomated(file.Bot.IsAutomated, source); err != nil {
+		return cfg, err
+	}
 
 	// Read the ci#1138 top-level `policy` block from the raw bytes instead of
 	// trusting file.Policy: botBootstrapConfigFile embeds botBootstrapConfig,
