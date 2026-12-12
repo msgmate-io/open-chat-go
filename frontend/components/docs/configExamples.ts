@@ -49,12 +49,12 @@ const defaultUser: ConfigExample = {
           username: "admin",
           email: "admin@example.com",
           is_admin: true,
-          password: "change-me-before-you-deploy",
+          password: "change-me-before-you-deploy1!",
         },
         {
           username: "assistant",
           is_automated: true,
-          password: "generated-by-the-platform",
+          password: "generated-by-the-platform1!",
         },
       ],
     },
@@ -81,7 +81,7 @@ const defaultBot: ConfigExample = {
             username: "support-bot",
             name: "Support Bot",
             email: "support-bot@example.com",
-            password: "generated-by-the-platform",
+            password: "generated-by-the-platform1!",
           },
           default_shared_config: {
             backend: "openrouter",
@@ -179,7 +179,7 @@ const completeConfig: ConfigExample = {
           username: "admin",
           email: "admin@example.com",
           is_admin: true,
-          password: "change-me-before-you-deploy",
+          password: "change-me-before-you-deploy1!",
         },
       ],
       bots: [
@@ -190,7 +190,7 @@ const completeConfig: ConfigExample = {
             username: "support-bot",
             name: "Support Bot",
             email: "support-bot@example.com",
-            password: "generated-by-the-platform",
+            password: "generated-by-the-platform1!",
           },
           default_shared_config: {
             backend: "openrouter",
