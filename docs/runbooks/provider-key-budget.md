@@ -54,6 +54,26 @@ OPENROUTER_FALLBACK_API_HOST=https://...      # optional, defaults to the primar
 name, never a key value) and `FallbackEndpoint` resolves the host a fallback
 should talk to. A `*_fallback` provider has no fallback of its own.
 
+How the turn path uses it (`backend/providerfallback`, ci#1288):
+
+* A turn that fails with the `provider_budget_exhausted` failure class (HTTP 403
+  `key_limit` / 402) marks the *primary* provider out of budget for
+  `DefaultCooldown` (30 minutes, in-process). A key limit only clears when an
+  operator acts, so a per-request retry cannot fix it and the mark is what makes
+  the next turn pick a different key.
+* The next turn resolves its route before the generation request: while the
+  primary is marked out of budget and a fallback provider key is configured, the
+  turn runs on the fallback provider (its endpoint and key) instead of failing on
+  the same exhausted key. The primary backend name is still used for wire-format
+  decisions, because a fallback is normally a second key for the same host.
+* A switched turn is logged (`[provider_fallback] ...`) and recorded secret-free
+  in the message metadata (`provider_fallback: {backend, switched, reason,
+  since}`), so an inspection can tell a primary budget stop from a fallback one.
+  The key value is never logged or stored.
+* Turns are never chained: a `*_fallback` provider that runs out of budget ends
+  the turn with `provider_budget_exhausted` (and says so in the reply) instead of
+  walking on to further providers.
+
 ## 4. Recovery
 
 1. Raise the limit on the provider key or rotate in a funded key / enable the
