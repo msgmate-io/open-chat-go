@@ -3747,6 +3747,47 @@ jobs:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
+      # ci#1244: every step below runs private-tree tooling out of
+      # `development/ci`, and every red this gate has produced lately came from
+      # that tree not being usable rather than from an actual pin: either the
+      # profile-setup materialisation left no `scripts/` (profile_setup.yaml
+      # maps both `ci_fragment` - fragment + sparse: [openchat] - and `ci` to
+      # the same `path: development/ci` and reuses an existing checkout), or the
+      # pin-check credential is missing/under-scoped, which shows up only much
+      # later as a bare `403 / User permission denied` from the frozen build.
+      # Name both conditions here, up front, so the red is self-describing.
+      # Diagnostic only: nothing is skipped and no exit status is swallowed.
+      - name: Pin-gate preflight (ci#1244)
+        env:
+          PIN_CHECK_TOKEN: ${{ secrets.PIN_CHECK_FORGEJO_TOKEN }}
+          AMBIENT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          set -uo pipefail
+          rc=0
+          for path in \
+            development/ci/scripts/ci-flows/check_pin_freshness.py \
+            development/ci/scripts/tests/test_ci_failure_relay.py; do
+            if [ ! -f "$path" ]; then
+              echo "::error::ci#1244: $path is missing - profile-setup (profile: full-ci, repo ci at path development/ci) did not leave a tree carrying scripts/; the pin gate cannot run its own checker"
+              rc=1
+            fi
+          done
+          if [ -z "${PIN_CHECK_TOKEN:-}" ] && [ -z "${AMBIENT_TOKEN:-}" ]; then
+            echo "::error::ci#1244: neither PIN_CHECK_FORGEJO_TOKEN nor BOT_TOKEN is set, so the frozen-workspace check of 'Check the pinned workspace still builds' cannot read a single private pin"
+            rc=1
+          else
+            # ci#1244: the frozen build fetches every private pin itself and
+            # reports a refusal only as a bare `403 / User permission denied`
+            # after several minutes. Probe one pin up front and publish the
+            # exact answer, so a credential-scope red is self-describing.
+            probe_out="$(git ls-remote https://git.msgmate.io/msgmate-io/open-chat-go-ci.git HEAD 2>&1)"
+            probe_rc=$?
+            if [ "$probe_rc" -ne 0 ]; then
+              echo "::warning::ci#1244: the pin-check credential cannot read a private pin (git ls-remote exit $probe_rc): $(printf '%s' "$probe_out" | tail -n 1)"
+            fi
+          fi
+          exit "$rc"
+
       # ci#734: unit-test the CI-failure relay so the quiet-by-default policy
       # (comments/interactions only for consolidation PRs) and the
       # one-comment/one-message behaviour cannot silently regress.
