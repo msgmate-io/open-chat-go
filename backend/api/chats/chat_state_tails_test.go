@@ -166,7 +166,7 @@ func seedTailPlanRows(t *testing.T, DB *gorm.DB) {
 // shared batched-tail builder.
 func explainTailPlan(t *testing.T, DB *gorm.DB, chatIDs []uint, limit int) string {
 	t.Helper()
-	query, args := messageTailBatchQuery(chatIDs, limit)
+	query, args := messageTailBatchQuery(chatIDs, limit, messageTailColumnList)
 	rows, err := DB.Raw("EXPLAIN QUERY PLAN "+query, args...).Rows()
 	if err != nil {
 		t.Fatalf("EXPLAIN QUERY PLAN failed: %v", err)
@@ -223,7 +223,7 @@ func TestMessageTailBatchQueryPlan(t *testing.T) {
 // derived table, i.e. before the heavy join, otherwise Postgres joins every
 // message of every chat in the batch again (ci#1190).
 func TestMessageTailBatchQueryRanksBeforeJoin(t *testing.T) {
-	query, args := messageTailBatchQuery([]uint{11, 22, 33}, 5)
+	query, args := messageTailBatchQuery([]uint{11, 22, 33}, 5, messageTailColumnList)
 	if len(args) != 4 {
 		t.Fatalf("expected 3 chat ids + 1 limit argument, got %d", len(args))
 	}
