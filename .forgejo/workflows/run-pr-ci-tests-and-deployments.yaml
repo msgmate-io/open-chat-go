@@ -3776,6 +3776,19 @@ jobs:
           set -euo pipefail
           bash development/ci/scripts/ci-flows/tests/test_merge_gate_verdict.sh
 
+      # ci#1223: 19 backend packages import a private integration module, so this
+      # public pipeline can never compile them (`run-pr-ci-go-tests` materializes
+      # `core-only` and has no credential for those repositories). The decision is
+      # that the private full-profile suite - dispatched from
+      # `dispatch-private-sandbox-tests` on the consolidation branch and the
+      # `[Dev promotion]` PR - is the authoritative verifier. Pin it so the doc and
+      # the workflow cannot drift back into "a public green covers the tree".
+      - name: Authoritative verifier self-test (ci#1223)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_authoritative_verifier_doc.sh
+          bash development/scripts/tests/test_authoritative_verifier_doc.sh
+
       # ci#1248: the private suite handshake must be idempotent per head. A
       # label-event re-run (or any second event for the same commit) must never
       # dispatch a second private run: the head is claimed with

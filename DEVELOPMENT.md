@@ -54,15 +54,32 @@ Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
 #### Who verifies packages the core build cannot compile
 
-The core-only CI (`pr-ci.yaml`) has no credential for the private integration
-repositories, so a package that (transitively) imports a private
-`github.com/msgmate-io/*` module cannot be compiled there. The authoritative
-verifier for those packages is the forge `run-pr-ci-go-tests` job in
-`.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml` (integration profile
-`full`), which runs on the promotion PR and its re-runs. A core-only pass
-carries **no verdict** for such a package - neither green nor red - so read a
-core-only green as "the private-free subset compiled", not as coverage of the
-whole tree.
+The public PR pipeline
+(`.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml`) has no credential
+for the private integration repositories, so a package that (transitively)
+imports a private `github.com/msgmate-io/*` module cannot be compiled there: its
+`run-pr-ci-go-tests` job materializes integration profile `core-only`
+(`sync --frozen --profile core-only`) and compiles the private-free subset of
+`backend/` only. That is the whole of the "19 packages" gap of ci#1223.
+
+The authoritative verifier for those packages is the **private full-profile Go
+suite**, which the public pipeline hands off to in its
+`dispatch-private-sandbox-tests` job. It runs from the CI repository on the two
+integration gates only - a `chore/consolidate-*` branch and the automatic
+`dev` -> `main` promotion PR - and builds the full-profile image itself, so it is
+the only job with both the credential and the materialized module set needed to
+compile them.
+
+A public core-only pass therefore carries **no verdict** for such a package -
+neither green nor red - and a public PR green means "the private-free subset
+compiled", not coverage of the whole tree. Do not wait on a feature/bugfix PR for
+a verdict it can never produce: the promotion PR is where those packages are
+verified, and its re-runs are what refresh that verdict.
+
+`development/scripts/tests/test_authoritative_verifier_doc.sh` keeps this
+section honest - it fails if the doc stops naming the private full-profile suite
+as the verifier, or if the `run-pr-ci-go-tests` job stops being the core-only job
+described here.
 
 ### The promotion hop is agent-closable, and verifying it is the price
 
