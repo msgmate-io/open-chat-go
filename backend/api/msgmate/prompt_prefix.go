@@ -22,8 +22,8 @@ import (
 //	[stable system prompt][stable tool schema][stable repo/workspace context][dynamic transcript]
 //
 // Anything dynamic that would otherwise sit inside the leading system prompt is
-// lifted out of the prefix and re-attached as a trailing system note after the
-// transcript, and the tool schema is emitted in a canonical order so a
+// lifted out of the prefix and re-attached as a trailing user-role note behind
+// the transcript, and the tool schema is emitted in a canonical order so a
 // re-ordered tools list still produces identical prefix bytes. The resulting
 // prefix digest is logged per request so a cache-invalidating regression is
 // observable next to the `cached_tokens` accounting.
