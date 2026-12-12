@@ -1566,6 +1566,17 @@ func processStreamingRequest(
 
 	normalizedMessages := normalizeMessagesForBackend(messages, backend)
 
+	// ci#1359: pin the cache-relevant request layout
+	// [stable system prompt][stable tool schema][dynamic transcript]. The
+	// per-turn paragraphs of the leading system prompt are lifted behind the
+	// transcript and the tool schema is canonicalized, so the prefix bytes stay
+	// identical between the consecutive turns of an interaction and the
+	// provider serves them from its context cache instead of re-billing them.
+	laidOutMessages, laidOutTools := applyPromptCacheLayout(normalizedMessages, tools)
+	prefixDigest := logPromptPrefixStability(normalizedMessages, laidOutMessages, laidOutTools)
+	normalizedMessages = laidOutMessages
+	tools = laidOutTools
+
 	requestBody := buildStreamingRequestBody(backend, model, normalizedMessages, tools, samplingParams)
 
 	middlewareCtx := &ProviderRequestContext{
@@ -1680,6 +1691,10 @@ func processStreamingRequest(
 			response["tool_call"] = toolCallRepr
 		}
 	}
+	// ci#1359: pair the provider's cache accounting with the digest of the
+	// prefix that produced it, so a stable prefix that still misses the cache
+	// (or a prefix that drifted) is visible in one log line.
+	logPromptCacheAccounting(prefixDigest, usage)
 	reportOutcome(0, streamErr, usage, response)
 
 	return result, streamErr
