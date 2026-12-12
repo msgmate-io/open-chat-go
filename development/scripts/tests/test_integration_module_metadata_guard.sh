@@ -38,6 +38,14 @@ make_layout() {
     "$root/clients/go_integration_interface" \
     "$root/clients/go_tool_interface" \
     "$root/backend"
+  # The sibling checkouts declare their module path; the repair verifies a
+  # candidate by its go.mod instead of guessing the directory name.
+  printf 'module github.com/msgmate-io/go-integration-interface\n\ngo 1.26.0\n' \
+    > "$root/clients/go_integration_interface/go.mod"
+  printf 'module github.com/msgmate-io/go-tool-interface\n\ngo 1.26.0\n' \
+    > "$root/clients/go_tool_interface/go.mod"
+  printf 'module github.com/msgmate-io/open-chat-go\n\ngo 1.26.0\n' \
+    > "$root/backend/go.mod"
 }
 
 # company_workspace go.mod as shipped by the private repository: a require for
@@ -223,6 +231,30 @@ case_missing_files_are_quiet() {
     fail "repair failed for a missing module"
 }
 
+case_unknown_sibling_left_for_upstream() {
+  # A private requirement with no sibling checkout providing it cannot be
+  # repaired here: the go.mod must stay untouched and the report must name the
+  # requirement, so the integration repository gets the fix.
+  local root="$TMP_ROOT/unknown"
+  local dir="$root/clients/integrations/unknown_integration"
+  mkdir -p "$dir"
+  printf '%s\n' \
+    'module github.com/msgmate-io/unknown-integration' \
+    '' \
+    'go 1.26.0' \
+    '' \
+    'require github.com/msgmate-io/go-private-sdk v1.2.3' > "$dir/go.mod"
+  : > "$dir/go.sum"
+  local before
+  before="$(cksum < "$dir/go.mod")"
+  integration_module_metadata_repair "$dir" > /dev/null ||
+    fail "repair failed on an unrepairable module"
+  [ "$(cksum < "$dir/go.mod")" = "$before" ] ||
+    fail "repair invented a replace target for a module with no sibling checkout"
+  integration_module_metadata_report_all "$root" | grep -qF 'go-private-sdk' ||
+    fail "report did not name the unrepairable requirement"
+}
+
 make_layout "$TMP_ROOT/bare"
 make_layout "$TMP_ROOT/healthy"
 write_bare_module "$TMP_ROOT/bare/clients/integrations/company_workspace"
@@ -240,5 +272,6 @@ case_read_only_checkout
 case_filesystem_repair_pass
 case_no_integrations_is_quiet
 case_missing_files_are_quiet
+case_unknown_sibling_left_for_upstream
 
 printf 'ok - integration module metadata guard (ci#1317)\n'

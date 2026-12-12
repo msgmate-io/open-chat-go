@@ -142,15 +142,30 @@ integration_module_metadata_sum_covered() {
   grep -qF -- "$path v" "$go_sum"
 }
 
-# integration_module_metadata_known_replace <module path>
-#   Print the sibling replacement this monorepo layout provides for <module
-#   path> (empty when the path has no known sibling checkout).
-integration_module_metadata_known_replace() {
-  case "${1:?integration_module_metadata_known_replace needs a module path}" in
-    github.com/msgmate-io/go-integration-interface) printf '%s\n' '../../go_integration_interface' ;;
-    github.com/msgmate-io/go-tool-interface) printf '%s\n' '../../go_tool_interface' ;;
-    *) printf '\n' ;;
-  esac
+# integration_module_metadata_sibling_replace <module dir> <module path>
+#   Print the relative replacement target for <module path> that the checkout
+#   layout actually provides, i.e. the sibling directory whose own go.mod
+#   declares exactly <module path>. The name is not derived from the module path
+#   (dashes and underscores differ: `go-integration-interface` lives in
+#   `go_integration_interface`), so every sibling candidate is verified by its
+#   go.mod rather than guessed. Empty when no sibling checkout provides it.
+integration_module_metadata_sibling_replace() {
+  local dir="${1:?integration_module_metadata_sibling_replace needs a module directory}"
+  local path="${2:?integration_module_metadata_sibling_replace needs a module path}"
+  local prefix candidate
+  for prefix in '../../' '../' '../../../' '../../../../'; do
+    for candidate in "$dir/$prefix"*/go.mod "$dir/$prefix"go.mod; do
+      [ -f "$candidate" ] || continue
+      if [ "$(integration_module_metadata_module "$candidate")" = "$path" ]; then
+        # Emit the relative form (`../../go_integration_interface`) so the
+        # repaired generated go.mod stays checkout-relative.
+        printf '%s\n' "${candidate#"$dir"/}" | sed 's|/go\.mod$||'
+        return 0
+      fi
+    done
+  done
+  printf '\n'
+  return 0
 }
 
 # integration_module_metadata_unresolved <module dir>
@@ -204,7 +219,7 @@ integration_module_metadata_repair() {
     return 1
   fi
   for path in "${unresolved[@]}"; do
-    target="$(integration_module_metadata_known_replace "$path")"
+    target="$(integration_module_metadata_sibling_replace "$dir" "$path")"
     if [ -z "$target" ] || [ ! -d "$dir/$target" ]; then
       continue
     fi
