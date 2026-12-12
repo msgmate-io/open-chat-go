@@ -123,7 +123,9 @@ Automated check by \`development/scripts/openrouter-key-budget-guard.sh\` (ci#12
 
 ${detail}
 
-Recovery runbook: \`docs/runbooks/provider-key-budget.md\`.
+Recovery runbook: \`docs/runbooks/provider-key-budget.md\` in the private
+\`msgmate-io/open-chat-go-ci\` repository (https://git.msgmate.io/msgmate-io/open-chat-go-ci/src/branch/main/docs/runbooks/provider-key-budget.md);
+the public repo no longer carries a docs tree.
 EOF
 
 if [ "$DRY_RUN" -eq 1 ]; then
