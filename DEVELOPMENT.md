@@ -610,25 +610,33 @@ Diagnostics checklist for a recurrence:
 An issue titled `[Deploy approval] <trigger> <repo>@<ref>` (e.g. ci#1316) is a
 record of a manual deploy dispatch in the CI repository, not a code task:
 `deploy-trigger.yaml` files it, dispatches `test-api-deploy.yaml` for the target
-profile and closes the issue itself once the deploy settles. Do not open a
-speculative code PR for one; triage it with the points below.
+profile and then closes the issue itself **only when every target deployed**.
+A failed target leaves the issue **open** with a `failed` verdict comment, so an
+open approval ticket is the record of a red deploy, not of a missing close.
+Do not open a speculative code PR for one; triage it with the points below.
 
 - The body starts with `<!-- open-chat-deploy-approval dispatch:<id> -->`, and
-  `<id>` tells you who dispatched. The dispatching workflows set
-  `DISPATCH_RUN_ID` to `<run_id>-<run_attempt>` (PR preview), `merged-<run_id>-
-  <run_attempt>` (main/production merge) or `ci-merged-<run_id>-<run_attempt>`
-  (CI deploy after a push to `main`). Anything else - e.g. `manual-...` or
-  `retry-...` as in ci#1316 (`manual-company-workspace`) - is a hand-typed
-  correlation id from a manual `workflow_dispatch`, i.e. a human re-running the
-  trigger. Those are the dispatches that go red and stay red: a manual
-  `DISPATCH_RUN_ID` no longer matches what the dispatching run waited for, so
-  nothing closes the approval issue. A failed manual/retry dispatch followed by
-  a green automated `ci-merged-*` dispatch for the same target means the target
-  recovered; close the stale approval issue, do not open a monorepo PR for it.
-- The per-dispatch verdict is readable without run logs: the approval issue is
-  closed with a comment `Deploy trigger \`ci\` finished: **deployed**` plus
-  `- <target>: success (run <n>)`. List them with
-  `curl -G .../issues --data-urlencode state=closed --data-urlencode q="Deploy approval"`.
+  `<id>` tells you who dispatched: `<run_id>-<run_attempt>` (PR preview),
+  `merged-<run_id>-<run_attempt>` (deploy after a merge to `main`),
+  `ci-merged-<sha12>` (CI deploy after a push to `main`; keyed on the deployed
+  commit so both merge arms converge on one ticket, ci#1305), or
+  `manual-...`/`retry-...` for a hand-typed `workflow_dispatch` (ci#1316:
+  `manual-company-workspace`). The trigger appends `-<deployment>` to the id it
+  hands to the per-target deploy run, so the tickets read
+  `ci-merged-<sha12>-msgmate-io-ci` etc. The id decides only whether the
+  *dispatching* run can find its own trigger run afterwards (its waiter matches
+  `inputs.DISPATCH_RUN_ID` exactly; a mismatch ends as "No deploy trigger run
+  ... appeared"). It does **not** decide the ticket's state - that is the deploy
+  result alone, per the bullet above, and a manual dispatch simply has no waiter
+  to correlate with. A red manual dispatch followed by a green automated
+  dispatch of the same target means the target recovered: report that on the
+  ticket and leave closing it to the assignee.
+- The per-dispatch verdict is readable without run logs: the trigger always
+  comments `Deploy trigger \`ci\` finished: **deployed**` or
+  `... finished: **failed**`, plus one `- <target>: success|failure (run <n>)`
+  line per target. Query for **both** states - a failed verdict keeps the issue
+  open, so a `state=closed` search silently hides exactly the red dispatches:
+  `curl -G .../issues --data-urlencode state=all --data-urlencode q="Deploy approval"`.
   That run number is the authoritative "did this target deploy" answer.
 - `TARGET_REF` may be a branch name (`main`) or a commit SHA; both resolve via
   `/git/commits/{ref}`. Forgejo 404s the GitHub-shaped `/commits/{sha}` path.
