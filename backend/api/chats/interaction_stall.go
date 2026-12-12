@@ -263,12 +263,17 @@ func interactionBackendIsRunning(db *gorm.DB, chat database.Chat) bool {
 
 // interactionStallReported reports whether the visible stall error was already
 // posted for the chat.
+//
+// Only the metadata is needed: the scan used to read full message rows
+// (including the legacy `content` bytea and the `reasoning` jsonb), so it now
+// selects the tail projection (ci#1284).
 func interactionStallReported(db *gorm.DB, chatID uint) bool {
 	if db == nil || chatID == 0 {
 		return false
 	}
 	var messages []database.Message
-	if err := db.Where("chat_id = ?", chatID).
+	if err := db.Select(messageTailColumns).
+		Where("chat_id = ?", chatID).
 		Where("deleted_at IS NULL").
 		Order("created_at DESC").
 		Limit(interactionStallScanLimit).

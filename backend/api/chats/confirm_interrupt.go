@@ -35,8 +35,10 @@ func cancelPendingConfirmableActionsForChat(db *gorm.DB, chatID uint, cancelledB
 		return 0, nil
 	}
 
+	// Only metadata and tool calls are inspected below; the projection keeps the
+	// legacy `content` bytea and the `reasoning` jsonb in TOAST (ci#1284).
 	var messages []database.Message
-	if err := db.Where("chat_id = ?", chatID).Find(&messages).Error; err != nil {
+	if err := db.Select(messageTailColumns).Where("chat_id = ?", chatID).Find(&messages).Error; err != nil {
 		return 0, err
 	}
 
