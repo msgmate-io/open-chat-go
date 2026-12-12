@@ -29,6 +29,11 @@ type indexStatement struct {
 	Table string
 	SQL   string
 	Why   string
+	// DedupeSQL runs once before the index is created, for indexes whose
+	// uniqueness constraint the existing table contents may violate. It is
+	// best-effort: a failure is logged and the CREATE INDEX below decides
+	// whether the migration can proceed.
+	DedupeSQL string
 }
 
 // hotPathIndexes lists the indexes added for the ci#850 slow chat/message list
@@ -167,13 +172,18 @@ func (IndexMigration) Migrate(db *gorm.DB) error {
 	if db == nil {
 		return nil
 	}
-	for _, idx := range hotPathIndexes {
+	for _, idx := range ensureIndexStatements() {
 		if !db.Migrator().HasTable(idx.Table) {
 			logging.Debugf("Skipping index %s: table %s does not exist", idx.Name, idx.Table)
 			continue
 		}
 		if db.Migrator().HasIndex(idx.Table, idx.Name) {
 			continue
+		}
+		if idx.DedupeSQL != "" {
+			if err := db.Exec(idx.DedupeSQL).Error; err != nil {
+				logging.Errorf("Index %s: pre-create dedupe pass failed (%v); the CREATE INDEX below will decide", idx.Name, err)
+			}
 		}
 		logging.Infof("Creating index %s on %s (%s)", idx.Name, idx.Table, idx.Why)
 		if err := db.Exec(idx.SQL).Error; err != nil {
