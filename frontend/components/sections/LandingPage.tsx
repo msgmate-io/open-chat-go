@@ -458,20 +458,7 @@ export function LandingHero({
                     variant="ghost"
                     size="sm"
                     className="pointer-events-auto relative h-7 select-none gap-1.5 rounded-full border border-border/60 bg-background/80 px-2.5 text-xs font-normal text-foreground shadow-sm backdrop-blur-sm hover:bg-accent hover:text-accent-foreground"
-                    onClick={() => {
-                        // ci#1314: the product overview is the long-form tail on
-                        // `/`, not a separate `/overview` route (that page is
-                        // contributed by an optional integration). Scroll to the
-                        // first tail section; fall back to the landing route when
-                        // the tail is not rendered (native mobile shell).
-                        const target = document.getElementById("landing-value-props")
-                        if (!target) {
-                            navigateTo("/")
-                            return
-                        }
-                        target.scrollIntoView({ block: "start" })
-                        window.history.replaceState(null, "", "/#landing-value-props")
-                    }}
+                    onClick={() => navigateTo("/overview")}
                 >
                     <Sparkles className="size-3.5" aria-hidden="true" />
                     <span className="hidden sm:inline">What can Open-Chat do?</span>
