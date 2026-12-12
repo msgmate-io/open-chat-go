@@ -61,6 +61,27 @@ Every flag has an environment variable equivalent via `cli.EnvVars`.
 | `--browser-token-max-ttl-seconds` | `BROWSER_TOKEN_MAX_TTL_SECONDS` | `3600` | Maximum browser token lifetime. |
 | `--browser-token-max-active-per-user` | `BROWSER_TOKEN_MAX_ACTIVE_PER_USER` | `10` | Active browser tokens per user. |
 
+## Message retention
+
+Old transcript rows are pruned by a background sweeper so a long-running
+instance does not grow without bound. The policy is:
+
+- the newest **200** messages of every chat are always kept, however old they
+  are (the *hot floor*; `chats.latest_message_id` and the chat list keep
+  resolving), and
+- older messages are deleted once they fall out of the retention window.
+
+| Env var | Default | Purpose |
+| --- | --- | --- |
+| `OPEN_CHAT_MESSAGE_RETENTION_WINDOW` | `2160h` (90 days) | Go duration after which a message becomes prunable. `off` / `disabled` / `never` / `0` disables pruning. |
+| `OPEN_CHAT_MESSAGE_HOT_FLOOR_PER_CHAT` | `200` | Newest messages kept per chat regardless of age. |
+| `OPEN_CHAT_MESSAGE_PRUNE_BATCH_SIZE` | `500` | Rows deleted per transaction. |
+| `OPEN_CHAT_MESSAGE_RETENTION_INTERVAL` | `6h` | How often the sweeper runs. |
+
+Streaming snapshots (`streaming_messages`) are **excluded** from the retention
+pass: they are live UI state, not transcript, and are reaped separately by their
+own stale-snapshot reaper. Raising the hot floor only affects `messages`.
+
 ## Queue / Redis
 
 | Flag | Env var | Default | Purpose |

@@ -73,6 +73,39 @@ func isProviderBackpressureStatus(code int) bool {
 	return code == http.StatusPaymentRequired || code == http.StatusTooManyRequests
 }
 
+// providerKeyLimitMarkers are the provider-side phrasings of a *per-key* spend
+// limit (ci#1288). OpenRouter answers a turn with HTTP 403 and the error code
+// `key_limit` once the deployment key reaches its configured spend limit; that
+// single condition stops every agent turn of the deployment at once, so it gets
+// its own failure class instead of looking like a model/code error.
+var providerKeyLimitMarkers = []string{
+	"key_limit",
+	"key limit",
+	"spend limit",
+	"budget exhausted",
+	"exceeded its budget",
+}
+
+// isProviderKeyLimitError reports whether err is the provider refusing the
+// request because the deployment API key itself is out of budget - a per-key
+// spend limit, not an unfunded account and not a bad request. The condition is
+// recoverable from the provider side (raise/rotate the key or route new turns to
+// the fallback provider), so it is retryable with a long back-off and must never
+// be classified as an internal or model error (ci#1288).
+func isProviderKeyLimitError(err error) bool {
+	code, body, _, ok := providerErrorInfo(err)
+	if !ok || code != http.StatusForbidden {
+		return false
+	}
+	lower := strings.ToLower(body)
+	for _, marker := range providerKeyLimitMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // providerErrorInfo extracts the provider HTTP status, response body and the
 // number of attempts that were made from a provider request error.
 func providerErrorInfo(err error) (code int, body string, attempts int, ok bool) {
@@ -174,6 +207,12 @@ func isRetryableProviderRequestError(err error) bool {
 	}
 	code, _, _, isProviderStatus := providerErrorInfo(err)
 	if isProviderStatus {
+		if isProviderKeyLimitError(err) {
+			// ci#1288: a per-key spend limit is a global provider-capacity
+			// condition with a slow recovery (raise/rotate the key), so it keeps
+			// the turn retryable instead of dead-ending it on the first 403.
+			return true
+		}
 		return isRetryableProviderStatus(code)
 	}
 	// ci#909: provider admission saturation is retryable back-pressure, not a
@@ -196,6 +235,13 @@ func isRetryableProviderRequestError(err error) bool {
 	}
 	return false
 }
+
+// providerKeyLimitBackoffFloor is the minimum back-off applied to a provider
+// key that is out of budget (ci#1288). A per-key spend limit does not clear on
+// its own: it only goes away once an operator raises or rotates the key, so the
+// retry has to wait on that scale instead of burning the remaining attempts
+// within a few seconds.
+const providerKeyLimitBackoffFloor = 60 * time.Second
 
 // providerRetryBackoffDelay computes the exponential back-off delay before
 // retry attempt+1. attempt is 1-based (the delay after the first failure).
@@ -315,6 +361,14 @@ func describeProviderFailure(err error) (string, int) {
 const (
 	FailureReasonContextWindow = "context_window_exceeded"
 	FailureReasonProviderError = "provider_error"
+	// FailureReasonProviderBudgetExhausted marks a turn the provider refused
+	// because the deployment's own API key ran out of budget (a per-key spend
+	// limit: OpenRouter answers HTTP 403 with the error code `key_limit`,
+	// ci#1288). It is a provider-account capacity stop, not a model or code
+	// error: the work done so far is kept, the turn is retried with a long
+	// back-off and the operator is notified (raise/rotate the key or route new
+	// turns to the documented fallback provider).
+	FailureReasonProviderBudgetExhausted = "provider_budget_exhausted"
 	// FailureReasonProviderBackpressure marks a turn stopped because the
 	// provider admission slot cap was exhausted and no slot freed up within
 	// the queue timeout (ci#909): the request never reached the provider, so
@@ -405,6 +459,21 @@ func ClassifyGenerationFailure(err error) GenerationFailureClassification {
 		// user to lower concurrency instead and keeps ProviderAttempts honest
 		// (no attempts were made against the provider).
 		return GenerationFailureClassification{Reason: FailureReasonProviderBackpressure}
+	}
+	if isProviderKeyLimitError(err) {
+		// ci#1288: the deployment key hit its spend limit (OpenRouter 403
+		// `key_limit`). Every turn of the deployment fails identically until the
+		// budget is restored, so this is a provider-account capacity stop with
+		// its own failure class, never a model or code error.
+		summary, attempts := describeProviderFailure(err)
+		if attempts < 1 {
+			attempts = 1
+		}
+		return GenerationFailureClassification{
+			Reason:           FailureReasonProviderBudgetExhausted,
+			ProviderSummary:  summary,
+			ProviderAttempts: attempts,
+		}
 	}
 	if isRetryableBackpressureError(err) {
 		summary, attempts := describeProviderFailure(err)

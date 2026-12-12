@@ -640,6 +640,30 @@ jobs:
               sandbox_provider_failure_class "${SANDBOX_RESULTS_DIR:-}"
             fi
           }
+          # ci#1293: `timeout --foreground` only signals run_test.sh itself. A
+          # grandchild it spawned (docker exec / docker compose up / a dev
+          # backend socket that accepts but never answers) survived the KILL,
+          # kept the step's log pipe open, and the pipe copy blocked for good:
+          # lw_rest_api_email_pin sat for 48m37s past its 1800s budget with no
+          # stage named. sandbox_stage_run redirects the attempt into a private
+          # file (so no descendant can hold the log pipe) and reaps the whole
+          # process tree when the budget is exhausted, reporting the stage.
+          stage_runner="${GITHUB_WORKSPACE}/development/scripts/sandbox_stage_timeout.sh"
+          if [ -f "$stage_runner" ]; then
+            # shellcheck source=development/scripts/sandbox_stage_timeout.sh
+            source "$stage_runner"
+          else
+            echo "::warning::bounded stage runner ${stage_runner} is missing; falling back to a plain timeout (a hook that leaves a grandchild behind can still hang the step, ci#1293)."
+          fi
+          run_attempt_bounded() {
+            local stage="$1" budget="$2"
+            shift 2
+            if declare -F sandbox_stage_run >/dev/null; then
+              sandbox_stage_run "$stage" "$budget" -- "$@"
+            else
+              timeout --foreground --kill-after=30 "$budget" "$@"
+            fi
+          }
           turn_stall_class() {
             if declare -F sandbox_turn_stall_class >/dev/null; then
               sandbox_turn_stall_class "${SANDBOX_RESULTS_DIR:-}"
@@ -657,12 +681,15 @@ jobs:
             [ "$attempt_timeout" -gt 1020 ] && attempt_timeout=1020
             echo "::group::sandbox test ${{ matrix.test }} - attempt ${attempt}/${max_attempts} (budget ${attempt_timeout}s of ${remaining}s remaining)"
             rc=0
-            if timeout --foreground --kill-after=30 "$attempt_timeout" \
+            if run_attempt_bounded "${{ matrix.test }}" "$attempt_timeout" \
                  bash development/ci/sandbox_tests/lib/run_test.sh "${{ matrix.test }}"; then
               echo "::endgroup::"
               exit 0
             else
               rc=$?
+            fi
+            if [ "$rc" -eq 124 ]; then
+              echo "::error::sandbox test '${{ matrix.test }}' did not finish within its ${attempt_timeout}s attempt budget and its process tree was reaped (ci#1293); see the [stage: ...] line above for where it stopped"
             fi
             echo "::endgroup::"
             failure_class="$(provider_failure_class)"
