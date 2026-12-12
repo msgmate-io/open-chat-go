@@ -211,6 +211,44 @@ const completeConfig: ConfigExample = {
   ],
 }
 
+const customProvider: ConfigExample = {
+  id: "custom-provider",
+  title: "Appendix · custom provider registration",
+  summary:
+    "`providers` registers a backend id the bots can use. Only `api_key`, `api_key_env`, `api_host_env`, `host_env`, `base_url` and `requires_host` are accepted, and inline keys are redacted when the document is read back.",
+  value: {
+    providers: {
+      "internal-gateway": {
+        base_url: "https://gateway.internal/v1",
+        api_key: "$anchors.gateway-key",
+        api_key_env: "INTERNAL_GATEWAY_API_KEY",
+        requires_host: true,
+      },
+    },
+    anchors: {
+      "gateway-key": "sk-internal-...",
+    },
+    bootstrap: {
+      bots: [
+        {
+          primary_owner: "admin",
+          bot: { username: "gateway-bot", is_automated: true, password: "..." },
+          default_shared_config: {
+            backend: "internal-gateway",
+            model: "internal/assistant",
+            endpoint: "https://gateway.internal/v1",
+          },
+        },
+      ],
+    },
+  },
+  outcome: [
+    "Bots can select `internal-gateway` as their `backend` without a code change.",
+    "`requires_host: true` forces an explicit `endpoint`/host per bot.",
+    "The inline `api_key` appears as `<redacted>` when admins read the document back.",
+  ],
+}
+
 export const configExamples: Record<string, ConfigExample> = {
   [providerOnly.id]: providerOnly,
   [defaultUser.id]: defaultUser,
@@ -218,6 +256,7 @@ export const configExamples: Record<string, ConfigExample> = {
   [anchorsAndFiles.id]: anchorsAndFiles,
   [integrationSettings.id]: integrationSettings,
   [completeConfig.id]: completeConfig,
+  [customProvider.id]: customProvider,
 }
 
 export const configExampleList = Object.values(configExamples)

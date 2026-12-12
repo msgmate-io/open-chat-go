@@ -368,9 +368,11 @@ one entry per problem - the same list a failed boot prints.
 
 ---
 
-## Appendix: minimal JSON equivalent
+## Appendix: custom provider registration
 
-Every example above has a JSON tab. The same complete document, as JSON, is what
-CI publishers emit:
+Every example above has a JSON tab - the same document, canonicalized. The one
+piece of the schema that is easy to overlook is `providers`: it lets a
+deployment register a backend id without changing the code, and bots then simply
+name it as their `backend`:
 
-<ConfigExample id="complete" className="config-example--json" />
+<ConfigExample id="custom-provider" />
