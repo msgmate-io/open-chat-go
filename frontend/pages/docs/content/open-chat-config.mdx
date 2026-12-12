@@ -1,0 +1,376 @@
+---
+title: Open-Chat Configuration
+path: open-chat-config
+description: The complete guide to open-chat.yaml / open-chat.json - environment variables, the document schema, anchors and file artifacts, and a step-by-step build of a deployment with a default user, an LLM backend and a pre-configured bot.
+order: 11
+section: Core Concepts
+---
+
+The Open-Chat server is configured by **one document**. It can be written as
+YAML (`open-chat.yaml`) or JSON (`open-chat.json`) - the schema is identical,
+JSON is simply the canonical form the server parses first - and it is validated
+at boot. Everything a deployment needs (database, provider credentials, seeded
+users, bots, integration settings) lives in that document, so an environment is
+described by a single reviewable artifact.
+
+This page is the end-to-end guide:
+
+1. [Environment variables first](#1-environment-variables-first)
+2. [YAML vs JSON](#2-yaml-vs-json)
+3. [The document schema](#3-the-document-schema)
+4. [How the artifact is managed and distributed](#4-how-the-artifact-is-managed-and-distributed)
+5. [Build it up: a default user and an LLM backend](#5-build-it-up-a-default-user-and-an-llm-backend)
+6. [Register a bot pre-configured for that backend](#6-register-a-bot-pre-configured-for-that-backend)
+7. [Anchors and file references](#7-anchors-and-file-references)
+8. [Integration settings](#8-integration-settings)
+9. [Validation, mutation and troubleshooting](#9-validation-mutation-and-troubleshooting)
+
+Every configuration block on this page has a **YAML / JSON toggle** in its
+header. Both views render from the same document, so they can never disagree.
+
+---
+
+## 1. Environment variables first
+
+The environment is resolved **before** the document, and a few things can only
+come from it (or make more sense there): the database driver, the listening
+address, and the provider credential you never want in a shared artifact.
+
+### Selecting the config document
+
+| Flag | Environment variable | Purpose |
+| --- | --- | --- |
+| `--config <path>` | `OPEN_CHAT_CONFIG` | Path to the document, **or** the document itself (inline). |
+| `--config-override-env` | `OPEN_CHAT_CONFIG_OVERRIDE_ENV` | `true` makes the document's `env:` block win over already-exported variables. |
+
+`OPEN_CHAT_CONFIG` accepts three shapes:
+
+- a **file path** (`/backend/config/open-chat-config.yaml`),
+- **inline JSON** - any value starting with `{`,
+- **inline YAML** - any value containing a line break.
+
+If nothing is configured, the server looks for, in order:
+`./.open-chat.json`, `./open-chat.json`, `./.open-chat.yaml`,
+`./open-chat.yaml`, `./.open-chat.yml`, `./open-chat.yml`.
+
+### Precedence
+
+```
+CLI flag  >  OPEN_CHAT_CONFIG env  >  default file names
+```
+
+For values that exist in both places (process environment and the document's
+`env:` block):
+
+| `OPEN_CHAT_CONFIG_OVERRIDE_ENV` | Result |
+| --- | --- |
+| unset / `false` | The process environment wins; the document only fills **unset** variables. |
+| `true` | The document wins for every key it lists. |
+
+Set it to `true` in a container that ships one artifact per environment and no
+per-variable overrides; leave it unset when operators export credentials at
+runtime.
+
+### Core variables
+
+These are read by the server itself; the full list with defaults is in
+[Server CLI](/docs#server-cli).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DB_BACKEND` | `sqlite` | `sqlite` or `postgres`. |
+| `DB_PATH` | `data.db` | SQLite file (SQLite only). |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | - | Postgres connection (Postgres only). |
+| `HOST`, `PORT` | `127.0.0.1`, `1984` | Listen address. |
+| `OPENROUTER_API_KEY` | - | Credential every `openrouter` backend uses. |
+| `OPEN_CHAT_CONFIG` | - | The document (see above). |
+| `OPEN_CHAT_CONFIG_OVERRIDE_ENV` | `false` | Config `env:` wins over the process env. |
+
+Provider credentials are environment variables on purpose: the same artifact can
+be promoted between environments while each environment supplies its own key.
+The `env:` block of the document exists so a *self-contained* deployment (a
+compose file, a local dev stack, an appliance image) carries everything in one
+place.
+
+<ConfigExample id="provider-env" />
+
+> The document's `env:` block also accepts derived integration variables such as
+> `OCI_MCP_BOOTSTRAP_SERVERS`; see [Integration settings](#8-integration-settings).
+
+---
+
+## 2. YAML vs JSON
+
+Both formats decode to the same canonical document. Use whichever your tooling
+already emits:
+
+- **YAML** is the default for humans: comments, multi-line strings, and the
+  `anchors` block read well.
+- **JSON** is what the CI config publishers and most secret tooling emit.
+
+The server first attempts a strict JSON parse and falls back to YAML
+(JSON is a subset of YAML). Anchors and `$file.` references are resolved in
+**either** format, so a minified JSON artifact behaves exactly like its YAML
+twin.
+
+<ConfigExample id="integration-settings" />
+
+> YAML's own `&anchor`/`*alias` syntax works, but it cannot forward-reference and
+> it is easy to confuse with the server's `$anchors.<name>` markers described in
+> [Anchors and file references](#7-anchors-and-file-references).
+
+---
+
+## 3. The document schema
+
+Only five top-level keys exist. Anything else fails the boot with the list of
+allowed keys.
+
+| Key | Type | Purpose |
+| --- | --- | --- |
+| `env` | mapping | Environment variables to apply at boot (see precedence above). |
+| `integrations` | mapping | Per-integration settings; keys map to an environment variable the integration declares. |
+| `bootstrap` | mapping | Idempotent seeding: users, bots, SSH servers/keys, MCP servers, sandboxes, clusters, repositories. |
+| `anchors` | mapping | Named values referenced with `$anchors.<name>` anywhere in the document. |
+| `providers` | mapping | Custom provider registration (`api_key`, `api_key_env`, `api_host_env`, `host_env`, `base_url`, `requires_host`). |
+
+Validation is strict by design:
+
+- unknown top-level keys are rejected,
+- `env`, `integrations`, `bootstrap` and `providers` must be mappings,
+- every `integrations.<name>` must be a registered integration,
+- every `integrations.<name>.<key>` must map to a runtime variable that
+  integration declares (a direct key, a declared alias such as
+  `bootstrap_servers` -> `OCI_MCP_BOOTSTRAP_SERVERS`, or the derived
+  `OCI_<INTEGRATION>_<KEY>` form),
+- unresolved `$anchors.` references, unreadable `$file.` paths and reference
+  cycles fail the boot with the offending name.
+
+---
+
+## 4. How the artifact is managed and distributed
+
+The document is a **deployment artifact**, not a runtime-editable blob. The
+intended lifecycle is:
+
+1. **Author** the document in the deployment repository (YAML for humans).
+2. **Publish** it into the environment: a mounted file, a Kubernetes Secret, or
+   the `OPEN_CHAT_CONFIG` value itself for small deployments.
+3. **Point** `OPEN_CHAT_CONFIG` at it and set
+   `OPEN_CHAT_CONFIG_OVERRIDE_ENV=true` when the artifact is authoritative.
+4. **Validate** before rollout with the admin API (below) or by starting the
+   server - a bad document fails fast, never half-applied.
+5. **Mutate** deliberately: either redeploy a new artifact, or use
+   `open-chat config set` for a single value (it goes through the same admin
+   validation and can restart the server).
+
+### Where it lands
+
+| Deployment | Distribution |
+| --- | --- |
+| `docker compose` | Bind-mount the file and set `OPEN_CHAT_CONFIG=/config/open-chat.yaml`. |
+| Kubernetes | Store it in a Secret, mount it read-only, point `OPEN_CHAT_CONFIG` at the mount path. |
+| CI / appliance | Ship the YAML/JSON next to the binary; the default lookup finds `open-chat.yaml` in the working directory. |
+
+The server's own admin surface can render the **effective** document back
+(redacted), which is the supported way to see what a running environment is
+actually using:
+
+```bash
+# The effective document, redacted and normalized to YAML.
+open-chat config set --host ci.example.com --port 443 --path anchors.example --value x  # any write requires the same auth
+curl -s -H "Authorization: Bearer $TOKEN" https://ci.example.com/api/v1/admin/integration-settings/raw
+```
+
+### Secrets never round-trip
+
+Reading the document back replaces sensitive values with `<redacted>`:
+
+- `env` keys flagged sensitive by their integration,
+- `integrations.<name>.<sensitive key>`,
+- inline `providers.<name>.api_key`.
+
+Saving a document that still contains `<redacted>` keeps the original secret -
+the sentinel is restored from the running config instead of overwriting it. That
+is what makes "read, edit one field, write back" safe for operators.
+
+### Mutating one value
+
+For a single change, `open-chat config set` addresses a path in the live
+document:
+
+```bash
+open-chat config set \
+  --base-url https://ci.example.com \
+  --path 'bootstrap.bots[bot.name=support-bot].default_shared_config.model' \
+  --value deepseek/deepseek-v4.1-flash-1017
+```
+
+- plain values are strings; pass `--json` for numbers, booleans, objects,
+- `--upsert --key name` inserts or replaces a list item matched by that key,
+- `--value-file` / `--value-stdin` keep long values out of shell history,
+- a write is validated with the same schema as boot; `.../restart` applies
+  changes that only take effect on start.
+
+---
+
+## 5. Build it up: a default user and an LLM backend
+
+Start from the smallest useful deployment: an admin who can sign in, and the
+provider credential the bots will use.
+
+<ConfigExample id="default-user" />
+
+`bootstrap.users` entries accept:
+
+| Field | Purpose |
+| --- | --- |
+| `username` | Login name (required). |
+| `password` | Initial password; keep it behind an anchor in real deployments. |
+| `email` | Contact and OIDC linking. |
+| `is_admin` | Grants the admin surfaces. |
+| `is_automated` | Marks the account as a bot/service identity (cannot log in interactively by default). |
+
+The seed is **idempotent**: on every start the account is ensured, its
+attributes are reconciled, and an existing password hash is preserved unless the
+entry explicitly replaces it. Re-running the same document is always safe.
+
+With the user in place, choose the backend. A bot's backend is described by the
+same four fields everywhere:
+
+| Field | Example | Notes |
+| --- | --- | --- |
+| `backend` | `openrouter` | Provider id; the credential env var is derived from it (`OPENROUTER_API_KEY`). |
+| `model` | `deepseek/deepseek-v4.1-flash-1017` | Provider model id. |
+| `endpoint` | `https://openrouter.ai/api/v1` | Optional; defaults to the provider's endpoint. |
+| `system_prompt` | text or `$anchors.<name>` | Optional instruction prefix. |
+
+---
+
+## 6. Register a bot pre-configured for that backend
+
+A bot is **a user plus a shared configuration**. `primary_owner` ties it to a
+human account, `bot` is the account, and `default_shared_config` is what every
+chat started with that bot inherits.
+
+<ConfigExample id="default-bot" />
+
+| Field | Purpose |
+| --- | --- |
+| `primary_owner` | Username that owns the bot (the account that can manage it). |
+| `overwrite_if_exists` | `true` makes the document authoritative on restart; omit it to let admins edit the bot in the UI without the boot overwriting their changes. |
+| `bot.username` / `bot.name` / `bot.email` | The account and display name. |
+| `bot.is_automated` | Always `true` for bots: they act, they do not sign in interactively. |
+| `bot.password` | Optional; generated when omitted. |
+| `default_shared_config` | Backend, model, endpoint, system prompt, tools and any integration-specific settings (for example `coder_*` for coding agents). |
+| `additional_owners` | Extra usernames allowed to manage the bot. |
+
+The same block works for every bot type - a plain chat assistant, a coder, a
+plan/review/repl agent - because the behaviour lives in
+`default_shared_config`, not in the bot definition. See
+[Bots & Agents](/docs#bots-agents) for the capability fields (`tools`,
+`tool_init`, `auto_continue`, `coder_*`, `opencode_*`).
+
+The complete document now has the provider credential, the admin and the bot:
+
+<ConfigExample id="complete" />
+
+---
+
+## 7. Anchors and file references
+
+Two mechanisms keep artifacts reviewable without duplicating values:
+
+- **`anchors`** - named values, referenced with `$anchors.<name>` as a whole
+  value *or embedded* inside a larger string. Anchors may reference other
+  anchors; cycles fail the boot.
+- **`$file.<path>`** - the value of a text file, resolved relative to the
+  directory holding the config document (the working directory for an inline
+  document). The marker must be the entire value; binary files, missing files
+  and paths escaping the config directory fail the boot.
+
+<ConfigExample id="anchors-and-files" />
+
+Use them for:
+
+| Artifact | Mechanism |
+| --- | --- |
+| Provider keys, integration credentials | `anchors` (so one value serves `env`, `providers` and bots). |
+| System prompts, long instructions | `$file.prompts/<name>.md` - reviewed like code. |
+| Kubeconfigs, SSH private keys | `$file.<path>` - never pasted into YAML. |
+
+Both resolve **before validation**, so the schema sees the real value, and both
+work in JSON documents too.
+
+---
+
+## 8. Integration settings
+
+The `integrations` mapping maps an integration's settings onto the environment
+variables it declares:
+
+<ConfigExample id="integration-settings" />
+
+Rules:
+
+- an unknown integration name fails the boot,
+- an integration without declared runtime variables cannot be configured here,
+- a key must resolve to a declared variable: the variable name itself, a
+  declared alias (`bootstrap_servers`), or the derived
+  `OCI_<INTEGRATION>_<KEY>` form,
+- values may use anchors and `$file.` links.
+
+Some settings are *bootstrap* data rather than a runtime variable (SSH servers
+and keys, MCP servers, sandboxes, clusters, git repositories). Those live under
+`bootstrap` instead - see the integration's own documentation for the exact
+shape.
+
+> **Private integrations** document their configuration where the integration
+> lives: their docs are registered as gated frontend routes and appear in the
+> integration's navigation. This public page only covers the core schema and the
+> public integrations.
+
+---
+
+## 9. Validation, mutation and troubleshooting
+
+### Validate without deploying
+
+```bash
+curl -sS -X POST \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  https://ci.example.com/api/v1/admin/integration-settings/raw/validate \
+  -d "$(jq -n --arg yaml "$(cat open-chat.yaml)" '{yaml:$yaml}')"
+```
+
+The response is `{"valid": true}` or `{"valid": false, "errors": [...]}`, with
+one entry per problem - the same list a failed boot prints.
+
+### Common failures
+
+| Symptom | Cause |
+| --- | --- |
+| `unknown top-level key "bootstrp"` | Typo; only `env`, `integrations`, `bootstrap`, `anchors`, `providers` exist. |
+| `integrations.kubrenetes: unknown integration` | The integration is not compiled into this build (check the profile). |
+| `integrations.mcp.foo does not map to a declared runtime env var` | The key is neither a declared variable, an alias, nor `OCI_<INTEGRATION>_<KEY>`. |
+| `reference "$anchors.x" points to an unknown anchor` | Missing `anchors` entry (the error lists the known names). |
+| `$file. links must be the entire config value` | A marker was embedded in a larger string. |
+| `top-level anchors must be a mapping of name -> value` | `anchors` was written as a list. |
+
+### Applying a change
+
+- **Declarative**: change the artifact, redeploy, let the boot reconcile.
+- **Single value**: `open-chat config set` (validated, auditable, optionally
+  followed by `.../restart`).
+- **Inspect**: `GET /api/v1/admin/integration-settings/raw` for the effective,
+  redacted document in either format.
+
+---
+
+## Appendix: minimal JSON equivalent
+
+Every example above has a JSON tab. The same complete document, as JSON, is what
+CI publishers emit:
+
+<ConfigExample id="complete" className="config-example--json" />
