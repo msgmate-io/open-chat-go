@@ -51,7 +51,7 @@ services:
       # here (it would otherwise try to re-clone into the read-only mounts).
       OPENCHAT_NO_SETUP: "1"
       FRONTEND_PROXY: ${FRONTEND_PROXY:-http://frontend:3000}
-      ROOT_CREDENTIALS: ${ROOT_CREDENTIALS:-admin:password}
+      ROOT_CREDENTIALS: ${ROOT_CREDENTIALS:-admin:AdminPass1!}
       # Database backend. Defaults to the historical SQLite file; set
       # DB_BACKEND=postgres (and a postgres:// DSN in DB_PATH) to run the dev
       # stack against the profile-gated `postgres` service below (ci#878).

@@ -1791,7 +1791,7 @@ jobs:
         env:
           OPEN_CHAT_HOST: http://127.0.0.1:1984
           OPEN_CHAT_USERNAME: admin
-          OPEN_CHAT_PASSWORD: password
+          OPEN_CHAT_PASSWORD: AdminPass1!
           AI_PROCESS_TESTS_SKIP_INSTALL: "1"
         run: |
           set -euo pipefail
@@ -2063,7 +2063,7 @@ jobs:
 
           cat > .ci-e2e.env <<EOF
           BACKEND_IMAGE=${BACKEND_IMAGE}
-          ROOT_CREDENTIALS=admin:password
+          ROOT_CREDENTIALS=admin:AdminPass1!
           AI_API_HOST=
           AI_API_KEY=
           EOF
@@ -2103,7 +2103,7 @@ jobs:
         env:
           OPEN_CHAT_BASE_URL: http://127.0.0.1:1984
           OPEN_CHAT_USERNAME: admin
-          OPEN_CHAT_PASSWORD: password
+          OPEN_CHAT_PASSWORD: AdminPass1!
           CI: "true"
           E2E_WORKERS: ${{ vars.E2E_WORKERS || needs.run-pr-ci-e2e-plan.outputs.workers }}
         run: |
@@ -5198,7 +5198,7 @@ jobs:
         env:
           OPEN_CHAT_HOST: http://127.0.0.1:1984
           OPEN_CHAT_USERNAME: admin
-          OPEN_CHAT_PASSWORD: password
+          OPEN_CHAT_PASSWORD: AdminPass1!
           AI_API_HOST: ${{ env.AI_API_HOST }}
           AI_API_KEY: ${{ env.AI_API_KEY }}
           OPENROUTER_API_HOST: ${{ env.AI_API_HOST }}

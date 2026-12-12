@@ -600,6 +600,36 @@ func flagDuplicateAdminAccounts(DB *gorm.DB) {
 		len(duplicates), strings.Join(descriptions, ", "))
 }
 
+// bootstrapPasswordWillBeStored reports whether the bootstrap password declared
+// for this account is going to be persisted. A running deployment keeps its
+// existing hash, so a legacy (pre-policy) password must not be re-validated
+// just because an unrelated config change re-ran the seed.
+func bootstrapPasswordWillBeStored(DB *gorm.DB, username string, singletonAdmin bool) (bool, error) {
+	if singletonAdmin {
+		var admin database.User
+		err := DB.First(&admin, "is_admin = ?", true).Error
+		switch {
+		case err == nil:
+			// Only an unusable hash is restored from the declared password.
+			return unusablePasswordHash(admin.PasswordHash), nil
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			return true, nil
+		default:
+			return false, err
+		}
+	}
+	var existing database.User
+	err := DB.First(&existing, "email = ? OR username = ?", username, username).Error
+	switch {
+	case err == nil:
+		return false, nil
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return true, nil
+	default:
+		return false, err
+	}
+}
+
 func ensureSingletonAdminUser(DB *gorm.DB, password string, isAutomated bool) (*database.User, error) {
 	if err := renameReservedAdminUsernameConflicts(DB, 0); err != nil {
 		return nil, err
@@ -812,7 +842,24 @@ func ensureBootstrapUser(DB *gorm.DB, spec bootstrapUserSpec) (*database.User, e
 		return nil, err
 	}
 
-	password, err := resolveBootstrapPassword(rawPassword, spec.ValidateStrength, spec.Label, spec.SuppressGeneratedPasswordLog)
+	// The declared plaintext password is only persisted when the account is
+	// created (or, for the singleton admin, when its stored hash is unusable):
+	// CreateUser and ensureSingletonAdminUser never overwrite a usable password.
+	// Enforcing the strength policy on a declaration that will be discarded
+	// would let a legacy account whose password predates the policy crash the
+	// boot seed on the next config change - the seed re-runs for a changed
+	// payload, so every declared user is re-checked even though nothing is
+	// written. Validate only the password that is actually going to be stored.
+	validateStrength := spec.ValidateStrength
+	if validateStrength {
+		applies, err := bootstrapPasswordWillBeStored(DB, username, spec.SingletonAdmin)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", spec.Label, err)
+		}
+		validateStrength = applies
+	}
+
+	password, err := resolveBootstrapPassword(rawPassword, validateStrength, spec.Label, spec.SuppressGeneratedPasswordLog)
 	if err != nil {
 		return nil, err
 	}

@@ -226,7 +226,7 @@ provider credential the bots will use.
 | Field | Purpose |
 | --- | --- |
 | `username` | Login name (required). |
-| `password` | Initial password; keep it behind an anchor in real deployments. |
+| `password` | Initial password; keep it behind an anchor in real deployments. It must satisfy the password policy: at least 8 characters with a letter, a number and a special character (see below). |
 | `email` | Contact and OIDC linking. |
 | `is_admin` | Grants the admin surfaces. |
 | `is_automated` | Marks the account as a bot/service identity (cannot log in interactively by default). |
@@ -234,6 +234,13 @@ provider credential the bots will use.
 The seed is **idempotent**: on every start the account is ensured, its
 attributes are reconciled, and an existing password hash is preserved unless the
 entry explicitly replaces it. Re-running the same document is always safe.
+
+Declared passwords must satisfy the server's password policy: at least 8
+characters, containing a letter, a number and a special character. This applies
+to `bootstrap.users[].password`, to a bot's `password`, and to
+`ROOT_CREDENTIALS`; a document that violates it fails the boot seed (under
+`DEBUG=true` the check is relaxed). Existing accounts seeded by an earlier
+document are not re-validated.
 
 With the user in place, choose the backend. A bot's backend is described by the
 same four fields everywhere:
