@@ -4138,12 +4138,13 @@ jobs:
       # a *mutated prefix* fails while naming the cause and showing the diff, an
       # unchanged prefix is never blamed, an unusable threshold warns instead of
       # disabling the gate, and the observed ratio is published in the report.
+      # The test *definition* is not public (ci#1396 moved it to
+      # msgmate-io/open-chat-go-ci); the reusable logic stays here with its test.
       - name: Prompt cache gate unit tests
         run: |
           set -euo pipefail
           bash -n development/scripts/prompt_cache_gate.sh
           bash -n development/scripts/tests/test_prompt_cache_gate.sh
-          bash -n development/sandbox_tests/msgmate_coder_prompt_cache/verify.sh
           bash development/scripts/tests/test_prompt_cache_gate.sh
 
       # ci#1322: E2E shard 3/4 of consolidation run r112 (open-chat-go#85) died

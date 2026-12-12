@@ -21,7 +21,12 @@ Adding a fragment: put the logic in `development/scripts/<name>.sh`, pin it with
 `development/scripts/tests/test_<name>.sh`, then have the private `verify.sh`
 do `source "$REPO_ROOT/development/scripts/<name>.sh"` and call into it.
 
-The catalogue-side definition for ci#1365 ships with this repository at
-`development/sandbox_tests/msgmate_coder_prompt_cache/` and is vendored into the
-private catalogue by copying that directory; its `verify.sh` only sources
-`development/scripts/prompt_cache_gate.sh` and calls `prompt_cache_gate`.
+The definition is always private: it ships in the private catalogue only. The
+ci#1365 definition that used to ship here at
+`development/sandbox_tests/msgmate_coder_prompt_cache/` (the only sandbox test in
+this repository) now lives at
+`sandbox_tests/msgmate_coder_prompt_cache/` in `msgmate-io/open-chat-go-ci`
+(ci#1396), with the same test name and tags; its `verify.sh` still only sources
+`development/scripts/prompt_cache_gate.sh` and calls `prompt_cache_gate`. This
+repository keeps no sandbox-test definitions at all: public sandbox tests only
+cover public integrations.
