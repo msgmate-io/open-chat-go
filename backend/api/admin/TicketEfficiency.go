@@ -74,8 +74,7 @@ func GetTicketEfficiency(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := obs.DefaultBudgetConfig()
-	cfg = resolveBudgetConfig(w, cfg)
+	cfg := resolveBudgetConfig(w, r)
 	report := obs.BuildTicketReport(usages, cfg)
 
 	if ticket := obs.NormaliseTicket(r.URL.Query().Get("ticket")); ticket != "" {

@@ -63,10 +63,10 @@ func toolRows(messages []map[string]interface{}) []map[string]interface{} {
 	return rows
 }
 
-// assertToolPairingValid fails when a tool row lost its call id or when the
+// assertSummaryToolPairingValid fails when a tool row lost its call id or when the
 // assistant call that declared it is gone: the invariant that keeps the
 // provider from rejecting the request.
-func assertToolPairingValid(t *testing.T, messages []map[string]interface{}) {
+func assertSummaryToolPairingValid(t *testing.T, messages []map[string]interface{}) {
 	t.Helper()
 	declared := map[string]bool{}
 	for _, message := range messages {
@@ -134,7 +134,7 @@ func TestCompactToolResultsForContextSummarisesOldResultsAndKeepsNewestComplete(
 			t.Fatalf("summary row %d lost its tool_call_id", i)
 		}
 	}
-	assertToolPairingValid(t, compacted)
+	assertSummaryToolPairingValid(t, compacted)
 }
 
 func TestCompactToolResultsForContextPreservesAssistantToolCallsAndInput(t *testing.T) {
@@ -171,7 +171,7 @@ func TestCompactToolResultsForContextPreservesAssistantToolCallsAndInput(t *test
 			}
 		}
 	}
-	assertToolPairingValid(t, compacted)
+	assertSummaryToolPairingValid(t, compacted)
 }
 
 func TestCapToolResultForContextEnforcesHardByteCap(t *testing.T) {
@@ -236,7 +236,7 @@ func TestCompactToolResultsForContextIsStableAcrossRepeatedRounds(t *testing.T) 
 			t.Fatalf("summary row %d was summarised repeatedly: %q", i, content)
 		}
 	}
-	assertToolPairingValid(t, second)
+	assertSummaryToolPairingValid(t, second)
 }
 
 func TestCompactToolResultsForContextMultiTurnValidity(t *testing.T) {
@@ -271,7 +271,7 @@ func TestCompactToolResultsForContextMultiTurnValidity(t *testing.T) {
 		if len(assembled) != len(history) {
 			t.Fatalf("turn %d: message count changed", turn)
 		}
-		assertToolPairingValid(t, assembled)
+		assertSummaryToolPairingValid(t, assembled)
 		rows := toolRows(assembled)
 		newest := rows[len(rows)-1]["content"].(string)
 		if strings.HasPrefix(newest, toolContextSummaryPrefix) {
