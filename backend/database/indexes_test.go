@@ -38,8 +38,14 @@ func seedIndexMigrationRows(t *testing.T, db *gorm.DB) {
 		"INSERT INTO chats (created_at, updated_at, user1_id, user2_id, chat_type, latest_message_id) " +
 			"SELECT datetime('now'), datetime('now'), x, x + 100000, 'conversation', x " +
 			"FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 20000) SELECT x FROM c)",
-		"INSERT INTO streaming_messages (created_at, updated_at, chat_id, sender_id, receiver_id, session_id, seq) " +
-			"SELECT datetime('now'), datetime('now'), (x % 8) + 1, 1, 1, 'sess-' || (x % 3), x % 5 " +
+		// Live snapshots are unique per session (ci#1284), so the seed keeps
+		// exactly one live row per session and spreads the remaining rows over
+		// the same three sessions as soft-deleted history. That is the shape a
+		// real database has after the ci#1284 dedupe pass, and it keeps
+		// idx_streaming_messages_session_seq worth using.
+		"INSERT INTO streaming_messages (created_at, updated_at, chat_id, sender_id, receiver_id, session_id, seq, deleted_at) " +
+			"SELECT datetime('now'), datetime('now'), (x % 8) + 1, 1, 1, 'sess-' || (x % 3), x % 5, " +
+			"CASE WHEN x > 3 THEN datetime('now') ELSE NULL END " +
 			"FROM (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 2000) SELECT x FROM c)",
 	}
 	for _, stmt := range inserts {
