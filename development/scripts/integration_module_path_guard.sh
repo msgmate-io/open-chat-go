@@ -59,6 +59,40 @@ integration_module_missing_replaces() {
   done < <(integration_module_relative_replaces "$dir/go.mod")
 }
 
+# integration_module_replaces_module <go.mod> <module path>
+#   True when <go.mod> pins <module path> through a `replace` directive, in
+#   either the single-line or the block form, relative or versioned. A module
+#   that is replaced does not need a go.sum entry for a standalone build, so the
+#   ci#1317 metadata guard must not report it.
+integration_module_replaces_module() {
+  local go_mod="${1:?integration_module_replaces_module needs a go.mod path}"
+  local module="${2:?integration_module_replaces_module needs a module path}"
+  local line="" in_block=0 target=""
+  [ -f "$go_mod" ] || return 1
+  [ -n "$module" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    # shellcheck disable=SC2086 # intentional word splitting of a go.mod line
+    set -- $line
+    target=""
+    if [ "$in_block" -eq 1 ]; then
+      if [ "${1:-}" = ")" ]; then
+        in_block=0
+        continue
+      fi
+      [ "${2:-}" = "=>" ] && target="${1:-}"
+    elif [ "${1:-}" = "replace" ] && [ "${2:-}" = "(" ]; then
+      in_block=1
+      continue
+    elif [ "${1:-}" = "replace" ] && [ $# -ge 4 ] && [ "${3:-}" = "=>" ]; then
+      target="${2:-}"
+    fi
+    if [ -n "$target" ] && [ "$target" = "$module" ]; then
+      return 0
+    fi
+  done < "$go_mod"
+  return 1
+}
+
 # integration_module_layout_hint <module dir>
 #   Print the actionable explanation for a module whose relative replaces miss.
 integration_module_layout_hint() {

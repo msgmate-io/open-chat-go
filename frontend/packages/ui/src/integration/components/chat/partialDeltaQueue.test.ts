@@ -187,8 +187,12 @@ describe("createPartialDeltaQueue throttling (ci#1279)", () => {
 
     it("never commits faster than the interval during a 60fps stream", () => {
         const commits: Array<{ at: number; deltas: any[] }> = [];
-        let frame: (() => void) | null = null;
-        let timer: (() => void) | null = null;
+        // Held in an object so that TypeScript's control-flow analysis does not
+        // narrow the callbacks to `never` between loop iterations.
+        const pending: { frame: (() => void) | null; timer: (() => void) | null } = {
+            frame: null,
+            timer: null,
+        };
         let timerDue = Number.POSITIVE_INFINITY;
         let clock = 0;
 
@@ -199,20 +203,20 @@ describe("createPartialDeltaQueue throttling (ci#1279)", () => {
             {
                 minCommitIntervalMs: PARTIAL_DELTA_MIN_COMMIT_INTERVAL_MS,
                 schedule: (cb) => {
-                    frame = cb;
+                    pending.frame = cb;
                     return 1;
                 },
                 cancel: () => {
-                    frame = null;
+                    pending.frame = null;
                 },
                 now: () => clock,
                 delay: (cb, ms) => {
-                    timer = cb;
+                    pending.timer = cb;
                     timerDue = clock + ms;
                     return 1 as any;
                 },
                 cancelDelay: () => {
-                    timer = null;
+                    pending.timer = null;
                     timerDue = Number.POSITIVE_INFINITY;
                 },
             },
@@ -227,15 +231,15 @@ describe("createPartialDeltaQueue throttling (ci#1279)", () => {
             clock += tickMs;
             queue.enqueue("chat-a", { text: "x" }, "s1");
 
-            if (frame && clock >= nextFrameAt) {
-                const cb = frame;
-                frame = null;
+            if (pending.frame && clock >= nextFrameAt) {
+                const cb = pending.frame;
+                pending.frame = null;
                 nextFrameAt = clock + frameMs;
                 cb();
             }
-            if (timer && clock >= timerDue) {
-                const cb = timer;
-                timer = null;
+            if (pending.timer && clock >= timerDue) {
+                const cb = pending.timer;
+                pending.timer = null;
                 timerDue = Number.POSITIVE_INFINITY;
                 cb();
             }
