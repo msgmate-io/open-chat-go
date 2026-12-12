@@ -3807,6 +3807,19 @@ jobs:
           bash -n development/scripts/tests/test_authoritative_verifier_doc.sh
           bash development/scripts/tests/test_authoritative_verifier_doc.sh
 
+      # ci#1232: a mergeable, linked PR was closed silently 9 minutes after it was
+      # opened (empty `state_reason`, zero comments), so the closer bypassed the
+      # typed `github_pr_edit` tool whose close path is guarded. The typed tool now
+      # also posts a machine-readable receipt comment, and this static guard fails
+      # the PR pipeline as soon as a raw pull-request close write appears in the
+      # workflow/script surface outside the allow-listed typed-tool guard path (it
+      # detects both the JSON-body and the CLI-closer forms; see the script).
+      - name: PR close guard (ci#1232)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_pr_close_guard.sh
+          bash development/scripts/tests/test_pr_close_guard.sh
+
       # ci#1248: the private suite handshake must be idempotent per head. A
       # label-event re-run (or any second event for the same commit) must never
       # dispatch a second private run: the head is claimed with

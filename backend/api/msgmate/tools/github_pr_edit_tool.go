@@ -51,6 +51,12 @@ const (
 	// so ci#1232 makes it fail closed. The line must be exactly that on its own
 	// line - a bullet, a bold marker or any other prefix/suffix does not count.
 	githubLinkedClosesPattern = `(?m)^Closes msgmate-io/open-chat-go-ci#\d+$`
+	// githubPRCloseReceiptMarker is the machine-readable marker of the close
+	// receipt comment ci#1232 requires. A pull request that is found closed
+	// *without* this comment was not closed through this typed tool, which is
+	// exactly the unsanctioned close ci#1231/ci#1232 recorded, and the reopen
+	// gate can key on the marker to tell the two apart.
+	githubPRCloseReceiptMarker = "<!-- open-chat:pr-close -->"
 )
 
 // githubLinkedClosesRegexp is the anchored matcher for a standalone merge-gate
@@ -101,6 +107,41 @@ func gitHubPREditLatestLinkedIssueLine(body string) string {
 	return matches[len(matches)-1]
 }
 
+// githubPREditCloseReceiptBody renders the machine-readable receipt comment that
+// a typed close posts *before* the state write (ci#1232). It records who closed
+// the pull request, why, and which pull request/linked issue it was, so a later
+// close without this comment is distinguishable from a sanctioned one.
+func githubPREditCloseReceiptBody(repo string, pullNumber int, before githubPREditPull, in GitHubPREditInput) string {
+	actor := strings.TrimSpace(in.ClosedBy)
+	if actor == "" {
+		actor = "unknown (no closed_by supplied)"
+	}
+	linked := gitHubPREditLatestLinkedIssueLine(before.Body)
+	if linked == "" {
+		linked = "none (the pull request carries no standalone merge-gate link)"
+	}
+	forced := "no"
+	if in.ForceClose {
+		forced = "yes"
+	}
+	return strings.Join([]string{
+		githubPRCloseReceiptMarker,
+		"### Sanctioned close receipt",
+		"",
+		"`github_pr_edit` closed this pull request with an explicit reason, so this close is attributable.",
+		"",
+		"| | |",
+		"| --- | --- |",
+		fmt.Sprintf("| Pull request | `%s#%d` (%s) |", repo, pullNumber, before.HTMLURL),
+		fmt.Sprintf("| Closed by | %s |", actor),
+		fmt.Sprintf("| Reason | %s |", strings.TrimSpace(in.CloseReason)),
+		fmt.Sprintf("| Linked issue | %s |", linked),
+		fmt.Sprintf("| force_close | %s |", forced),
+		"",
+		`A close **without** this comment was not issued through the typed tool and is unsanctioned (ci#1232).`,
+	}, "\n")
+}
+
 // githubTokenEnvNames is the fallback order for a GitHub token: the coder's
 // post-action PAT first, then the sandbox-exported tokens.
 var githubTokenEnvNames = []string{
@@ -132,6 +173,9 @@ type GitHubPREditInput struct {
 	// ForceClose allows closing a pull request whose body carries a standalone
 	// `Closes msgmate-io/open-chat-go-ci#<n>` line. Refused otherwise (ci#1232).
 	ForceClose bool `json:"force_close,omitempty"`
+	// ClosedBy is the actor recorded in the close receipt comment (ci#1232):
+	// who asked for the close. It is attribution only, never a credential.
+	ClosedBy string `json:"closed_by,omitempty"`
 
 	AddLabels    []string `json:"add_labels,omitempty"`
 	RemoveLabels []string `json:"remove_labels,omitempty"`
@@ -272,6 +316,19 @@ func runGitHubPREdit(client *http.Client, apiBase, token string, in GitHubPREdit
 
 	applied := make([]string, 0, len(patch)+2)
 	if len(patch) > 0 {
+		// ci#1232: a close is only sanctioned if it leaves a trace. Post the
+		// machine-readable receipt comment *before* the state write, so a close
+		// that lands without this comment is provably not a typed close and the
+		// reopen gate has a marker to key on. A receipt that cannot be posted
+		// aborts the close (fail closed) instead of closing silently.
+		if state, closing := patch["state"]; closing && state == "closed" {
+			commentsURL := fmt.Sprintf("%s/repos/%s/issues/%d/comments", strings.TrimRight(apiBase, "/"), repo, in.PullNumber)
+			receipt := map[string]interface{}{"body": githubPREditCloseReceiptBody(repo, in.PullNumber, before, in)}
+			if err := githubPREditRequest(client, http.MethodPost, commentsURL, token, receipt, http.StatusCreated, http.StatusOK); err != nil {
+				return nil, fmt.Errorf("refusing to close %s#%d: the close receipt comment could not be posted (%w); a close must be attributable (ci#1232)", repo, in.PullNumber, err)
+			}
+			applied = append(applied, "close_receipt_comment")
+		}
 		if err := githubPREditRequest(client, http.MethodPatch, pullURL, token, patch, http.StatusOK); err != nil {
 			return nil, err
 		}
