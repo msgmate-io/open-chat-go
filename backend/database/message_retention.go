@@ -65,6 +65,10 @@ const (
 
 	// MessagePruneBatchSizeEnv overrides the batch size (rows per transaction).
 	MessagePruneBatchSizeEnv = "OPEN_CHAT_MESSAGE_PRUNE_BATCH_SIZE"
+
+	// MessageHotFloorEnv overrides HotMessageFloorPerChat, i.e. how many of the
+	// newest messages of every chat the prune always keeps.
+	MessageHotFloorEnv = "OPEN_CHAT_MESSAGE_HOT_FLOOR_PER_CHAT"
 )
 
 // MessageRetentionPolicy is the resolved pruning policy: what is old enough to
@@ -85,7 +89,7 @@ type MessageRetentionPolicy struct {
 func DefaultMessageRetentionPolicy() MessageRetentionPolicy {
 	return MessageRetentionPolicy{
 		Window:          MessageRetentionWindow(),
-		HotFloorPerChat: HotMessageFloorPerChat,
+		HotFloorPerChat: MessageHotFloorPerChat(),
 		BatchSize:       MessagePruneBatchSize(),
 	}
 }
@@ -120,15 +124,28 @@ func MessageRetentionInterval() time.Duration {
 // or unparsable value falls back to the default instead of silently changing
 // behaviour.
 func MessagePruneBatchSize() int {
-	raw := strings.TrimSpace(os.Getenv(MessagePruneBatchSizeEnv))
+	return positiveIntEnv(MessagePruneBatchSizeEnv, DefaultMessagePruneBatchSize)
+}
+
+// MessageHotFloorPerChat resolves how many of the newest messages of every chat
+// the prune always keeps. An unset or unparsable value falls back to
+// HotMessageFloorPerChat; a floor that would prune the whole chat (<= 0) is
+// rejected for the same reason withDefaults does.
+func MessageHotFloorPerChat() int {
+	return positiveIntEnv(MessageHotFloorEnv, HotMessageFloorPerChat)
+}
+
+// positiveIntEnv reads a positive-integer knob, falling back to fallback when it
+// is unset, unparsable or not positive.
+func positiveIntEnv(name string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(name))
 	if raw == "" {
-		return DefaultMessagePruneBatchSize
+		return fallback
 	}
 	size, err := strconv.Atoi(raw)
 	if err != nil || size <= 0 {
-		logging.Infof("%s=%q is not a positive integer; falling back to %d",
-			MessagePruneBatchSizeEnv, raw, DefaultMessagePruneBatchSize)
-		return DefaultMessagePruneBatchSize
+		logging.Infof("%s=%q is not a positive integer; falling back to %d", name, raw, fallback)
+		return fallback
 	}
 	return size
 }

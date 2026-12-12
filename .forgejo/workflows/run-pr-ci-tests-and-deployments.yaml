@@ -2023,6 +2023,13 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         env:
           BACKEND_IMAGE: ${{ needs.build-backend-image-once.outputs.image_url }}
+          # ci#1322: E2E shard stacks used the default compose project name, so a
+          # leftover stack from an earlier run on the same runner kept host ports
+          # 1984/6380 allocated and the shard died with "Bind for 0.0.0.0:6380
+          # failed: port is already allocated" (r112 shard 3/4). A per-run,
+          # per-shard project name plus the pre-clean below makes the shard
+          # self-healing instead of flaky.
+          COMPOSE_PROJECT_NAME: oc-e2e-${{ github.run_id }}-${{ matrix.shard }}
         run: |
           set -euo pipefail
           if [ -z "${BACKEND_IMAGE:-}" ]; then
@@ -2038,6 +2045,15 @@ jobs:
           AI_API_HOST=
           AI_API_KEY=
           EOF
+
+          # Drop any stale stack still holding the E2E host ports (previous
+          # run on this runner) and stale networks of our project name.
+          stale="$(docker ps -q --filter "publish=1984" --filter "publish=6380" || true)"
+          if [ -n "${stale}" ]; then
+            echo "Removing stale containers holding E2E ports: ${stale}"
+            docker rm -f ${stale} >/dev/null 2>&1 || true
+          fi
+          docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml down -v --remove-orphans >/dev/null 2>&1 || true
 
           docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml up -d redis
           docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml up -d --no-deps backend
@@ -2079,6 +2095,8 @@ jobs:
 
       - name: Stop backend for E2E tests
         if: always() && steps.guard.outputs.should_run == 'true'
+        env:
+          COMPOSE_PROJECT_NAME: oc-e2e-${{ github.run_id }}-${{ matrix.shard }}
         run: |
           set -euo pipefail
           if [ -f .ci-e2e.env ]; then
@@ -3776,6 +3794,19 @@ jobs:
           set -euo pipefail
           bash development/ci/scripts/ci-flows/tests/test_merge_gate_verdict.sh
 
+      # ci#1223: 19 backend packages import a private integration module, so this
+      # public pipeline can never compile them (`run-pr-ci-go-tests` materializes
+      # `core-only` and has no credential for those repositories). The decision is
+      # that the private full-profile suite - dispatched from
+      # `dispatch-private-sandbox-tests` on the consolidation branch and the
+      # `[Dev promotion]` PR - is the authoritative verifier. Pin it so the doc and
+      # the workflow cannot drift back into "a public green covers the tree".
+      - name: Authoritative verifier self-test (ci#1223)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_authoritative_verifier_doc.sh
+          bash development/scripts/tests/test_authoritative_verifier_doc.sh
+
       # ci#1248: the private suite handshake must be idempotent per head. A
       # label-event re-run (or any second event for the same commit) must never
       # dispatch a second private run: the head is claimed with
@@ -3797,6 +3828,15 @@ jobs:
         run: |
           set -euo pipefail
           bash development/scripts/tests/test_sandbox_provider_failure.sh
+
+      # ci#1242: `should_sandbox_test` carries the matched label string, not
+      # `true`; comparing it to "true" made every private dispatch post
+      # `sandbox_enabled=false` and skip the suite without ever going red. Run
+      # the shipped dispatch step shell with a stub curl and pin the payload.
+      - name: Private sandbox dispatch payload unit tests
+        run: |
+          set -euo pipefail
+          bash development/scripts/tests/test_private_sandbox_dispatch.sh
 
       # ci#739: the coding-sandbox readiness probe tells a msgmate-coder agent
       # whether local Go checks can run at all, and its recovery hint must point
@@ -3903,6 +3943,19 @@ jobs:
         run: |
           set -euo pipefail
           bash development/scripts/tests/test_coder_docker.sh
+
+      # ci#1275: the chat performance umbrella (streaming, transcript rendering,
+      # reload) is only done when all of its children land, and each child ships its
+      # own acceptance test. `verify_chat_perf_dod.sh` runs those tests by name and
+      # reports ok / PENDING / SKIP / FAIL, so the umbrella's definition of done is
+      # checkable in one command instead of five. Pin the verdict logic itself: a
+      # child that has not landed yet must stay PENDING and must not fail the run, a
+      # landed child whose acceptance test regressed must fail it, and a missing
+      # toolchain (SKIP) must never be able to report the umbrella as complete.
+      - name: Chat performance DoD harness unit tests
+        run: |
+          set -euo pipefail
+          bash development/scripts/tests/test_chat_perf_dod_harness.sh
 
       - name: PR CI progress-comment target unit tests
         run: |
@@ -6444,7 +6497,13 @@ jobs:
             fi
 
             # ci#832: conclusion last; see the field-order note in the PR-deploy waiter above.
-            IFS=$'\t' read -r run_id run_status run_url run_title run_conclusion <<< "$run_line"
+            # The emission above carries the dispatched ref/sha (like the
+            # PR-deploy waiter), so the read must fetch the same six fields in
+            # the same order. Reading only five put the ref into `run_title` and
+            # the sha into `run_conclusion`, which left the conclusion equal to
+            # a commit id - so a merged deploy could never be observed as
+            # `success` and waited out its whole budget before failing.
+            IFS=$'\t' read -r run_id run_status run_url run_ref run_sha run_conclusion <<< "$run_line"
             # Observed a matching run: clear the miss timer so the grace window
             # measures consecutive misses only (same defect as the PR-deploy
             # waiter above; a single early miss used to keep its clock running
@@ -6454,7 +6513,7 @@ jobs:
             # must not carry into a later transient stale read.
             stale_first_at=""
             stale_reads=0
-            echo "Attempt ${attempt}: matched CI run '${run_title}' status=$run_status conclusion=${run_conclusion:-none}"
+            echo "Attempt ${attempt}: matched CI run $run_id status=$run_status conclusion=${run_conclusion:-none} ref=${run_ref:-none} sha=${run_sha:-none}"
             # Forgejo reports the terminal verdict directly in `status`
             # (success/failure/cancelled/skipped); GitHub uses
             # status=completed plus a separate conclusion.

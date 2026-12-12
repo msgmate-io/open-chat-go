@@ -77,6 +77,24 @@ func Dispatch(ctx context.Context, db *gorm.DB, slug, title, body, receiverUUID 
 	return err
 }
 
+// keyLimitMarkers are the provider-side phrasings of a *per-key* spend limit
+// (ci#1288): the deployment key itself is out of budget, which has a different
+// remedy from an unfunded account (raise/rotate this key, or switch to the
+// documented fallback provider key).
+var keyLimitMarkers = []string{"key_limit", "key limit", "spend limit", "budget exhausted"}
+
+// matchesKeyLimit reports whether a failure detail is the provider refusing the
+// turn because the deployment key is out of budget (ci#1288).
+func matchesKeyLimit(detail string) bool {
+	lower := strings.ToLower(detail)
+	for _, marker := range keyLimitMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // matchesCreditsExhausted reports whether a failure detail is the provider
 // refusing the request because the account is out of credits/tokens.
 func matchesCreditsExhausted(detail string) bool {
@@ -116,10 +134,16 @@ func MaybeDispatchInteractionFailure(ctx context.Context, db *gorm.DB, chatUUID,
 
 	detail = truncateDetail(detail)
 	creditsExhausted := matchesCreditsExhausted(detail)
+	keyLimitExhausted := matchesKeyLimit(detail)
 
 	slug := SlugInteractionError
 	title := "Interaction error"
-	if creditsExhausted {
+	if keyLimitExhausted {
+		// ci#1288: the key itself is out of budget, which is not the same
+		// problem as an unfunded account and needs its own remedy.
+		slug = SlugProviderCreditsExhausted
+		title = "AI provider key budget exhausted"
+	} else if creditsExhausted {
 		slug = SlugProviderCreditsExhausted
 		title = "AI provider credits exhausted"
 	}
@@ -131,7 +155,9 @@ func MaybeDispatchInteractionFailure(ctx context.Context, db *gorm.DB, chatUUID,
 	if detail != "" {
 		contextMap["error_detail"] = detail
 	}
-	if creditsExhausted {
+	if keyLimitExhausted {
+		contextMap["remedy"] = "Raise or rotate the provider key's spend limit (or enable the documented fallback provider key), then retry."
+	} else if creditsExhausted {
 		contextMap["remedy"] = "Top up the AI provider account, then retry."
 	}
 
