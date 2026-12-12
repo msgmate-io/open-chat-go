@@ -1044,3 +1044,116 @@ func mustBotUserID(t *testing.T, DB *gorm.DB, username string) uint {
 	}
 	return botUser.ID
 }
+
+// documentedIsAutomatedBotConfig mirrors the published bot config example in
+// frontend/components/docs/configExamples.ts, which sets `bot.is_automated`.
+const documentedIsAutomatedBotConfig = `{
+	"primary_owner": "admin",
+	"overwrite_if_exists": true,
+	"bot": {
+		"username": "support-bot",
+		"name": "Support Bot",
+		"email": "support-bot@example.com",
+		"is_automated": true,
+		"password": "BotPass1!"
+	},
+	"default_shared_config": {
+		"model": "qwen3-4b-instruct-2507_vllm"
+	}
+}`
+
+// TestBotBootstrapConfigAcceptsIsAutomated is the ci#1246 regression test: the
+// documented `bot.is_automated` key must decode under the strict decoder
+// instead of failing the whole bootstrap (and with it the backend startup) with
+// `json: unknown field "is_automated"`.
+func TestBotBootstrapConfigAcceptsIsAutomated(t *testing.T) {
+	file, err := decodeBotBootstrapConfigFile([]byte(documentedIsAutomatedBotConfig), "inline[0]")
+	if err != nil {
+		t.Fatalf("documented bot config with is_automated must decode, got error: %v", err)
+	}
+	if file.Bot.IsAutomated == nil || !*file.Bot.IsAutomated {
+		t.Fatalf("expected decoded bot.is_automated to round-trip as true, got %v", file.Bot.IsAutomated)
+	}
+	if file.Bot.Username != "support-bot" {
+		t.Fatalf("expected bot.username to round-trip, got %q", file.Bot.Username)
+	}
+
+	cfg, err := decodePolicyTestConfig(t, documentedIsAutomatedBotConfig)
+	if err != nil {
+		t.Fatalf("documented bot config with is_automated must decode, got error: %v", err)
+	}
+	if cfg.Bot.Username != "support-bot" || cfg.Bot.Email != "support-bot@example.com" {
+		t.Fatalf("expected bot identity to survive decoding is_automated, got %+v", cfg.Bot)
+	}
+}
+
+// TestBotBootstrapConfigRejectsNonAutomatedBot pins the meaning of the accepted
+// key: a bot account is always automated, so an explicit false fails the boot
+// with an actionable error rather than being silently swallowed.
+func TestBotBootstrapConfigRejectsNonAutomatedBot(t *testing.T) {
+	raw := strings.Replace(documentedIsAutomatedBotConfig, `"is_automated": true`, `"is_automated": false`, 1)
+	_, err := decodePolicyTestConfig(t, raw)
+	if err == nil {
+		t.Fatalf("expected bot.is_automated=false to be rejected")
+	}
+	if !strings.Contains(err.Error(), "is_automated") {
+		t.Fatalf("expected the error to name is_automated, got %v", err)
+	}
+	if strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("expected a validation error, not a strict-decoder error, got %v", err)
+	}
+}
+
+// TestBotBootstrapConfigStillRejectsUnknownFields guards the strict decoder:
+// accepting is_automated must not weaken DisallowUnknownFields().
+func TestBotBootstrapConfigStillRejectsUnknownFields(t *testing.T) {
+	raw := strings.Replace(documentedIsAutomatedBotConfig, `"is_automated": true`, `"is_automated": true, "not_a_real_key": 1`, 1)
+	_, err := decodePolicyTestConfig(t, raw)
+	if err == nil {
+		t.Fatalf("expected an unknown bot field to be rejected")
+	}
+	if !strings.Contains(err.Error(), `unknown field "not_a_real_key"`) {
+		t.Fatalf("expected a strict-decoder unknown-field error, got %v", err)
+	}
+
+	// The legacy host-level key must not leak into the bot block either.
+	topLevel := strings.Replace(documentedIsAutomatedBotConfig, `"primary_owner": "admin",`, `"primary_owner": "admin", "is_automated": true,`, 1)
+	if _, err := decodePolicyTestConfig(t, topLevel); err == nil {
+		t.Fatalf("expected a top-level is_automated key to be rejected")
+	}
+}
+
+// TestApplyBotBootstrapConfigFilesAcceptsIsAutomated proves the documented key
+// no longer aborts bootstrap apply and that the bot user row it describes is
+// created as an automated account.
+func TestApplyBotBootstrapConfigFilesAcceptsIsAutomated(t *testing.T) {
+	config := setupBotConfigTestDB(t)
+	DB := database.SetupTestDatabase(t, *config)
+
+	if err, _ := util.CreateUser(DB, "admin", "AdminPass1!", true); err != nil {
+		t.Fatalf("failed to create owner user: %v", err)
+	}
+
+	path := writeBotConfigFile(t, map[string]interface{}{
+		"primary_owner": "admin",
+		"bot": map[string]interface{}{
+			"username":     "support_bot",
+			"password":     "BotPass1!",
+			"name":         "support_bot",
+			"is_automated": true,
+		},
+		"default_shared_config": map[string]interface{}{"model": "qwen3-4b-instruct-2507_vllm"},
+	})
+
+	if err := applyBotBootstrapConfigFiles(DB, []string{path}, false); err != nil {
+		t.Fatalf("applyBotBootstrapConfigFiles with is_automated failed: %v", err)
+	}
+
+	botUser, err := findUserByUsername(DB, "support_bot")
+	if err != nil {
+		t.Fatalf("failed to resolve bot user: %v", err)
+	}
+	if !botUser.IsAutomated {
+		t.Fatalf("expected bot user created from a config with is_automated=true to be automated")
+	}
+}

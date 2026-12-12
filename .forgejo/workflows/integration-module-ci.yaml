@@ -219,6 +219,15 @@ jobs:
           python3 backend/scripts/integration_dep_surface.py \
               --check-baseline integrations.dep-surface.json
 
+      # ci#1364: the sandbox matrix must report the full token-usage envelope
+      # (prompt/cached/completion/reasoning/total, model+tool calls) for every
+      # runtime, degrade to `-` when a run reports nothing, and enforce an
+      # optional per-test token budget. Pinned here hermetically (no Go, no
+      # sandbox).
+      - name: sandbox token-usage envelope self-test (no Go)
+        run: |
+          python3 development/scripts/tests/test_sandbox_token_usage.py
+
       # ci#423: committed-file invariants are pinned WITHOUT a Go toolchain by
       # the fixture self-test (module discovery over clients/integrations and
       # the --check-baseline verdict). The real measurement needs the full
