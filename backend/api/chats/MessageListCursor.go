@@ -72,8 +72,7 @@ func listMessagesCursorPage(DB *gorm.DB, chatID uint, before *messageCursor, lim
 	rows := make([]database.Message, 0, limit+1)
 	query := messageListQuery(DB, chatID)
 	if before != nil {
-		query = query.Where("(created_at < ? OR (created_at = ? AND id < ?))",
-			before.createdAt, before.createdAt, before.id)
+		query = restrictToOlderThan(DB, query, *before)
 	}
 	if err := query.Order(messageListSort).Limit(limit + 1).Preload("Sender").Find(&rows).Error; err != nil {
 		return nil, "", err
@@ -85,6 +84,27 @@ func listMessagesCursorPage(DB *gorm.DB, chatID uint, before *messageCursor, lim
 		nextBefore = messageCursor{createdAt: last.CreatedAt, id: last.ID}.encode()
 	}
 	return rows, nextBefore, nil
+}
+
+// restrictToOlderThan restricts the query to rows strictly older than the
+// cursor on the shared `(created_at, id)` order.
+//
+// SQLite has no native timestamp type: the driver stores and compares
+// `created_at` as *text* in the process's local zone, so a bound value that is
+// normalised to UTC is compared lexicographically against a row written as
+// "2026-12-12 04:08:51+01:00" and sorts before it - page two matched nothing and
+// the transcript silently stopped after the first window whenever the host was
+// not running in UTC. Compare parsed `julianday()` values on SQLite (they honour
+// the stored offset) and keep the plain comparison on Postgres, whose
+// timestamptz column compares instants correctly (ci#1273).
+func restrictToOlderThan(DB *gorm.DB, query *gorm.DB, cursor messageCursor) *gorm.DB {
+	at := cursor.createdAt.UTC()
+	if DB.Dialector.Name() == "sqlite" {
+		return query.Where(
+			"(julianday(created_at) < julianday(?) OR (julianday(created_at) = julianday(?) AND id < ?))",
+			at, at, cursor.id)
+	}
+	return query.Where("(created_at < ? OR (created_at = ? AND id < ?))", at, at, cursor.id)
 }
 
 // messageListQuery is the chat-scoped transcript query shared by the offset and

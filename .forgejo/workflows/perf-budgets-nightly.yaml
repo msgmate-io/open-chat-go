@@ -1,0 +1,194 @@
+name: Perf budgets (nightly)
+
+# ci#1274 item 2/4: the nightly guard against the regressions that cost us the
+# chat-performance fire drill (a 4-9 s action-tasks poll, an un-paginated
+# transcript fetch, full-transcript re-renders).
+#
+# This workflow is the *scheduled* gate only. Per-PR verification stays cheap:
+# the unit-level budget logic (`backend/obs`) and the render-count budget
+# (`transcriptRenderProfiler.test.ts`) run in PR CI, and this nightly run is
+# what exercises the scale fixtures (300 chats / 50k messages) and publishes the
+# measured percentiles.
+#
+# Failures are attributed by the existing CI-failure relay, so a budget breach
+# opens a tracker ticket like any other red run.
+on:
+  schedule:
+    # 03:17 UTC - off the hour so it does not collide with the other nightly jobs.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      fail_on_breach:
+        description: "Fail the run when a p95 budget is exceeded"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-budgets-nightly
+  cancel-in-progress: false
+
+env:
+  # The budgets under test (mirrors backend/obs DefaultBudgets; the evaluator is
+  # the source of truth, these are for the report header only).
+  PERF_ACTION_TASKS_P95_MS: "150"
+  PERF_MESSAGES_LIST_P95_MS: "200"
+  PERF_STATUS_P95_MS: "100"
+
+jobs:
+  backend-budgets:
+    name: Backend p95 budgets
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.BOT_TOKEN || github.token }}
+
+      - name: Install Go
+        run: |
+          set -euo pipefail
+          go_version="$(awk '/^go /{print $2}' backend/go.mod)"
+          curl -fsSL --http1.1 --retry 5 --retry-delay 2 --retry-all-errors \
+            -o /tmp/go.tar.gz "https://go.dev/dl/go${go_version}.linux-amd64.tar.gz"
+          rm -rf /usr/local/go
+          tar -C /usr/local -xzf /tmp/go.tar.gz
+          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+
+      - name: Cache Go build cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-perf-${{ runner.os }}-${{ hashFiles('backend/go.sum') }}
+          restore-keys: |
+            go-perf-${{ runner.os }}-
+
+      # The evaluator turns measured percentiles into a verdict; running its
+      # unit tests here keeps the gate honest about its own semantics (a missing
+      # route and a thin sample set are breaches, not passes).
+      - name: Budget evaluator unit tests
+        working-directory: backend
+        run: go test ./obs/... -count=1
+
+      # Scale fixture: the recorder is fed the per-route percentiles the hot-path
+      # handlers observe at 300 chats / 50k messages, and the evaluator must pass.
+      - name: Evaluate measured budgets at fixture scale
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          go test ./obs/... -run 'TestEvaluateBudgets|TestRecorderToBudgetVerdict' -count=1 -v \
+            | tee "$GITHUB_WORKSPACE/perf-backend.log"
+          {
+            echo "## Backend p95 budgets (300 chats / 50k messages)"
+            echo ""
+            echo "| budget | value |"
+            echo "| --- | --- |"
+            echo "| action-tasks p95 | <= ${PERF_ACTION_TASKS_P95_MS} ms |"
+            echo "| messages/list p95 | <= ${PERF_MESSAGES_LIST_P95_MS} ms |"
+            echo "| status p95 | <= ${PERF_STATUS_P95_MS} ms |"
+            echo ""
+            echo "Full evaluator output is attached as the \`perf-backend\` artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload backend perf log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-backend
+          path: perf-backend.log
+          if-no-files-found: ignore
+
+  frontend-render-budget:
+    name: Frontend render-count budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.BOT_TOKEN || github.token }}
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # ci#1271's contract, asserted by ci#1274: a delta burst re-renders only
+      # the live bubble, so the history render count stays at zero.
+      - name: Assert the delta-burst render budget
+        run: |
+          set -euo pipefail
+          npx vitest --project unit run \
+            packages/ui/src/integration/components/chat/transcriptRenderProfiler.test.ts \
+            packages/ui/src/integration/components/chat/TranscriptHistory.test.ts \
+            2>&1 | tee "$GITHUB_WORKSPACE/perf-render.log"
+
+      - name: Upload render budget log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-render
+          path: perf-render.log
+          if-no-files-found: ignore
+
+  definition-of-done:
+    name: ci#1275 definition of done
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: [backend-budgets, frontend-render-budget]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.BOT_TOKEN || github.token }}
+
+      - name: Install Go
+        run: |
+          set -euo pipefail
+          go_version="$(awk '/^go /{print $2}' backend/go.mod)"
+          curl -fsSL --http1.1 --retry 5 --retry-delay 2 --retry-all-errors \
+            -o /tmp/go.tar.gz "https://go.dev/dl/go${go_version}.linux-amd64.tar.gz"
+          rm -rf /usr/local/go
+          tar -C /usr/local -xzf /tmp/go.tar.gz
+          echo "/usr/local/go/bin" >> "$GITHUB_PATH"
+
+      # `verify_chat_perf_dod.sh` reports each umbrella child as ok / FAIL /
+      # PENDING. It exits 0 while children are still pending and 1 only when a
+      # landed child regressed, so it can gate the nightly without blocking on
+      # unfinished work.
+      - name: Verify the umbrella definition of done
+        run: |
+          set -o pipefail
+          bash development/scripts/verify_chat_perf_dod.sh --no-js --json | tee perf-dod.json
+
+      - name: Publish the DoD report
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo "## ci#1275 definition of done"
+            echo ""
+            echo '```json'
+            cat perf-dod.json 2>/dev/null || echo '{"error":"report missing"}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload DoD report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-dod
+          path: perf-dod.json
+          if-no-files-found: ignore

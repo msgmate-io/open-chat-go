@@ -2048,12 +2048,14 @@ jobs:
 
           # Drop any stale stack still holding the E2E host ports (previous
           # run on this runner) and stale networks of our project name.
-          stale="$(docker ps -q --filter "publish=1984" --filter "publish=6380" || true)"
-          if [ -n "${stale}" ]; then
-            echo "Removing stale containers holding E2E ports: ${stale}"
-            docker rm -f ${stale} >/dev/null 2>&1 || true
-          fi
-          docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml down -v --remove-orphans >/dev/null 2>&1 || true
+          # ci#1322: the helper owns both halves - `down -v --remove-orphans`
+          # of *this* shard's project name and a bounded reclaim of the host
+          # ports the CI compose file publishes - so the shard can never
+          # inherit a stack from an earlier run on the same pod.
+          E2E_RUN_ID="${{ github.run_id }}" \
+            E2E_SHARD="${{ matrix.shard }}" \
+            E2E_ENV_FILE=.ci-e2e.env \
+            bash development/scripts/e2e_compose_project.sh prepare
 
           docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml up -d redis
           docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml up -d --no-deps backend
@@ -2101,11 +2103,17 @@ jobs:
           set -euo pipefail
           if [ -f .ci-e2e.env ]; then
             docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml logs backend || true
-            docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml down -v || true
           else
             docker compose -f docker-compose.ci.yaml logs backend || true
-            docker compose -f docker-compose.ci.yaml down -v || true
           fi
+          # ci#1322: tear down the SAME per-run project the bring-up used
+          # (`down -v --remove-orphans`) and reclaim the E2E host ports, so a
+          # failed earlier step cannot leave the ports held for the next run.
+          # Best effort: cleanup must never fail the job.
+          E2E_RUN_ID="${{ github.run_id }}" \
+            E2E_SHARD="${{ matrix.shard }}" \
+            E2E_ENV_FILE=.ci-e2e.env \
+            bash development/scripts/e2e_compose_project.sh down || true
 
       - name: Upload Playwright report
         if: always() && steps.guard.outputs.should_run == 'true' && steps.playwright_tests.outcome != 'skipped'
@@ -3957,6 +3965,19 @@ jobs:
           set -euo pipefail
           bash development/scripts/tests/test_chat_perf_dod_harness.sh
 
+      # ci#1322: E2E shard 3/4 of consolidation run r112 (open-chat-go#85) died
+      # in stack bring-up - "failed to bind host port 0.0.0.0:6380 for TCP: port
+      # is already allocated" - because the shard used the default compose
+      # project and a leftover stack from an earlier run still held 1984/6380.
+      # Pin the fix: a per-run, per-shard project name, `down -v
+      # --remove-orphans` of that project, a bounded reclaim of the host ports
+      # before bring-up, the same project on teardown, and a loud (not infinite
+      # nor silent) failure when a port stays held.
+      - name: E2E compose project isolation unit tests
+        run: |
+          set -euo pipefail
+          bash development/scripts/tests/test_e2e_compose_project.sh
+
       - name: PR CI progress-comment target unit tests
         run: |
           set -euo pipefail
@@ -4186,12 +4207,22 @@ jobs:
       # cannot merge a workspace that does not compile.
       - name: Check the pinned workspace still builds
         run: |
-          set -euo pipefail
+          set -uo pipefail
           PYTHON="python3"
           if [ -x ".venv/bin/python" ]; then
             PYTHON=".venv/bin/python"
           fi
-          "$PYTHON" development/scripts/check_frozen_workspace.py --root .
+          log="$(mktemp)"
+          "$PYTHON" development/scripts/check_frozen_workspace.py --root . >"$log" 2>&1
+          rc=$?
+          cat "$log"
+          if [ "$rc" -ne 0 ]; then
+            # The runner log is not readable through the API, so put the
+            # itemised failure on the step summary and as an annotation.
+            tail -n 40 "$log" | sed 's/\r$//' > "${GITHUB_STEP_SUMMARY:-/dev/null}" || true
+            tail -n 8 "$log" | sed 's/^/frozen-workspace: /' | while IFS= read -r line; do echo "::error::${line}"; done
+          fi
+          exit "$rc"
 
   approve-and-dispatch-deploy:
     name: Dispatch Approved Deploy
@@ -5748,7 +5779,13 @@ jobs:
             echo "Not a dev merge; skipping the dev -> main promotion PR."
             exit 0
           fi
-          api="${GITHUB_API_URL:-${{ github.server_url }}/api/v1}"
+          # ci#1067 follow-up: a nested `${{ ... }}` template inside a
+          # `${VAR:-fallback}` expansion is ambiguous - bash can close the
+          # parameter expansion at the template's brace, which appends the
+          # tail of the fallback to a *set* GITHUB_API_URL (`.../api/v1}`) and
+          # breaks every request. Resolve the override first, then fall back.
+          api="${GITHUB_API_URL:-}"
+          [ -n "$api" ] || api="${{ github.server_url }}/api/v1"
           compare_json="$(curl -fsSL \
             -H "Authorization: Bearer ${PR_TOKEN}" \
             -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
@@ -5997,7 +6034,13 @@ jobs:
             echo "Not a dev merge; skipping the divergence guard."
             exit 0
           fi
-          api="${GITHUB_API_URL:-${{ github.server_url }}/api/v1}"
+          # ci#1067 follow-up: a nested `${{ ... }}` template inside a
+          # `${VAR:-fallback}` expansion is ambiguous - bash can close the
+          # parameter expansion at the template's brace, which appends the
+          # tail of the fallback to a *set* GITHUB_API_URL (`.../api/v1}`) and
+          # breaks every request. Resolve the override first, then fall back.
+          api="${GITHUB_API_URL:-}"
+          [ -n "$api" ] || api="${{ github.server_url }}/api/v1"
           auth=(-H "Authorization: Bearer ${PR_TOKEN}"
                 -H "Accept: application/vnd.github+json" -H "Content-Type: application/json"
                 -H "X-GitHub-Api-Version: 2022-11-28")

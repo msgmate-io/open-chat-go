@@ -339,6 +339,15 @@ python3 -m venv .venv
   set `OPENCHAT_INTEGRATION_<ID>_PATH=/path/to/checkout`.
 - The generated Go workspace lives at `backend/go.work` (gitignored). All
   modules resolve through it; `backend/go.mod` does not hardcode integrations.
+- A private integration module must also resolve **outside** that workspace (its
+  own module CI, a `GOWORK=off` compile, the deploy image walk): ship the sibling
+  `replace` directives (e.g.
+  `replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface`)
+  and commit the regenerated `go.sum`. A module that only resolves through
+  `backend/go.work` fails standalone with `missing go.sum entry for module
+  providing package ...`; integration module CI reports it as a metadata defect
+  of the private repository via `development/scripts/integration_module_go_sum_guard.sh`
+  (ci#1317).
 - `docker compose up` runs an `integration-sync` init service that performs
   `prepare` before the backend starts.
 - Private checkouts need credentials. The manager can discover host git
@@ -607,24 +616,36 @@ Diagnostics checklist for a recurrence:
 
 ## Deploy-approval dispatch tickets (`[Deploy approval] ...`)
 
-An issue titled `[Deploy approval] <trigger> <repo>@<ref>` (e.g. ci#1316) is a
-record of a manual deploy dispatch in the CI repository, not a code task:
-`deploy-trigger.yaml` files it, dispatches `test-api-deploy.yaml` for the target
-profile and closes the issue itself once the deploy settles. Do not open a
-speculative code PR for one; triage it with the points below.
+An issue titled `[Deploy approval] <trigger> <repo>@<ref>` (e.g. ci#1316) is the
+audit record of one deploy dispatch, filed by `deploy-trigger.yaml` in the
+private CI repository - not a code task. That workflow files the issue,
+dispatches `test-api-deploy.yaml` for every target, and posts the verdict
+itself. Do not open a speculative code PR for one; triage it with the points
+below.
 
-- The body starts with `<!-- open-chat-deploy-approval dispatch:<id> -->`, and
-  `<id>` tells you who dispatched. The dispatching workflows set
-  `DISPATCH_RUN_ID` to `<run_id>-<run_attempt>` (PR preview), `merged-<run_id>-
-  <run_attempt>` (main/production merge) or `ci-merged-<run_id>-<run_attempt>`
-  (CI deploy after a push to `main`). Anything else - e.g. `manual-...` or
-  `retry-...` as in ci#1316 (`manual-company-workspace`) - is a hand-typed
-  correlation id from a manual `workflow_dispatch`, i.e. a human re-running the
-  trigger. Those are the dispatches that go red and stay red: a manual
-  `DISPATCH_RUN_ID` no longer matches what the dispatching run waited for, so
-  nothing closes the approval issue. A failed manual/retry dispatch followed by
-  a green automated `ci-merged-*` dispatch for the same target means the target
-  recovered; close the stale approval issue, do not open a monorepo PR for it.
+- Verdict comment: `Deploy trigger <trigger> finished: **deployed**` plus one
+  `- <target>: success (run <n>)` line per target, then a close - but **only**
+  when every target succeeded. A failed dispatch is deliberately left open, so
+  a red `[Deploy approval]` issue is not evidence about the target's current
+  state: check the newest sibling for the same `<trigger>` first, and settle a
+  group of them (one verdict comment plus the closes) instead of filing one PR
+  per issue.
+- The linked `Trigger run` is `deploy-trigger.yaml`; it is red exactly when a
+  target run it dispatched did not reach `success` inside its wait window: the
+  trigger run only relays, the failing step lives in the inner
+  `test-api-deploy.yaml` run (`Deploy Staging`). ci#1316 is that shape - trigger
+  run 13019 is red because its inner run 13020 failed, and the retry's inner run
+  13025 failed again.
+- The body marker `<!-- open-chat-deploy-approval dispatch:<id> -->` carries the
+  `DISPATCH_RUN_ID` input verbatim rather than an id the trigger picks:
+  workflows that hand off a deploy pass `<run_id>-<run_attempt>`,
+  `merged-<run_id>-<run_attempt>` or `ci-merged-<run_id>-<run_attempt>`, while a
+  hand-run `workflow_dispatch` passes whatever was typed in (ci#1316:
+  `manual-company-workspace`, ci#1317: `retry-company-workspace`). An
+  unrecognised id therefore means "dispatched by hand", nothing more - it is not
+  a broken correlation: the trigger waits on the derived `<id>-<deployment>` (or
+  a run-title suffix), so a hand-typed id still resolves, relays the failure and
+  comments normally.
 - The per-dispatch verdict is readable without run logs: the approval issue is
   closed with a comment `Deploy trigger \`ci\` finished: **deployed**` plus
   `- <target>: success (run <n>)`. List them with
@@ -642,9 +663,32 @@ speculative code PR for one; triage it with the points below.
   images are compiled with an inline `x.y.(z+1)` bump and the post-rollout
   assertion accepts exactly that one-step bump. Version-provenance drift looks
   like a version that exists only on an unmerged branch (ci#890), not like
-  `main + 1`.
+  `main + 1`. Measure both sides instead of quoting an old observation:
+  `git show origin/main:backend/api/metrics/handler.go` against
+  `curl -fsS https://ci.msgmate.io/api/version` - with `main` at `0.0.861` the
+  endpoint answered `{"version":"0.0.862"}`, i.e. the revision the ci#1316 title
+  names really was served.
 - Forgejo exposes no jobs/steps/logs endpoint (`actions/runs/{n}/jobs` and
-  `.../logs` -> 404, the run page is not fetchable with a bot credential), so the
-  failing step of a red deploy cannot be read from a sandbox. Use the approval
-  issue verdict above, and otherwise ask for the log lines or re-dispatch -
-  never guess at a root cause.
+  `.../logs` -> 404, the run page is not fetchable with a bot credential), so
+  the failing step of a red deploy cannot be read from a sandbox. Use the
+  approval issue verdict above, and otherwise ask for the log lines or
+  re-dispatch - never guess at a root cause. Run *metadata* is still readable,
+  which is enough to attribute a red dispatch but not to explain it: the runs
+  list and `/actions/runs/<n>` return `id`, `title`/`display_title`
+  (`Deploy Trigger`, `Deploy Staging`), `status`
+  (`success`/`failure`/`cancelled`), `workflow_id` and - the useful one - the
+  dispatch `inputs`, which is how an inner run is paired with the
+  `<id>-<deployment>` its trigger waited for.
+- Reading the tracker from a sandbox: `openchat-pr view <n>` 404s because
+  `OPENCHAT_FORGEJO_ISSUES_REPO` is unset, so the helper resolves the tracker
+  from `git remote get-url origin` (the public code repo, where these numbers do
+  not exist). Pass the repo explicitly -
+  `OPENCHAT_FORGEJO_ISSUES_REPO=msgmate-io/open-chat-go-ci openchat-pr view 1316`
+  (the equivalent `OPENCHAT_PR_REPO=...` also overrides it) - or use the
+  credential the helper itself reads:
+  `curl -H "Authorization: token $(cat ~/.config/openchat/git-token)"`.
+  `$FORGEJO_TOKEN` is unset in the sandbox and the repo is private, so a
+  missing/wrong credential and a wrong repo path both look like a plain 404 -
+  only the token-file call returning 200 disambiguates.
+  `openchat-pr comments <n> | tail -2` is the cheapest read-back that a comment
+  actually landed.
