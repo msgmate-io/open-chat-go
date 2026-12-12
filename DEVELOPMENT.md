@@ -286,6 +286,15 @@ python3 -m venv .venv
   set `OPENCHAT_INTEGRATION_<ID>_PATH=/path/to/checkout`.
 - The generated Go workspace lives at `backend/go.work` (gitignored). All
   modules resolve through it; `backend/go.mod` does not hardcode integrations.
+- A private integration module must also resolve **outside** that workspace (its
+  own module CI, a `GOWORK=off` compile, the deploy image walk): ship the sibling
+  `replace` directives (e.g.
+  `replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface`)
+  and commit the regenerated `go.sum`. A module that only resolves through
+  `backend/go.work` fails standalone with `missing go.sum entry for module
+  providing package ...`; integration module CI reports it as a metadata defect
+  of the private repository via `development/scripts/integration_module_go_sum_guard.sh`
+  (ci#1317).
 - `docker compose up` runs an `integration-sync` init service that performs
   `prepare` before the backend starts.
 - Private checkouts need credentials. The manager can discover host git
