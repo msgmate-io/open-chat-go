@@ -439,6 +439,7 @@ func (h *ChatsHandler) ListSharedInteractionMessages(w http.ResponseWriter, r *h
 
 	var messages []database.Message
 	q := messageQuery.Scopes(database.Paginate(&messages, &pagination, messageQuery)).
+		Select(messageListColumns).
 		Preload("Sender").
 		Find(&messages)
 	if q.Error != nil {

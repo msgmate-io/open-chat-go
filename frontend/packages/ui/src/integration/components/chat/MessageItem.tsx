@@ -2,7 +2,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import logoUrl from "../../assets/logo.png?inline";
 import Prism from "prismjs";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { cn } from "../../lib/utils";
 import "prismjs/themes/prism-tomorrow.css";
 import "prismjs/components/prism-python";
@@ -1536,7 +1536,7 @@ export function BotMessageItem({
  * original time order, separated by a hairline, and only the last one renders
  * the per-message integration extras so repeated cards are not stacked.
  */
-export function BotMessageGroup({
+function BotMessageGroupBase({
   messages,
   chat,
   chatUUID,
@@ -1646,7 +1646,7 @@ export function BotMessageGroup({
   );
 }
 
-export function MessageItem({
+function MessageItemBase({
   message,
   chat,
   chatUUID,
@@ -1684,3 +1684,12 @@ export function MessageItem({
 
   return <UserMessageItem message={message} chat={chat} selfIsSender={selfIsSender} />;
 }
+
+// ci#1271: memoise the transcript bubbles. A streamed delta only mutates the
+// partial message, but it re-renders MessagesScroll, and a plain function
+// re-rendered every persisted bubble with it. With React.memo the default
+// shallow comparison bails out whenever the parent hands down the same grouped
+// nodes and the same `chat` identity, so streamed deltas touch only the live
+// partial bubble (+ the scroll pin).
+export const BotMessageGroup = memo(BotMessageGroupBase);
+export const MessageItem = memo(MessageItemBase);

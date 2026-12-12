@@ -2,6 +2,7 @@ package msgmate
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"backend/database"
@@ -35,9 +36,18 @@ type partialMessagePersister struct {
 	dirty     bool
 }
 
-// newPartialMessagePersister resolves the chat and creates the initial
-// snapshot row. Returns nil when persistence is not possible (no DB handle,
-// unknown chat); callers must therefore nil-check.
+// newPartialMessagePersister resolves the chat and creates (or resumes) the
+// initial snapshot row. Returns nil when persistence is not possible (no DB
+// handle, unknown chat); callers must therefore nil-check.
+//
+// ci#1284: live streaming_messages rows are unique per session
+// (idx_streaming_messages_session_id_unique), so a duplicated stream start - a
+// double POST, a retried completion after a worker restart, two workers racing
+// on the same session - cannot leave two concurrent snapshots for one session.
+// The start is therefore an idempotent "resume or create": the newest row of the
+// session is reused (un-deleted if the sweeper soft-deleted it, ownership
+// refreshed) instead of inserting a second row, and a concurrent create that
+// loses the unique-index race is resolved by reading back the winner's row.
 func newPartialMessagePersister(chatUUID, sessionID string, senderID uint) *partialMessagePersister {
 	db := database.GetGlobalDB()
 	if db == nil || chatUUID == "" || sessionID == "" {
@@ -57,15 +67,64 @@ func newPartialMessagePersister(chatUUID, sessionID string, senderID uint) *part
 	} else {
 		row.ReceiverId = chat.User1Id
 	}
+
+	if existing, found := streamingSnapshotBySession(db, sessionID); found {
+		resumeStreamingSnapshot(db, chatUUID, existing.ID, row)
+		return newPersisterForRow(db, chatUUID, sessionID, senderID, chat.ID, existing.ID)
+	}
+
 	if err := db.Create(row).Error; err != nil {
+		// A concurrent start won the unique-index race: resume its row instead
+		// of reporting a persistence failure.
+		if existing, found := streamingSnapshotBySession(db, sessionID); found {
+			return newPersisterForRow(db, chatUUID, sessionID, senderID, chat.ID, existing.ID)
+		}
 		logging.Errorf("streaming persistence: failed to create snapshot row (chat %s): %v", chatUUID, err)
 		return nil
 	}
+	return newPersisterForRow(db, chatUUID, sessionID, senderID, chat.ID, row.ID)
+}
+
+// newPersisterForRow binds a persister to an existing snapshot row.
+func newPersisterForRow(db *gorm.DB, chatUUID, sessionID string, senderID, chatID, rowID uint) *partialMessagePersister {
 	return &partialMessagePersister{
 		db:        db,
 		chatUUID:  chatUUID,
-		rowID:     row.ID,
+		sessionID: sessionID,
+		senderID:  senderID,
+		chatID:    chatID,
+		rowID:     rowID,
 		lastFlush: time.Now(),
+	}
+}
+
+// streamingSnapshotBySession returns the newest snapshot row of a stream session.
+// Unscoped on purpose: the sweeper soft-deletes abandoned snapshots, and a swept
+// row must be resumed (not duplicated) when the same session starts again.
+func streamingSnapshotBySession(db *gorm.DB, sessionID string) (*database.StreamingMessage, bool) {
+	var existing database.StreamingMessage
+	err := db.Unscoped().Where("session_id = ?", sessionID).Order("id DESC").First(&existing).Error
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			logging.Errorf("streaming persistence: failed to look up snapshot by session %s: %v", sessionID, err)
+		}
+		return nil, false
+	}
+	return &existing, true
+}
+
+// resumeStreamingSnapshot turns a resumed row back into the live snapshot of the
+// current stream start: it un-deletes the row (a swept snapshot becomes live
+// again) and keeps it pointing at the chat/participants of this start.
+func resumeStreamingSnapshot(db *gorm.DB, chatUUID string, rowID uint, row *database.StreamingMessage) {
+	err := db.Unscoped().Model(&database.StreamingMessage{}).Where("id = ?", rowID).Updates(map[string]interface{}{
+		"chat_id":     row.ChatId,
+		"sender_id":   row.SenderId,
+		"receiver_id": row.ReceiverId,
+		"deleted_at":  nil,
+	}).Error
+	if err != nil {
+		logging.Errorf("streaming persistence: failed to resume snapshot row (chat %s): %v", chatUUID, err)
 	}
 }
 

@@ -114,6 +114,14 @@ on:
       - main
 
 concurrency:
+  # Each pull-request run gets its own group. Forgejo starts this workflow for
+  # label events even though they are not in `on.pull_request.types`; the
+  # private dispatch's `ci-private-*` labels therefore entered the same
+  # PR-number group and `cancel-in-progress` killed the run waiting for the
+  # private verdict, so consolidation/promotion PRs could never go green
+  # (ci#1078/ci#1267). The run id keeps the real run alive; superseded verdicts
+  # are still reconciled by the gate.
+  #
   # Key pull-request runs by PR number ALONE so a new push cancels every
   # in-flight run of the same pull request (ci#1207).
   #
@@ -149,10 +157,7 @@ concurrency:
         && format('{0}-push', github.ref_name)
         || github.event.action == 'closed'
         && format('merged-deploy-{0}-{1}', github.event.pull_request.base.ref, github.event.pull_request.merge_commit_sha)
-        || (github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared')
-        && contains(github.event.label.name, 'ci-private-')
-        && format('pr-ci-gate-{0}', github.event.pull_request.number)
-        || format('pr-ci-{0}-{1}', github.event.pull_request.number, github.event.action || 'none') }}
+        || format('pr-ci-{0}-{1}', github.event.pull_request.number, github.run_id) }}
   cancel-in-progress: true
 
 permissions:
@@ -2018,6 +2023,13 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         env:
           BACKEND_IMAGE: ${{ needs.build-backend-image-once.outputs.image_url }}
+          # ci#1322: E2E shard stacks used the default compose project name, so a
+          # leftover stack from an earlier run on the same runner kept host ports
+          # 1984/6380 allocated and the shard died with "Bind for 0.0.0.0:6380
+          # failed: port is already allocated" (r112 shard 3/4). A per-run,
+          # per-shard project name plus the pre-clean below makes the shard
+          # self-healing instead of flaky.
+          COMPOSE_PROJECT_NAME: oc-e2e-${{ github.run_id }}-${{ matrix.shard }}
         run: |
           set -euo pipefail
           if [ -z "${BACKEND_IMAGE:-}" ]; then
@@ -2033,6 +2045,15 @@ jobs:
           AI_API_HOST=
           AI_API_KEY=
           EOF
+
+          # Drop any stale stack still holding the E2E host ports (previous
+          # run on this runner) and stale networks of our project name.
+          stale="$(docker ps -q --filter "publish=1984" --filter "publish=6380" || true)"
+          if [ -n "${stale}" ]; then
+            echo "Removing stale containers holding E2E ports: ${stale}"
+            docker rm -f ${stale} >/dev/null 2>&1 || true
+          fi
+          docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml down -v --remove-orphans >/dev/null 2>&1 || true
 
           docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml up -d redis
           docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml up -d --no-deps backend
@@ -2074,6 +2095,8 @@ jobs:
 
       - name: Stop backend for E2E tests
         if: always() && steps.guard.outputs.should_run == 'true'
+        env:
+          COMPOSE_PROJECT_NAME: oc-e2e-${{ github.run_id }}-${{ matrix.shard }}
         run: |
           set -euo pipefail
           if [ -f .ci-e2e.env ]; then
@@ -3771,6 +3794,19 @@ jobs:
           set -euo pipefail
           bash development/ci/scripts/ci-flows/tests/test_merge_gate_verdict.sh
 
+      # ci#1223: 19 backend packages import a private integration module, so this
+      # public pipeline can never compile them (`run-pr-ci-go-tests` materializes
+      # `core-only` and has no credential for those repositories). The decision is
+      # that the private full-profile suite - dispatched from
+      # `dispatch-private-sandbox-tests` on the consolidation branch and the
+      # `[Dev promotion]` PR - is the authoritative verifier. Pin it so the doc and
+      # the workflow cannot drift back into "a public green covers the tree".
+      - name: Authoritative verifier self-test (ci#1223)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_authoritative_verifier_doc.sh
+          bash development/scripts/tests/test_authoritative_verifier_doc.sh
+
       # ci#1248: the private suite handshake must be idempotent per head. A
       # label-event re-run (or any second event for the same commit) must never
       # dispatch a second private run: the head is claimed with
@@ -3792,6 +3828,15 @@ jobs:
         run: |
           set -euo pipefail
           bash development/scripts/tests/test_sandbox_provider_failure.sh
+
+      # ci#1242: `should_sandbox_test` carries the matched label string, not
+      # `true`; comparing it to "true" made every private dispatch post
+      # `sandbox_enabled=false` and skip the suite without ever going red. Run
+      # the shipped dispatch step shell with a stub curl and pin the payload.
+      - name: Private sandbox dispatch payload unit tests
+        run: |
+          set -euo pipefail
+          bash development/scripts/tests/test_private_sandbox_dispatch.sh
 
       # ci#739: the coding-sandbox readiness probe tells a msgmate-coder agent
       # whether local Go checks can run at all, and its recovery hint must point
@@ -3898,6 +3943,19 @@ jobs:
         run: |
           set -euo pipefail
           bash development/scripts/tests/test_coder_docker.sh
+
+      # ci#1275: the chat performance umbrella (streaming, transcript rendering,
+      # reload) is only done when all of its children land, and each child ships its
+      # own acceptance test. `verify_chat_perf_dod.sh` runs those tests by name and
+      # reports ok / PENDING / SKIP / FAIL, so the umbrella's definition of done is
+      # checkable in one command instead of five. Pin the verdict logic itself: a
+      # child that has not landed yet must stay PENDING and must not fail the run, a
+      # landed child whose acceptance test regressed must fail it, and a missing
+      # toolchain (SKIP) must never be able to report the umbrella as complete.
+      - name: Chat performance DoD harness unit tests
+        run: |
+          set -euo pipefail
+          bash development/scripts/tests/test_chat_perf_dod_harness.sh
 
       - name: PR CI progress-comment target unit tests
         run: |
@@ -5953,9 +6011,14 @@ jobs:
             exit 0
           fi
 
+          # Forgejo ignores the head/base query filters on the pulls list and
+          # returns every open PR, so `.[0]` picked an unrelated feature PR and
+          # the guard failed with "titled 'feat...' is not a [Dev promotion] PR".
+          # Filter client-side exactly like the promotion job does.
           pr_json="$(curl -fsSL "${auth[@]}" \
-            "${api}/repos/${REPOSITORY}/pulls?state=open&head=${REPO_OWNER}:dev&base=main&per_page=1")"
-          pr_number="$(jq -r '.[0].number // ""' <<< "$pr_json")"
+            "${api}/repos/${REPOSITORY}/pulls?state=open&per_page=50")"
+          pr="$(jq -c '[.[] | select(.state == "open" and (.head.ref // "") == "dev" and (.base.ref // "") == "main")][0] // null' <<< "$pr_json")"
+          pr_number="$(jq -r '.number // ""' <<< "$pr")"
 
           promotion_job_result="${{ needs.open-dev-to-main-promotion-pr.result }}"
 
@@ -5964,9 +6027,9 @@ jobs:
             exit 1
           fi
 
-          pr_title="$(jq -r '.[0].title // ""' <<< "$pr_json")"
-          pr_head="$(jq -r '.[0].head.sha // ""' <<< "$pr_json")"
-          pr_labels="$(jq -r '[.[0].labels[]?.name] | sort | join(",")' <<< "$pr_json")"
+          pr_title="$(jq -r '.title // ""' <<< "$pr")"
+          pr_head="$(jq -r '.head.sha // ""' <<< "$pr")"
+          pr_labels="$(jq -r '[.labels[]?.name] | sort | join(",")' <<< "$pr")"
 
           case "$pr_title" in
             "[Dev promotion]"*) ;;
@@ -5978,7 +6041,7 @@ jobs:
 
           missing=()
           for label in deploy sandbox-test; do
-            if ! jq -e --arg l "$label" '.[0].labels[]?.name | select(. == $l)' >/dev/null <<< "$pr_json"; then
+            if ! jq -e --arg l "$label" '.labels[]?.name | select(. == $l)' >/dev/null <<< "$pr"; then
               missing+=("$label")
             fi
           done
@@ -6434,7 +6497,13 @@ jobs:
             fi
 
             # ci#832: conclusion last; see the field-order note in the PR-deploy waiter above.
-            IFS=$'\t' read -r run_id run_status run_url run_title run_conclusion <<< "$run_line"
+            # The emission above carries the dispatched ref/sha (like the
+            # PR-deploy waiter), so the read must fetch the same six fields in
+            # the same order. Reading only five put the ref into `run_title` and
+            # the sha into `run_conclusion`, which left the conclusion equal to
+            # a commit id - so a merged deploy could never be observed as
+            # `success` and waited out its whole budget before failing.
+            IFS=$'\t' read -r run_id run_status run_url run_ref run_sha run_conclusion <<< "$run_line"
             # Observed a matching run: clear the miss timer so the grace window
             # measures consecutive misses only (same defect as the PR-deploy
             # waiter above; a single early miss used to keep its clock running
@@ -6444,7 +6513,7 @@ jobs:
             # must not carry into a later transient stale read.
             stale_first_at=""
             stale_reads=0
-            echo "Attempt ${attempt}: matched CI run '${run_title}' status=$run_status conclusion=${run_conclusion:-none}"
+            echo "Attempt ${attempt}: matched CI run $run_id status=$run_status conclusion=${run_conclusion:-none} ref=${run_ref:-none} sha=${run_sha:-none}"
             # Forgejo reports the terminal verdict directly in `status`
             # (success/failure/cancelled/skipped); GitHub uses
             # status=completed plus a separate conclusion.
@@ -6537,7 +6606,18 @@ jobs:
       CI_FORGEJO_TOKEN: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN || github.token }}
       CI_REF: ${{ vars.CI_REF || 'main' }}
       DEPLOY_BOT_USER: ${{ vars.DEPLOY_BOT_USER || 'forgejo-admin' }}
-      DISPATCH_RUN_ID: ci-merged-${{ github.run_id }}-${{ github.run_attempt }}
+      # ci#1305: the dispatch id is derived from the deployed SHA, never from
+      # `github.run_id`. One `main` merge raises TWO runs of this workflow -
+      # `pull_request: closed` and the `push` to `main`, about a second apart,
+      # carrying the same SHA (observed for merge #65: runs 12764 and 12767).
+      # A run-id-keyed id gave each arm its own deploy-trigger concurrency
+      # group, its own deploy-approval ticket and its own inner deploy run,
+      # and the private repo's per-deployment concurrency then cancelled one
+      # of them, so the losing ticket reported "failed" while the same SHA
+      # deployed fine (ci#1305). Keying on the SHA makes both arms converge on
+      # one group, one marker and one deployment. The prefix is expanded in
+      # the guard step, which is where the target SHA is resolved.
+      DISPATCH_RUN_ID_PREFIX: ci-merged
     steps:
       - name: Checkout source repository
         uses: actions/checkout@v4
@@ -6570,7 +6650,11 @@ jobs:
           fi
           echo "run=true" >> "$GITHUB_OUTPUT"
           echo "target_ref=${target_ref}" >> "$GITHUB_OUTPUT"
-          echo "Dispatching main deployment for ${target_ref}."
+          # ci#1305: both arms of one merge resolve the identical id, so they
+          # share the deploy-trigger concurrency group and the approval marker.
+          dispatch_run_id="${DISPATCH_RUN_ID_PREFIX}-$(printf '%s' "$target_ref" | cut -c1-12)"
+          echo "dispatch_run_id=${dispatch_run_id}" >> "$GITHUB_OUTPUT"
+          echo "Dispatching main deployment for ${target_ref} (dispatch id ${dispatch_run_id})."
 
       - name: Install CI prerequisites
         if: steps.guard.outputs.run == 'true'
@@ -6597,7 +6681,7 @@ jobs:
               --arg targetRef "${{ steps.guard.outputs.target_ref }}" \
               --arg sourceRepository "${{ github.repository }}" \
               --arg botUser "$DEPLOY_BOT_USER" \
-              --arg dispatchRunId "$DISPATCH_RUN_ID" \
+              --arg dispatchRunId "${{ steps.guard.outputs.dispatch_run_id }}" \
               '{
                 ref: $ref,
                 inputs: {
@@ -6611,7 +6695,7 @@ jobs:
                 }
               }'
           )"
-          echo "Dispatching CI deploy with run id suffix: ${DISPATCH_RUN_ID}"
+          echo "Dispatching CI deploy with dispatch id: ${{ steps.guard.outputs.dispatch_run_id }}"
           status_code="204"
           forgejo_dispatch_payload "${{ needs.resolve-merged-deployment.outputs.ci_repository }}" "deploy-trigger.yaml" "$payload" 2>/tmp/merged_ci_deploy_dispatch.json || status_code="000"
           if [ "$status_code" != "204" ]; then
