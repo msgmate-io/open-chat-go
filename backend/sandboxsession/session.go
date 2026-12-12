@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"backend/agentdefaults"
 )
 
 // DefaultFileMode is used when FileInjection.Mode is zero.
@@ -270,6 +272,15 @@ func Normalize(req *Request) error {
 	req.SandboxUUID = strings.TrimSpace(req.SandboxUUID)
 	req.Image = strings.TrimSpace(req.Image)
 	req.Repo = strings.TrimSpace(req.Repo)
+	// ci#1234: a `repo:` selection that names the *tracker* (open-chat-go-ci, a
+	// private CI repository with no code to edit) must never become the checkout
+	// spec: such a sandbox comes up with a tracker/fixture origin that cannot
+	// reach any open-chat-go ref. The selection is rewritten to the code repo
+	// here, at the last boundary before the root spec is built, and the resolver
+	// logs the tag, the chosen repo and the reason.
+	if resolved, reason := agentdefaults.ResolveWorkspaceRepo(req.Repo); reason != "" {
+		req.Repo = resolved
+	}
 
 	// Attaching to an existing sandbox and provisioning a new one from a
 	// template are mutually exclusive (ci#1060): the caller either asks for a
