@@ -608,7 +608,7 @@ Diagnostics checklist for a recurrence:
 ## Deploy-approval dispatch tickets (`[Deploy approval] ...`)
 
 An issue titled `[Deploy approval] <trigger> <repo>@<ref>` (e.g. ci#1316) is a
-record of a manual deploy dispatch in the CI repository, not a code task:
+record of a deploy dispatch in the CI repository, not a code task:
 `deploy-trigger.yaml` files it, dispatches `test-api-deploy.yaml` for the target
 profile and then closes the issue itself **only when every target deployed**.
 A failed target leaves the issue **open** with a `failed` verdict comment, so an
