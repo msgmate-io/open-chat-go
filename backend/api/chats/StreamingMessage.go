@@ -23,6 +23,42 @@ type StreamingMessageResponse struct {
 	UpdatedAt  time.Time     `json:"updated_at"`
 }
 
+// streamingSnapshotStaleAfter mirrors msgmate.streamingSnapshotStaleAfter: a
+// snapshot that has not been updated for this long can no longer represent a
+// live stream. Serving it would rehydrate a dead partial bubble as if it were
+// still streaming, so it is reported as absent instead (ci#1272).
+const streamingSnapshotStaleAfter = 5 * time.Minute
+
+// streamingSnapshotIsStale reports whether updatedAt is too old to still be
+// treated as a live stream. A zero timestamp is always stale.
+func streamingSnapshotIsStale(updatedAt, now time.Time) bool {
+	if updatedAt.IsZero() {
+		return true
+	}
+	return now.Sub(updatedAt) > streamingSnapshotStaleAfter
+}
+
+// parseStreamingToolCalls decodes the persisted tool-call blobs. Every entry is
+// decoded on its own so a single malformed tool call cannot drop the rest of
+// the snapshot (ci#1272).
+func parseStreamingToolCalls(raw []json.RawMessage) []interface{} {
+	toolCalls := make([]interface{}, 0, len(raw))
+	for _, toolCall := range raw {
+		if len(toolCall) == 0 {
+			continue
+		}
+		var toolCallData interface{}
+		if err := json.Unmarshal(toolCall, &toolCallData); err != nil {
+			continue
+		}
+		if toolCallData == nil {
+			continue
+		}
+		toolCalls = append(toolCalls, toolCallData)
+	}
+	return toolCalls
+}
+
 // GetStreamingMessage returns the (optional) snapshot of the message that is
 // currently being streamed into this chat. Responds with 204 when no stream
 // is in flight. Stale snapshots (no updates for streamingSnapshotStaleAfter)
@@ -68,13 +104,16 @@ func (h *ChatsHandler) GetStreamingMessage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	toolCalls := []interface{}{}
-	for _, toolCall := range snapshot.ToolCalls {
-		var toolCallData interface{}
-		if err := json.Unmarshal(toolCall, &toolCallData); err == nil {
-			toolCalls = append(toolCalls, toolCallData)
-		}
+	// A snapshot that has not been refreshed for streamingSnapshotStaleAfter
+	// can no longer represent a live stream (the sweeper may simply not have
+	// run yet). Report it as absent so the client does not rehydrate a dead
+	// partial bubble as if it were still streaming (ci#1272).
+	if streamingSnapshotIsStale(snapshot.UpdatedAt, time.Now()) {
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
+
+	toolCalls := parseStreamingToolCalls(snapshot.ToolCalls)
 
 	response := StreamingMessageResponse{
 		UUID:       snapshot.UUID,
