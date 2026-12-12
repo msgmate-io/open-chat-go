@@ -57,7 +57,20 @@ const (
 	// exactly the unsanctioned close ci#1231/ci#1232 recorded, and the reopen
 	// gate can key on the marker to tell the two apart.
 	githubPRCloseReceiptMarker = "<!-- open-chat:pr-close -->"
+	// githubTrackerRepo is the tracker repository. Its own pull requests are
+	// the work items themselves, and their bodies do not have to carry the
+	// code-repo merge-gate link, so the link rule alone cannot see a close of
+	// one of them (ci#1232 S1: the PR the automation closed, ci#1231, lived
+	// here and carried no `Closes ...` line at all).
+	githubTrackerRepo = "msgmate-io/open-chat-go-ci"
 )
+
+// gitHubPREditIsTrackerRepo reports whether the target repository is the
+// tracker repository, whose own pull requests the close guard polices directly
+// rather than through the merge-gate link line (ci#1232 S1).
+func gitHubPREditIsTrackerRepo(repo string) bool {
+	return strings.EqualFold(strings.TrimSpace(repo), githubTrackerRepo)
+}
 
 // githubLinkedClosesRegexp is the anchored matcher for a standalone merge-gate
 // line. The line must be exactly that on its own line; any prefix or suffix
@@ -73,13 +86,17 @@ func gitHubPREditHasLinkedIssue(body string) bool {
 // guardGitHubPREditClose is the ci#1232 fail-closed close guard. It runs before
 // any write is issued and refuses:
 //
-//   - a close without a non-empty close_reason (no more silent closes), and
+//   - a close without a non-empty close_reason (no more silent closes),
+//   - a close of a pull request in the tracker repository itself
+//     (msgmate-io/open-chat-go-ci), unless force_close is set: those pull
+//     requests *are* the work items, and their bodies carry no merge-gate link
+//     to key off, which is exactly the surface ci#1231 was closed on, and
 //   - a close of a pull request whose body carries a standalone
 //     `Closes msgmate-io/open-chat-go-ci#<n>` line, unless force_close is set.
 //
 // The guard never touches the head branch: this tool has no branch-delete path
 // and must never grow one.
-func guardGitHubPREditClose(before githubPREditPull, patch map[string]interface{}, in GitHubPREditInput) error {
+func guardGitHubPREditClose(repo string, before githubPREditPull, patch map[string]interface{}, in GitHubPREditInput) error {
 	state, closing := patch["state"]
 	if !closing || state != "closed" {
 		return nil
@@ -90,6 +107,10 @@ func guardGitHubPREditClose(before githubPREditPull, patch map[string]interface{
 	}
 	if in.ForceClose {
 		return nil
+	}
+	if gitHubPREditIsTrackerRepo(repo) {
+		return fmt.Errorf("refusing to close %s#%d: a pull request in the tracker repository %s is the work item itself, not a code change with a merge-gate link, so closing it drops the work silently; set force_close=true and say why in close_reason only if the close is genuinely intended (ci#1232)",
+			githubTrackerRepo, in.PullNumber, githubTrackerRepo)
 	}
 	if line := gitHubPREditLatestLinkedIssueLine(before.Body); line != "" {
 		return fmt.Errorf("refusing to close a pull request whose body carries the merge-gate link %q: a linked PR is mergeable work, closing it silently drops it; set force_close=true and say why in close_reason only if the close is genuinely intended (ci#1232)", line)
@@ -187,7 +208,7 @@ var GitHubPREditToolDef = ToolDefinition{
 	Description: "Edit an existing pull request: title, body, state (open/closed), base branch, and label additions/removals. " +
 		"Use it instead of `gh pr edit` in coder_bash so the write is verified: the tool re-reads the pull request and reports verified:true/false with the concrete mismatches. " +
 		"A base retarget away from the trunk branch `dev` is refused unless allow_base_retarget is set. " +
-		"Closing is destructive: state=closed requires a non-empty close_reason and always sends state_reason; closing a pull request whose body carries a standalone `Closes msgmate-io/open-chat-go-ci#<n>` line is refused unless force_close is true. It never deletes a head branch.",
+		"Closing is destructive: state=closed requires a non-empty close_reason and always sends state_reason; closing a pull request in the tracker repository `msgmate-io/open-chat-go-ci` itself, or one whose body carries a standalone `Closes msgmate-io/open-chat-go-ci#<n>` line, is refused unless force_close is true. It never deletes a head branch.",
 	RequiresInit:   true,
 	InputType:      GitHubPREditInput{},
 	RequiredParams: []string{"repo", "pull_number"},
@@ -307,10 +328,12 @@ func runGitHubPREdit(client *http.Client, apiBase, token string, in GitHubPREdit
 		return nil, fmt.Errorf("nothing to change: %s#%d already targets %q", repo, in.PullNumber, before.Base.Ref)
 	}
 
-	// ci#1232: closing is a destructive write. Refuse a close without a reason
-	// and a close of a pull request that carries the standalone merge-gate link
+	// ci#1232: closing is a destructive write. Refuse a close without a reason,
+	// a close of a pull request in the tracker repository itself (its PRs are
+	// the work items, so there is no merge-gate link line to key off) and a
+	// close of a pull request that carries the standalone merge-gate link
 	// (fail closed, never delete a head branch).
-	if err := guardGitHubPREditClose(before, patch, in); err != nil {
+	if err := guardGitHubPREditClose(repo, before, patch, in); err != nil {
 		return nil, err
 	}
 

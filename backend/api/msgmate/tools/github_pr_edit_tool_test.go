@@ -333,18 +333,25 @@ func TestNormalizeGitHubLabels(t *testing.T) {
 
 // TestGitHubPREditCloseGuard is the ci#1232 fail-closed table: a close of a
 // pull request that carries the standalone merge-gate link must be refused
-// unless a force_close + reason is supplied, an unlinked PR may be closed with a
-// reason, and every close must carry state_reason. A refused close must issue
-// ZERO PATCH requests, and the tool must never touch a branch/ref endpoint.
+// unless a force_close + reason is supplied, a close of a pull request in the
+// tracker repository itself is refused the same way (ci#1231 was closed there
+// and carried no link line at all), an unlinked open-chat-go PR may be closed
+// with a reason, and every close must carry state_reason. A refused close must
+// issue ZERO PATCH requests, and the tool must never touch a branch/ref
+// endpoint.
 func TestGitHubPREditCloseGuard(t *testing.T) {
 	linkedBody := "## Summary\n\nsome work\n\nCloses msgmate-io/open-chat-go-ci#1231\n"
 	unlinkedBody := "## Summary\n\nsome work without a link\n"
 	// A line that merely *mentions* the link (bullet, bold, inline) is not the
 	// standalone merge-gate line, so it must not trigger the refusal.
 	quotedButNotStandalone := "- Closes msgmate-io/open-chat-go-ci#1231\n\n**Closes msgmate-io/open-chat-go-ci#1231**\n"
+	// ci#1231 verbatim: a PR in the tracker repository, closed unlinked.
+	trackerBody := "A second job-level `if:` made the workflow YAML invalid, so every dispatch was rejected with HTTP 500 and no private run was created. Fold the sandbox toggle into the existing condition.\n"
 
 	cases := []struct {
 		name string
+		// repo defaults to the code repo when empty.
+		repo string
 		body string
 		in   GitHubPREditInput
 		// wantRefused means the call returns an error and issues no PATCH.
@@ -353,6 +360,8 @@ func TestGitHubPREditCloseGuard(t *testing.T) {
 		wantErrContains string
 		// wantStateReason is the state_reason the PATCH must carry.
 		wantStateReason string
+		// wantState is the state the PATCH must carry; defaults to "closed".
+		wantState string
 	}{
 		{
 			name:            "linked PR without close_reason is refused",
@@ -393,6 +402,47 @@ func TestGitHubPREditCloseGuard(t *testing.T) {
 			in:              GitHubPREditInput{State: "closed", CloseReason: "superseded by #9"},
 			wantStateReason: "not_planned",
 		},
+		{
+			// The ci#1231 path: an *unlinked* PR in the tracker repository.
+			// Before the S1 fix the guard saw nothing here and closed it.
+			name:            "tracker repo unlinked PR without close_reason is refused",
+			repo:            "msgmate-io/open-chat-go-ci",
+			body:            trackerBody,
+			in:              GitHubPREditInput{State: "closed"},
+			wantRefused:     true,
+			wantErrContains: "close_reason",
+		},
+		{
+			name:            "tracker repo unlinked PR with close_reason but no force_close is refused",
+			repo:            "msgmate-io/open-chat-go-ci",
+			body:            trackerBody,
+			in:              GitHubPREditInput{State: "closed", CloseReason: "superseded"},
+			wantRefused:     true,
+			wantErrContains: "tracker repository",
+		},
+		{
+			name:            "tracker repo PR is refused even when the repo name is cased differently",
+			repo:            "MsgMate-IO/Open-Chat-Go-CI",
+			body:            trackerBody,
+			in:              GitHubPREditInput{State: "closed", CloseReason: "superseded"},
+			wantRefused:     true,
+			wantErrContains: "tracker repository",
+		},
+		{
+			name:            "tracker repo PR with force_close and reason is allowed",
+			repo:            "msgmate-io/open-chat-go-ci",
+			body:            trackerBody,
+			in:              GitHubPREditInput{State: "closed", ForceClose: true, CloseReason: "replaced by #1244"},
+			wantStateReason: "not_planned",
+		},
+		{
+			// Reopening a tracker PR is not a destructive write: still allowed.
+			name:      "tracker repo PR can be reopened",
+			repo:      "msgmate-io/open-chat-go-ci",
+			body:      trackerBody,
+			in:        GitHubPREditInput{State: "open"},
+			wantState: "open",
+		},
 	}
 
 	for _, tc := range cases {
@@ -403,6 +453,9 @@ func TestGitHubPREditCloseGuard(t *testing.T) {
 
 			in := tc.in
 			in.Repo = "msgmate-io/open-chat-go"
+			if tc.repo != "" {
+				in.Repo = tc.repo
+			}
 			in.PullNumber = 42
 
 			result, err := runGitHubPREdit(nil, base, "test-token", in)
@@ -422,22 +475,37 @@ func TestGitHubPREditCloseGuard(t *testing.T) {
 				}
 			} else {
 				if err != nil {
-					t.Fatalf("expected the close to go through: %v", err)
+					t.Fatalf("expected the edit to go through: %v", err)
 				}
 				if stub.patchCalls != 1 {
 					t.Fatalf("expected exactly one PATCH, saw %d", stub.patchCalls)
 				}
-				if stub.patchSeen["state"] != "closed" {
-					t.Fatalf("expected the PATCH to carry state=closed, got %v", stub.patchSeen)
+				wantState := tc.wantState
+				if wantState == "" {
+					wantState = "closed"
 				}
-				if stub.patchSeen["state_reason"] != tc.wantStateReason {
-					t.Fatalf("expected the PATCH to carry state_reason=%q, got %v", tc.wantStateReason, stub.patchSeen["state_reason"])
+				if stub.patchSeen["state"] != wantState {
+					t.Fatalf("expected the PATCH to carry state=%s, got %v", wantState, stub.patchSeen)
+				}
+				if wantState == "closed" {
+					if stub.patchSeen["state_reason"] != tc.wantStateReason {
+						t.Fatalf("expected the PATCH to carry state_reason=%q, got %v", tc.wantStateReason, stub.patchSeen["state_reason"])
+					}
+				} else if _, ok := stub.patchSeen["state_reason"]; ok {
+					t.Fatalf("a reopen must not carry state_reason, got %v", stub.patchSeen["state_reason"])
 				}
 				if result["verified"] != true {
 					t.Fatalf("expected verified:true, got %v (problems %v)", result["verified"], result["verification_problems"])
 				}
 				// ci#1232: a sanctioned close leaves exactly one receipt
-				// comment carrying the machine-readable marker.
+				// comment carrying the machine-readable marker; a reopen
+				// leaves none.
+				if wantState != "closed" {
+					if len(stub.comments) != 0 {
+						t.Fatalf("a reopen must post no receipt comment, saw %v", stub.comments)
+					}
+					return
+				}
 				if len(stub.comments) != 1 {
 					t.Fatalf("a sanctioned close must post exactly one receipt comment, saw %d (%v)", len(stub.comments), stub.comments)
 				}
