@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,7 +46,60 @@ const (
 	// githubTokenInitKey is the trusted init key carrying a GitHub token for
 	// the turn; the env fallbacks are the same ones the bot post-actions use.
 	githubTokenInitKey = "github_token"
+	// githubLinkedClosesPattern pins the merge-gate link a pull request body
+	// must carry (ci#813). Closing such a PR deletes the linked work silently,
+	// so ci#1232 makes it fail closed. The line must be exactly that on its own
+	// line - a bullet, a bold marker or any other prefix/suffix does not count.
+	githubLinkedClosesPattern = `(?m)^Closes msgmate-io/open-chat-go-ci#\d+$`
 )
+
+// githubLinkedClosesRegexp is the anchored matcher for a standalone merge-gate
+// line. The line must be exactly that on its own line; any prefix or suffix
+// makes the gate treat the PR as unlinked, so it is not matched here either.
+var githubLinkedClosesRegexp = regexp.MustCompile(githubLinkedClosesPattern)
+
+// gitHubPREditHasLinkedIssue reports whether the PR body carries a standalone
+// `Closes msgmate-io/open-chat-go-ci#<n>` line.
+func gitHubPREditHasLinkedIssue(body string) bool {
+	return githubLinkedClosesRegexp.MatchString(body)
+}
+
+// guardGitHubPREditClose is the ci#1232 fail-closed close guard. It runs before
+// any write is issued and refuses:
+//
+//   - a close without a non-empty close_reason (no more silent closes), and
+//   - a close of a pull request whose body carries a standalone
+//     `Closes msgmate-io/open-chat-go-ci#<n>` line, unless force_close is set.
+//
+// The guard never touches the head branch: this tool has no branch-delete path
+// and must never grow one.
+func guardGitHubPREditClose(before githubPREditPull, patch map[string]interface{}, in GitHubPREditInput) error {
+	state, closing := patch["state"]
+	if !closing || state != "closed" {
+		return nil
+	}
+	reason := strings.TrimSpace(in.CloseReason)
+	if reason == "" {
+		return fmt.Errorf("refusing to close %s without a close_reason: pass a non-empty close_reason explaining why the pull request is being closed (ci#1232)", before.HTMLURL)
+	}
+	if in.ForceClose {
+		return nil
+	}
+	if line := gitHubPREditLatestLinkedIssueLine(before.Body); line != "" {
+		return fmt.Errorf("refusing to close a pull request whose body carries the merge-gate link %q: a linked PR is mergeable work, closing it silently drops it; set force_close=true and say why in close_reason only if the close is genuinely intended (ci#1232)", line)
+	}
+	return nil
+}
+
+// gitHubPREditLatestLinkedIssueLine returns the last standalone link line in the
+// body (empty when the PR is unlinked) so the refusal can quote it verbatim.
+func gitHubPREditLatestLinkedIssueLine(body string) string {
+	matches := githubLinkedClosesRegexp.FindAllString(body, -1)
+	if len(matches) == 0 {
+		return ""
+	}
+	return matches[len(matches)-1]
+}
 
 // githubTokenEnvNames is the fallback order for a GitHub token: the coder's
 // post-action PAT first, then the sandbox-exported tokens.
@@ -72,6 +126,12 @@ type GitHubPREditInput struct {
 	Base string `json:"base,omitempty"`
 	// AllowBaseRetarget opts into a retarget off the trunk branch.
 	AllowBaseRetarget bool `json:"allow_base_retarget,omitempty"`
+	// CloseReason is the mandatory justification for state=closed (ci#1232).
+	// A close without it is refused before any write is issued.
+	CloseReason string `json:"close_reason,omitempty"`
+	// ForceClose allows closing a pull request whose body carries a standalone
+	// `Closes msgmate-io/open-chat-go-ci#<n>` line. Refused otherwise (ci#1232).
+	ForceClose bool `json:"force_close,omitempty"`
 
 	AddLabels    []string `json:"add_labels,omitempty"`
 	RemoveLabels []string `json:"remove_labels,omitempty"`
@@ -82,7 +142,8 @@ var GitHubPREditToolDef = ToolDefinition{
 	Name: "github_pr_edit",
 	Description: "Edit an existing pull request: title, body, state (open/closed), base branch, and label additions/removals. " +
 		"Use it instead of `gh pr edit` in coder_bash so the write is verified: the tool re-reads the pull request and reports verified:true/false with the concrete mismatches. " +
-		"A base retarget away from the trunk branch `dev` is refused unless allow_base_retarget is set.",
+		"A base retarget away from the trunk branch `dev` is refused unless allow_base_retarget is set. " +
+		"Closing is destructive: state=closed requires a non-empty close_reason and always sends state_reason; closing a pull request whose body carries a standalone `Closes msgmate-io/open-chat-go-ci#<n>` line is refused unless force_close is true. It never deletes a head branch.",
 	RequiresInit:   true,
 	InputType:      GitHubPREditInput{},
 	RequiredParams: []string{"repo", "pull_number"},
@@ -91,7 +152,9 @@ var GitHubPREditToolDef = ToolDefinition{
 		"pull_number":         map[string]interface{}{"type": "integer", "description": "Pull request number to edit."},
 		"title":               map[string]interface{}{"type": "string", "description": "New title; omitted leaves it unchanged."},
 		"body":                map[string]interface{}{"type": "string", "description": "New body; omitted leaves it unchanged."},
-		"state":               map[string]interface{}{"type": "string", "enum": []string{"open", "closed"}, "description": "New state; omitted leaves it unchanged."},
+		"state":               map[string]interface{}{"type": "string", "enum": []string{"open", "closed"}, "description": "New state; omitted leaves it unchanged. `closed` requires close_reason."},
+		"close_reason":        map[string]interface{}{"type": "string", "description": "Mandatory non-empty justification when state=closed; a close without it is refused before any write."},
+		"force_close":         map[string]interface{}{"type": "boolean", "description": "Explicitly allow closing a pull request whose body carries a standalone `Closes msgmate-io/open-chat-go-ci#<n>` line. Default false refuses the close."},
 		"base":                map[string]interface{}{"type": "string", "description": "New base branch. Away from `dev` this is refused unless allow_base_retarget is true."},
 		"allow_base_retarget": map[string]interface{}{"type": "boolean", "description": "Explicitly allow a base retarget off the trunk branch `dev`."},
 		"add_labels":          map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Labels to add."},
@@ -161,7 +224,16 @@ func runGitHubPREdit(client *http.Client, apiBase, token string, in GitHubPREdit
 		if state != "open" && state != "closed" {
 			return nil, fmt.Errorf("state must be \"open\" or \"closed\", got %q", in.State)
 		}
-		patch["state"] = state
+		if state == "closed" {
+			reason := strings.TrimSpace(in.CloseReason)
+			if reason == "" {
+				return nil, fmt.Errorf("refusing to close %s#%d without a close_reason: a close is a destructive write, pass a non-empty close_reason (ci#1232)", repo, in.PullNumber)
+			}
+			patch["state"] = "closed"
+			patch["state_reason"] = "not_planned"
+		} else {
+			patch["state"] = state
+		}
 	}
 	if base := strings.TrimSpace(in.Base); base != "" {
 		if base != githubTrunkBranch && !in.AllowBaseRetarget {
@@ -189,6 +261,13 @@ func runGitHubPREdit(client *http.Client, apiBase, token string, in GitHubPREdit
 	}
 	if len(patch) == 0 && len(addLabels) == 0 && len(removeLabels) == 0 {
 		return nil, fmt.Errorf("nothing to change: %s#%d already targets %q", repo, in.PullNumber, before.Base.Ref)
+	}
+
+	// ci#1232: closing is a destructive write. Refuse a close without a reason
+	// and a close of a pull request that carries the standalone merge-gate link
+	// (fail closed, never delete a head branch).
+	if err := guardGitHubPREditClose(before, patch, in); err != nil {
+		return nil, err
 	}
 
 	applied := make([]string, 0, len(patch)+2)
