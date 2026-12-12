@@ -90,6 +90,25 @@ touched-but-unverified `backend/<pkg>`. An empty list prints nothing - full
 coverage needs no note. `development/scripts/tests/test_pr_ci_go_coverage_note.sh`
 pins that behaviour and the job wiring, hermetically.
 
+**The rule a new package import has to satisfy.** "Make it compile in PR CI" is
+not an achievable requirement for a package that imports a private
+`github.com/msgmate-io/*` module, and committing or vendoring private module
+contents into this tree is forbidden. So a package that takes such a dependency
+must instead:
+
+- keep the core-only PR profile loadable - importing a private module may
+  remove *that* package from `run-pr-ci-go-tests`, never break the load of
+  unrelated `backend/` packages;
+- take its verdict from the private full-profile suite, not from a public PR
+  green; and
+- show up as touched-but-unverified in `pr-ci-go-coverage-note.sh` output on
+  every PR that touches it, so the unverified surface is named in the PR rather
+  than silently assumed covered.
+
+Adding a private-module dependency to a **public** package is the case to
+avoid: it silently withdraws an already-verified package from PR verification,
+which is a regression in coverage even though every gate stays green.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
