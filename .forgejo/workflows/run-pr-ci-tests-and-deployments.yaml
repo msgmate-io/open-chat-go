@@ -6497,7 +6497,13 @@ jobs:
             fi
 
             # ci#832: conclusion last; see the field-order note in the PR-deploy waiter above.
-            IFS=$'\t' read -r run_id run_status run_url run_title run_conclusion <<< "$run_line"
+            # The emission above carries the dispatched ref/sha (like the
+            # PR-deploy waiter), so the read must fetch the same six fields in
+            # the same order. Reading only five put the ref into `run_title` and
+            # the sha into `run_conclusion`, which left the conclusion equal to
+            # a commit id - so a merged deploy could never be observed as
+            # `success` and waited out its whole budget before failing.
+            IFS=$'\t' read -r run_id run_status run_url run_ref run_sha run_conclusion <<< "$run_line"
             # Observed a matching run: clear the miss timer so the grace window
             # measures consecutive misses only (same defect as the PR-deploy
             # waiter above; a single early miss used to keep its clock running
@@ -6507,7 +6513,7 @@ jobs:
             # must not carry into a later transient stale read.
             stale_first_at=""
             stale_reads=0
-            echo "Attempt ${attempt}: matched CI run '${run_title}' status=$run_status conclusion=${run_conclusion:-none}"
+            echo "Attempt ${attempt}: matched CI run $run_id status=$run_status conclusion=${run_conclusion:-none} ref=${run_ref:-none} sha=${run_sha:-none}"
             # Forgejo reports the terminal verdict directly in `status`
             # (success/failure/cancelled/skipped); GitHub uses
             # status=completed plus a separate conclusion.
