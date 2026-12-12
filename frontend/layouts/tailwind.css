@@ -174,6 +174,8 @@ html[data-openchat-runtime="mobile"] .landing-marketing-tail {
   .marketing-pill:hover {
     transform: none !important;
   }
+}
+
 /* --- marketing animation primitives (ci#1314) ------------------------------ */
 @keyframes marketing-fade-up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes marketing-fade-in { from { opacity: 0; } to { opacity: 1; } }
