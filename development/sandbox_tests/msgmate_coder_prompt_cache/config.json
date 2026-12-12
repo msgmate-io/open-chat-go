@@ -1,8 +1,0 @@
-{
-  "tier": "private",
-  "runs": 2,
-  "same_workspace": true,
-  "timeout_seconds_per_run": 600,
-  "tags": ["coder", "msgmate_coder", "private"],
-  "reports": ["prompt_cache_gate"]
-}
