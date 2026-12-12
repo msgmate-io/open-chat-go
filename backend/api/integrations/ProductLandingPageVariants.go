@@ -35,6 +35,10 @@ type productLandingVariantListResponse struct {
 	Active        string                     `json:"active"`
 	Rows          []productLandingVariantRow `json:"rows"`
 	PreviewBase   string                     `json:"preview_base"`
+	// RedirectRoot mirrors the integration's opt-in `root_redirect` setting:
+	// when true, a direct (hard) visit to "/" by an anonymous visitor is routed
+	// to the active landing entry page. Default false.
+	RedirectRoot bool `json:"redirect_root"`
 }
 
 type productLandingVariantActivateResponse struct {
