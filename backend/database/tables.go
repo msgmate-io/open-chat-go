@@ -281,6 +281,9 @@ var Migrations []Migration = []Migration{
 	ChatAndMessageMigration{}, // Migrates: 'Chat', 'SharedChatConfig', 'Message'
 	NormalizeMessageMetaDataMigration{},
 	TableMigration{&StreamingMessage{}},
+	// Append-only live-streaming deltas (ci#1282); compacted into the snapshot
+	// row every checkpoint window and then deleted, so the table stays bounded.
+	TableMigration{&StreamDelta{}},
 	TableMigration{&ChatSettings{}},
 	TableMigration{&SharedChatInstance{}},
 	TableMigration{&ChatPin{}},
