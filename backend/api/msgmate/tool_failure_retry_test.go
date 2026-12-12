@@ -693,3 +693,70 @@ func TestSandboxWorkspaceMissingClassifiesWrappedLineZeroForm(t *testing.T) {
 		}
 	}
 }
+
+// TestSandboxEndpointUnresolvableIsNotTransient locks in ci#1234: the verbatim
+// provisioning error of a per-chat sandbox whose Service/DNS record does not
+// exist ("no such host") is deterministic, so it must not be swallowed by the
+// transient retry loop — and it must be recognised as its own class.
+func TestSandboxEndpointUnresolvableIsNotTransient(t *testing.T) {
+	const unresolved = `temporary sandbox "coder-78133c6a" not reachable: ssh at dev-sandbox-coder-78133c6a.open-chat-sandboxes.svc.cluster.local:22 not reachable after 2m30s: dial tcp: lookup dev-sandbox-coder-78133c6a.open-chat-sandboxes.svc.cluster.local on 10.152.183.10:53: no such host`
+
+	err := errors.New(unresolved)
+	if !isSandboxEndpointUnresolvable(err) {
+		t.Fatalf("expected the ci#1234 name-resolution error to be detected as sandbox_endpoint_unresolvable")
+	}
+	if isTransientToolFailure(err) {
+		t.Fatalf("a name that never resolves is deterministic and must NOT be retried as a transient failure")
+	}
+	// A plain SSH/gateway timeout is still a transient blip and must keep being
+	// retried: only the name-resolution form is reclassified.
+	timeout := errors.New(`temporary sandbox "coder-78133c6a" not reachable: ssh at dev-sandbox-coder-78133c6a.open-chat-sandboxes.svc.cluster.local:22 not reachable after 2m30s: dial tcp 10.0.0.7:22: i/o timeout`)
+	if isSandboxEndpointUnresolvable(timeout) {
+		t.Fatalf("an SSH timeout is not a name-resolution failure")
+	}
+	if !isTransientToolFailure(timeout) {
+		t.Fatalf("an SSH gateway timeout must stay retryable")
+	}
+	if isSandboxEndpointUnresolvable(nil) {
+		t.Fatal("a nil error is never a name-resolution failure")
+	}
+}
+
+// TestRunToolWithTransientRetryDoesNotRetrySandboxEndpointUnresolvable pins the
+// bound: the absent Service fails on the first attempt instead of burning the
+// retry budget (ci#1234).
+func TestRunToolWithTransientRetryDoesNotRetrySandboxEndpointUnresolvable(t *testing.T) {
+	t.Setenv(ToolFailureRetryAttemptsEnvKey, "3")
+	t.Setenv(ToolFailureRetryBaseDelayEnvKey, "0")
+
+	runs := 0
+	_, err, retries := runToolWithTransientRetry(context.Background(), "coder_select_workspace", func() (string, error) {
+		runs++
+		return "", errors.New("dial tcp: lookup dev-sandbox-coder-x.open-chat-sandboxes.svc.cluster.local: no such host")
+	})
+	if err == nil {
+		t.Fatal("expected the provisioning failure to surface")
+	}
+	if runs != 1 || retries != 0 {
+		t.Fatalf("expected a single attempt, got runs=%d retries=%d", runs, retries)
+	}
+}
+
+// TestSandboxEndpointUnresolvablePlaceholderCarriesTheError locks in ci#1234 item
+// 1: the failure must stay attributable in the transcript (the class is named and
+// the provisioning error is carried verbatim) instead of degrading into an
+// unattributed "paused after N tool calls".
+func TestSandboxEndpointUnresolvablePlaceholderCarriesTheError(t *testing.T) {
+	got := buildSandboxEndpointUnresolvableToolErrorPlaceholder(
+		"coder_select_workspace",
+		errors.New("no such host"),
+	)
+	for _, want := range []string{"coder_select_workspace", "sandbox_endpoint_unresolvable", "no such host", "does NOT count"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("placeholder %q must mention %q", got, want)
+		}
+	}
+	if nilPlaceholder := buildSandboxEndpointUnresolvableToolErrorPlaceholder("coder_select_workspace", nil); !strings.Contains(nilPlaceholder, "unknown name-resolution failure") {
+		t.Fatalf("a nil error must still produce an attributable placeholder, got %q", nilPlaceholder)
+	}
+}

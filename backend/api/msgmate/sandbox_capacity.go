@@ -134,6 +134,15 @@ func noteSandboxProvisioningFailure(toolName string, err error) string {
 			strings.TrimSpace(toolName), err,
 		)
 	}
+	if isSandboxEndpointUnresolvable(err) {
+		// ci#1234: make the missing Service/DNS record attributable in the
+		// server log even when the model never reports it back - this is the
+		// class that used to disappear into a generic "paused" outcome.
+		logging.Errorf(
+			"sandbox provisioning failed for tool %s: the sandbox host name does not resolve, so its Service/DNS record was never created (ci#1234, sandbox_endpoint_unresolvable): %v",
+			strings.TrimSpace(toolName), err,
+		)
+	}
 	return ""
 }
 

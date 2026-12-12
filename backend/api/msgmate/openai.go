@@ -2210,7 +2210,19 @@ func processParsedToolCall(
 			logging.Errorf("Error executing tool %s (after %d attempt(s)): %v", name, retries+1, runErr)
 			toolBudgetExempt = isTransientToolFailure(runErr)
 			toolSandboxCapacity = isSandboxCapacityFailure(runErr)
-			if toolSandboxCapacity {
+			// ci#1234: the provisioned sandbox's host name never resolved
+			// (`lookup dev-sandbox-...: no such host`), i.e. its Kubernetes
+			// Service/DNS record does not exist. Deterministic and a
+			// provisioner fault, not a model error: excluded from
+			// isTransientToolFailure so the retry loop no longer swallows it,
+			// exempt from the failed-tool budget so it cannot degrade into an
+			// unattributed "paused after N tool calls", and surfaced verbatim
+			// through its own placeholder.
+			if isSandboxEndpointUnresolvable(runErr) {
+				noteSandboxProvisioningFailure(name, runErr)
+				toolBudgetExempt = true
+				toolResult = buildSandboxEndpointUnresolvableToolErrorPlaceholder(name, runErr)
+			} else if toolSandboxCapacity {
 				// Start the process-wide cooldown so the next provisioning
 				// call of any agent waits for capacity instead of racing the
 				// scheduler again (ci#691).
