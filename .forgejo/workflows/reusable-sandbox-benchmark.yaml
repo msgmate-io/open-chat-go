@@ -141,6 +141,12 @@ jobs:
     if: ${{ inputs.enabled }}
     outputs:
       tests: ${{ steps.discover.outputs.tests }}
+      # Always a non-empty JSON array. The per-test matrix is
+      # `fromJson(needs.discover.outputs.matrix)` (a plain, supported form);
+      # an inline conditional inside the matrix expression is not evaluated
+      # reliably by Forgejo and made the whole run-tests job fail at planning,
+      # which surfaced as "Sandbox Benchmark (after deploy) Failing after 0s".
+      matrix: ${{ steps.discover.outputs.matrix }}
     steps:
       - name: Install CI prerequisites
         run: |
@@ -241,6 +247,14 @@ jobs:
             echo "::warning::No public (core-profile) sandbox tests match tags '${REQUESTED_TAGS:-<all>}'; the full-profile suite runs in the private CI repository."
           fi
           echo "tests=$tests_json" >> "$GITHUB_OUTPUT"
+          # A sentinel keeps the matrix a valid, non-empty array when nothing
+          # matched; the run-tests job skips every step for it.
+          if [ "$tests_json" = "[]" ]; then
+            matrix_json='["__no_public_tests__"]'
+          else
+            matrix_json="$tests_json"
+          fi
+          echo "matrix=$matrix_json" >> "$GITHUB_OUTPUT"
           echo "Discovered sandbox tests: $tests_json (requested tags: '${REQUESTED_TAGS:-<all>}')"
 
   backend-image:
@@ -494,7 +508,7 @@ jobs:
         # (PR Test Merge Requirement, Full Suite Gate, progress comments) with
         # no error. Seed a sentinel so the matrix still expands; the guard below
         # turns it into a no-op instead of running a test.
-        test: ${{ fromJson(needs.discover.outputs.tests == '[]' && '["__no_public_tests__"]' || needs.discover.outputs.tests) }}
+        test: ${{ fromJson(needs.discover.outputs.matrix) }}
     env:
       BACKEND_IMAGE: ${{ needs.backend-image.outputs.image_url }}
       # Prebuilt sandbox image (only rebuilt when the sandbox Dockerfile dir

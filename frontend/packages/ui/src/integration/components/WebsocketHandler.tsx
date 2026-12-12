@@ -208,6 +208,11 @@ export function WebsocketHandlerBase({
                         meta_data: parsedMessage?.content?.meta_data,
                         tool_calls: parsedMessage?.content?.tool_calls,
                         session_id: sessionId,
+                        // ci#1272: carry the sequence number into the store so
+                        // the applied seq advances with every committed delta
+                        // (otherwise the hydrated seq stays frozen and only
+                        // ever gates against the snapshot).
+                        seq: deltaSeq > 0 ? deltaSeq : undefined,
                     },
                 })
             }else if(parsedMessage.type === "start_partial_message"){

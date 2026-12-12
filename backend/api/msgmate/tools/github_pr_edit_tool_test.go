@@ -27,6 +27,12 @@ type stubGitHubPR struct {
 	// ignoreWrites makes the stub pretend the write succeeded while never
 	// applying it - the "verified:false" read-back path.
 	ignoreWrites bool
+	// comments records the bodies POSTed to the issue-comments endpoint, in
+	// order, so a test can pin the ci#1232 close receipt (and its absence).
+	comments []string
+	// rejectComments makes the comments endpoint fail, pinning that a close
+	// which cannot leave a receipt is refused instead of closing silently.
+	rejectComments bool
 }
 
 func newStubGitHubPR() *stubGitHubPR {
@@ -73,6 +79,18 @@ func (s *stubGitHubPR) handler() http.Handler {
 		case http.MethodPost:
 			decoded := map[string]interface{}{}
 			_ = json.NewDecoder(r.Body).Decode(&decoded)
+			if strings.HasSuffix(r.URL.Path, "/comments") {
+				if s.rejectComments {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write([]byte(`{"message":"comments are not permitted"}`))
+					return
+				}
+				body, _ := decoded["body"].(string)
+				s.comments = append(s.comments, body)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(`{"id":1}`))
+				return
+			}
 			labels, _ := decoded["labels"].([]interface{})
 			for _, label := range labels {
 				name, _ := label.(string)
@@ -398,6 +416,10 @@ func TestGitHubPREditCloseGuard(t *testing.T) {
 				if stub.pull["state"] != "open" {
 					t.Fatalf("a refused close must leave the PR open, stub state is %v", stub.pull["state"])
 				}
+				// ci#1232: a refused close never reaches the receipt either.
+				if len(stub.comments) != 0 {
+					t.Fatalf("a refused close must post no receipt comment, saw %v", stub.comments)
+				}
 			} else {
 				if err != nil {
 					t.Fatalf("expected the close to go through: %v", err)
@@ -414,6 +436,14 @@ func TestGitHubPREditCloseGuard(t *testing.T) {
 				if result["verified"] != true {
 					t.Fatalf("expected verified:true, got %v (problems %v)", result["verified"], result["verification_problems"])
 				}
+				// ci#1232: a sanctioned close leaves exactly one receipt
+				// comment carrying the machine-readable marker.
+				if len(stub.comments) != 1 {
+					t.Fatalf("a sanctioned close must post exactly one receipt comment, saw %d (%v)", len(stub.comments), stub.comments)
+				}
+				if !strings.Contains(stub.comments[0], githubPRCloseReceiptMarker) {
+					t.Fatalf("the receipt comment must carry the %q marker, got %q", githubPRCloseReceiptMarker, stub.comments[0])
+				}
 			}
 
 			// No head-ref / branch deletion call may ever be issued.
@@ -423,5 +453,98 @@ func TestGitHubPREditCloseGuard(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestGitHubPREditCloseReceipt carries, is machine readable and identifies the
+// pull request, the actor and the reason (ci#1232): a later close *without* this
+// comment is then provably not a typed close.
+func TestGitHubPREditCloseReceipt(t *testing.T) {
+	stub := newStubGitHubPR()
+	stub.pull["body"] = "## Summary\n\nwork\n\nCloses msgmate-io/open-chat-go-ci#1231\n"
+	base := newStubPREditServer(t, stub)
+
+	_, err := runGitHubPREdit(nil, base, "test-token", GitHubPREditInput{
+		Repo:        "msgmate-io/open-chat-go",
+		PullNumber:  42,
+		State:       "closed",
+		CloseReason: "superseded by #43",
+		ForceClose:  true,
+		ClosedBy:    "tbscode",
+	})
+	if err != nil {
+		t.Fatalf("expected the close to go through: %v", err)
+	}
+	if len(stub.comments) != 1 {
+		t.Fatalf("expected exactly one receipt comment, saw %d (%v)", len(stub.comments), stub.comments)
+	}
+	receipt := stub.comments[0]
+	for _, want := range []string{
+		githubPRCloseReceiptMarker,
+		"msgmate-io/open-chat-go#42",
+		"tbscode",
+		"superseded by #43",
+		"Closes msgmate-io/open-chat-go-ci#1231",
+	} {
+		if !strings.Contains(receipt, want) {
+			t.Fatalf("the receipt comment must mention %q, got:\n%s", want, receipt)
+		}
+	}
+	// The receipt is posted *before* the state write, so a close can never land
+	// without its trace.
+	var postIdx, patchIdx = -1, -1
+	for i, call := range stub.requests {
+		switch {
+		case call == "POST /repos/msgmate-io/open-chat-go/issues/42/comments":
+			postIdx = i
+		case call == "PATCH /repos/msgmate-io/open-chat-go/pulls/42":
+			patchIdx = i
+		}
+	}
+	if postIdx < 0 || patchIdx < 0 || postIdx > patchIdx {
+		t.Fatalf("the receipt comment must be posted before the close PATCH, saw %v", stub.requests)
+	}
+}
+
+// TestGitHubPREditCloseRefusesWithoutReceipt pins the fail-closed half: if the
+// receipt comment cannot be posted, the pull request stays open (ci#1232).
+func TestGitHubPREditCloseRefusesWithoutReceipt(t *testing.T) {
+	stub := newStubGitHubPR()
+	stub.rejectComments = true
+	base := newStubPREditServer(t, stub)
+
+	result, err := runGitHubPREdit(nil, base, "test-token", GitHubPREditInput{
+		Repo:        "msgmate-io/open-chat-go",
+		PullNumber:  42,
+		State:       "closed",
+		CloseReason: "superseded by #43",
+		ClosedBy:    "tbscode",
+	})
+	if err == nil || !strings.Contains(err.Error(), "close receipt comment") {
+		t.Fatalf("expected a refusal mentioning the close receipt comment, got err=%v result=%v", err, result)
+	}
+	if stub.patchCalls != 0 {
+		t.Fatalf("a close without a receipt must issue zero PATCH requests, saw %d", stub.patchCalls)
+	}
+	if stub.pull["state"] != "open" {
+		t.Fatalf("the pull request must stay open, stub state is %v", stub.pull["state"])
+	}
+}
+
+// TestGitHubPREditNoReceiptForNonClose pins that the receipt is scoped to
+// closes: a label/title edit posts no comment at all (ci#1232).
+func TestGitHubPREditNoReceiptForNonClose(t *testing.T) {
+	stub := newStubGitHubPR()
+	base := newStubPREditServer(t, stub)
+
+	if _, err := runGitHubPREdit(nil, base, "test-token", GitHubPREditInput{
+		Repo:       "msgmate-io/open-chat-go",
+		PullNumber: 42,
+		Title:      "a new title",
+	}); err != nil {
+		t.Fatalf("expected the edit to go through: %v", err)
+	}
+	if len(stub.comments) != 0 {
+		t.Fatalf("a non-close edit must post no receipt comment, saw %v", stub.comments)
 	}
 }

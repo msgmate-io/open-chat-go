@@ -409,6 +409,10 @@ jobs:
       pr_deploy_url: ${{ steps.context.outputs.pr_deploy_url }}
       pr_slug: ${{ steps.context.outputs.pr_slug }}
       unique_suffix: ${{ steps.context.outputs.unique_suffix }}
+      # Comma-separated preview variants to deploy (`core`, `full`). Both by
+      # default; narrowed by the preview-core / preview-full labels.
+      preview_variants: ${{ steps.context.outputs.preview_variants }}
+      pr_deploy_url_full: ${{ steps.context.outputs.pr_deploy_url_full }}
       should_deploy: ${{ steps.context.outputs.should_deploy }}
       should_test: ${{ steps.context.outputs.should_test }}
       should_e2e_test: ${{ steps.context.outputs.should_e2e_test }}
@@ -546,6 +550,21 @@ jobs:
             SOURCE_REPOSITORY="${{ github.repository }}"
             DEPLOY_TRIGGER="pr-preview"
             SHOULD_DEPLOY="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'deploy' || true)"
+            # Preview variants: `deploy` deploys BOTH a core-only and a
+            # full-profile server by default; `preview-core` / `preview-full`
+            # narrow that to the selected variant(s). The full image is built
+            # and deployed entirely inside the private CI repository.
+            SHOULD_PREVIEW_CORE="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'preview-core' || true)"
+            SHOULD_PREVIEW_FULL="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'preview-full' || true)"
+            PREVIEW_VARIANTS=""
+            if [ -n "$SHOULD_DEPLOY" ]; then
+              if [ -n "$SHOULD_PREVIEW_CORE$SHOULD_PREVIEW_FULL" ]; then
+                [ -n "$SHOULD_PREVIEW_CORE" ] && PREVIEW_VARIANTS="core"
+                [ -n "$SHOULD_PREVIEW_FULL" ] && PREVIEW_VARIANTS="${PREVIEW_VARIANTS:+$PREVIEW_VARIANTS,}full"
+              else
+                PREVIEW_VARIANTS="core,full"
+              fi
+            fi
             SHOULD_TEST="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'test' || true)"
             # E2E has several accepted label aliases (e2e/test-e2e/test); when
             # more than one alias label is present the grep would return
@@ -673,8 +692,10 @@ jobs:
               PR_SLUG="pr"
             fi
             PR_DEPLOY_HOST="${PR_SLUG}-${UNIQUE_SUFFIX}.pr-env.msgmate.io"
+            PR_DEPLOY_HOST_FULL="${PR_SLUG}-${UNIQUE_SUFFIX}-full.pr-env.msgmate.io"
           else
             PR_DEPLOY_HOST=""
+            PR_DEPLOY_HOST_FULL=""
           fi
           # Generic approval environments: the deployment identities are
           # resolved in the private CI repository.
@@ -708,6 +729,12 @@ jobs:
           else
             echo "pr_deploy_url=" >> "$GITHUB_OUTPUT"
           fi
+          if [ -n "$PR_DEPLOY_HOST_FULL" ]; then
+            echo "pr_deploy_url_full=https://$PR_DEPLOY_HOST_FULL" >> "$GITHUB_OUTPUT"
+          else
+            echo "pr_deploy_url_full=" >> "$GITHUB_OUTPUT"
+          fi
+          echo "preview_variants=$PREVIEW_VARIANTS" >> "$GITHUB_OUTPUT"
           echo "should_deploy=$SHOULD_DEPLOY" >> "$GITHUB_OUTPUT"
           echo "should_test=$SHOULD_TEST" >> "$GITHUB_OUTPUT"
           echo "should_e2e_test=$SHOULD_E2E_TEST" >> "$GITHUB_OUTPUT"
@@ -1582,6 +1609,28 @@ jobs:
       # One writer per key, on the lightest shard, and only when the stable key
       # missed. A re-run of the same dependency graph hits the cache and skips
       # the upload entirely.
+      # ci#1223: a green core-only run is not tree coverage. Measure which
+      # packages this run could not load - they (transitively) import a private
+      # `github.com/msgmate-io/*` integration module - and say so, naming the
+      # authoritative verifier. The compile gap is by design; the silence was not.
+      - name: Report core-only coverage narrowing (ci#1223)
+        if: always() && steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          # `-e` keeps going on packages whose imports cannot be resolved, so
+          # Error/Incomplete is exactly the private-module subset.
+          unloadable="$(
+            go list -e -f '{{if or .Error .Incomplete}}{{.ImportPath}}{{end}}' ./... 2>/dev/null \
+              | grep -v '^$' || true
+          )"
+          if [ -z "$unloadable" ]; then
+            echo "Core-only Go run covered the whole module set (ci#1223: no narrowing)."
+            exit 0
+          fi
+          printf '%s\n' "$unloadable" \
+            | bash "$GITHUB_WORKSPACE/development/scripts/pr-ci-go-coverage-note.sh"
+
       - name: Save Go build cache
         if: always() && steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 4 && steps.go-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -1769,7 +1818,7 @@ jobs:
         env:
           OPEN_CHAT_HOST: http://127.0.0.1:1984
           OPEN_CHAT_USERNAME: admin
-          OPEN_CHAT_PASSWORD: password
+          OPEN_CHAT_PASSWORD: AdminPass1!
           AI_PROCESS_TESTS_SKIP_INSTALL: "1"
         run: |
           set -euo pipefail
@@ -2041,7 +2090,7 @@ jobs:
 
           cat > .ci-e2e.env <<EOF
           BACKEND_IMAGE=${BACKEND_IMAGE}
-          ROOT_CREDENTIALS=admin:password
+          ROOT_CREDENTIALS=admin:AdminPass1!
           AI_API_HOST=
           AI_API_KEY=
           EOF
@@ -2081,7 +2130,7 @@ jobs:
         env:
           OPEN_CHAT_BASE_URL: http://127.0.0.1:1984
           OPEN_CHAT_USERNAME: admin
-          OPEN_CHAT_PASSWORD: password
+          OPEN_CHAT_PASSWORD: AdminPass1!
           CI: "true"
           E2E_WORKERS: ${{ vars.E2E_WORKERS || needs.run-pr-ci-e2e-plan.outputs.workers }}
         run: |
@@ -3747,6 +3796,61 @@ jobs:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
+      # ci#1244: every step below runs private-tree tooling out of
+      # `development/ci`. Three distinct conditions can make this job red, and
+      # the job output has so far only ever named the first one inline:
+      #
+      #   1. the profile-setup materialisation left no `scripts/`
+      #      (profile_setup.yaml maps both `ci_fragment` - fragment + sparse:
+      #      [openchat] - and `ci` to the same `path: development/ci` and
+      #      reuses an existing checkout);
+      #   2. the pin-check credential is missing/under-scoped, which shows up
+      #      only much later as a bare `403 / User permission denied` from the
+      #      frozen build;
+      #   3. a pin in the *private* lock that the gate reads -
+      #      `development/ci/openchat/integrations.private.lock.json`, shipped
+      #      by the `ci` checkout and NOT tracked in this repository - is behind
+      #      its upstream main. No branch of open-chat-go can fix that: the bump
+      #      has to land in `msgmate-io/open-chat-go-ci` first, after which the
+      #      next `ci` checkout carries it and this job goes green on an
+      #      unchanged head. Verified for ci#1244: the gate reports
+      #      `private-integration:product_landing_pages` and
+      #      `private-integration:company_workspace` STALE from ci@2578051f and
+      #      FRESH from ci@a9214dbc, with no change in this repository.
+      #
+      # Name each condition here, up front, so the red is self-describing.
+      # Diagnostic only: nothing is skipped and no exit status is swallowed.
+      - name: Pin-gate preflight (ci#1244)
+        env:
+          PIN_CHECK_TOKEN: ${{ secrets.PIN_CHECK_FORGEJO_TOKEN }}
+          AMBIENT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          set -uo pipefail
+          rc=0
+          for path in \
+            development/ci/scripts/ci-flows/check_pin_freshness.py \
+            development/ci/scripts/tests/test_ci_failure_relay.py; do
+            if [ ! -f "$path" ]; then
+              echo "::error::ci#1244: $path is missing - profile-setup (profile: full-ci, repo ci at path development/ci) did not leave a tree carrying scripts/; the pin gate cannot run its own checker"
+              rc=1
+            fi
+          done
+          if [ -z "${PIN_CHECK_TOKEN:-}" ] && [ -z "${AMBIENT_TOKEN:-}" ]; then
+            echo "::error::ci#1244: neither PIN_CHECK_FORGEJO_TOKEN nor BOT_TOKEN is set, so the frozen-workspace check of 'Check the pinned workspace still builds' cannot read a single private pin"
+            rc=1
+          else
+            # ci#1244: the frozen build fetches every private pin itself and
+            # reports a refusal only as a bare `403 / User permission denied`
+            # after several minutes. Probe one pin up front and publish the
+            # exact answer, so a credential-scope red is self-describing.
+            probe_out="$(git ls-remote https://git.msgmate.io/msgmate-io/open-chat-go-ci.git HEAD 2>&1)"
+            probe_rc=$?
+            if [ "$probe_rc" -ne 0 ]; then
+              echo "::warning::ci#1244: the pin-check credential cannot read a private pin (git ls-remote exit $probe_rc): $(printf '%s' "$probe_out" | tail -n 1)"
+            fi
+          fi
+          exit "$rc"
+
       # ci#734: unit-test the CI-failure relay so the quiet-by-default policy
       # (comments/interactions only for consolidation PRs) and the
       # one-comment/one-message behaviour cannot silently regress.
@@ -3814,6 +3918,41 @@ jobs:
           set -euo pipefail
           bash -n development/scripts/tests/test_authoritative_verifier_doc.sh
           bash development/scripts/tests/test_authoritative_verifier_doc.sh
+
+      # ci#1316: the deploy-approval triage section had three load-bearing
+      # falsehoods, and each one sent a triaging agent the wrong way: it claimed
+      # `deploy-trigger.yaml` closes the ticket "once the deploy settles" (it
+      # closes only when every target succeeded, so a red target leaves the
+      # ticket open), it documented the CI dispatch id as run-keyed
+      # `ci-merged-<run_id>-<run_attempt>` (it is SHA-keyed `ci-merged-<sha12>`
+      # since ci#1305), and it told you to find verdicts with `state=closed` -
+      # which hides exactly the failed dispatches it exists to find. Pin the
+      # section against the workflow's own id derivation.
+      - name: Deploy-approval triage doc self-test (ci#1316)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_deploy_approval_triage_doc.sh
+          bash development/scripts/tests/test_deploy_approval_triage_doc.sh
+      # ci#1223: the coverage note is the deliverable, not the run's exit code.
+      # Pin it hermetically (no Go toolchain, no network) so a later edit cannot
+      # drop the verifier's name or the touched-but-unverified package list.
+      - name: PR CI core-only coverage note unit tests (ci#1223)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_pr_ci_go_coverage_note.sh
+          bash development/scripts/tests/test_pr_ci_go_coverage_note.sh
+      # ci#1232: a mergeable, linked PR was closed silently 9 minutes after it was
+      # opened (empty `state_reason`, zero comments), so the closer bypassed the
+      # typed `github_pr_edit` tool whose close path is guarded. The typed tool now
+      # also posts a machine-readable receipt comment, and this static guard fails
+      # the PR pipeline as soon as a raw pull-request close write appears in the
+      # workflow/script surface outside the allow-listed typed-tool guard path (it
+      # detects both the JSON-body and the CLI-closer forms; see the script).
+      - name: PR close guard (ci#1232)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_pr_close_guard.sh
+          bash development/scripts/tests/test_pr_close_guard.sh
 
       # ci#1248: the private suite handshake must be idempotent per head. A
       # label-event re-run (or any second event for the same commit) must never
@@ -3964,6 +4103,22 @@ jobs:
         run: |
           set -euo pipefail
           bash development/scripts/tests/test_chat_perf_dod_harness.sh
+
+      # ci#1365: nothing failed when prompt caching silently stopped working, so
+      # the private sandbox test `msgmate_coder_prompt_cache` runs one small coder
+      # task twice and asserts cached_tokens/prompt_tokens on the second run.
+      # Two real model runs are needed for the gate itself, so pin only its
+      # decision logic here with recorded reply fixtures: warm passes, cold fails,
+      # a *mutated prefix* fails while naming the cause and showing the diff, an
+      # unchanged prefix is never blamed, an unusable threshold warns instead of
+      # disabling the gate, and the observed ratio is published in the report.
+      - name: Prompt cache gate unit tests
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/prompt_cache_gate.sh
+          bash -n development/scripts/tests/test_prompt_cache_gate.sh
+          bash -n development/sandbox_tests/msgmate_coder_prompt_cache/verify.sh
+          bash development/scripts/tests/test_prompt_cache_gate.sh
 
       # ci#1322: E2E shard 3/4 of consolidation run r112 (open-chat-go#85) died
       # in stack bring-up - "failed to bind host port 0.0.0.0:6380 for TCP: port
@@ -4342,6 +4497,7 @@ jobs:
               --arg sourcePrNumber "${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}" \
               --arg prSlug "${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_slug }}" \
               --arg uniqueSuffix "${{ needs.run-pr-ci-tests-and-deployments.outputs.unique_suffix }}" \
+              --arg previewVariants "${{ needs.run-pr-ci-tests-and-deployments.outputs.preview_variants }}" \
               --arg botUser "$DEPLOY_BOT_USER" \
               --arg dispatchRunId "$DISPATCH_RUN_ID" \
               '{
@@ -4351,6 +4507,7 @@ jobs:
                   PR_NUMBER: $sourcePrNumber,
                   PR_SLUG: $prSlug,
                   UNIQUE_SUFFIX: $uniqueSuffix,
+                  PREVIEW_VARIANTS: (if $previewVariants == "" then "core" else $previewVariants end),
                   TARGET_REF: $targetRef,
                   BUILT_IMAGE_URL: $imageUrl,
                   SOURCE_REPOSITORY: $sourceRepository,
@@ -5070,7 +5227,7 @@ jobs:
         env:
           OPEN_CHAT_HOST: http://127.0.0.1:1984
           OPEN_CHAT_USERNAME: admin
-          OPEN_CHAT_PASSWORD: password
+          OPEN_CHAT_PASSWORD: AdminPass1!
           AI_API_HOST: ${{ env.AI_API_HOST }}
           AI_API_KEY: ${{ env.AI_API_KEY }}
           OPENROUTER_API_HOST: ${{ env.AI_API_HOST }}
@@ -5178,6 +5335,23 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+      - name: Compose the preview deploy step
+        if: steps.guard.outputs.should_run == 'true'
+        env:
+          CORE_URL: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url }}
+          FULL_URL: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url_full }}
+          VARIANTS: ${{ needs.run-pr-ci-tests-and-deployments.outputs.preview_variants }}
+        run: |
+          set -euo pipefail
+          line='- [x] `(3) deploy`'
+          case ",${VARIANTS:-core}," in
+            *,core,*) [ -n "${CORE_URL:-}" ] && line="$line [\`core=${CORE_URL}\`](${CORE_URL})" ;;
+          esac
+          case ",${VARIANTS:-core}," in
+            *,full,*) [ -n "${FULL_URL:-}" ] && line="$line [\`full=${FULL_URL}\`](${FULL_URL})" ;;
+          esac
+          printf 'DEPLOY_STEP_MARKDOWN=%s\n' "$line" >> "$GITHUB_ENV"
+
       - name: Update progress comment after approved dispatch
         if: steps.guard.outputs.should_run == 'true'
         env:
@@ -5191,7 +5365,7 @@ jobs:
           set -euo pipefail
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.image_url != '' && format('- [x] `(2) build` `image={0}`', needs.run-pr-ci-tests-and-deployments.outputs.image_url) || '- [ ] ~~`(2) build` `skipped`~~' }}'
-          TPL_STEP_DEPLOY='- [x] `(3) deploy` [`url=${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url }}`](${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url }})'
+          TPL_STEP_DEPLOY: ${{ env.DEPLOY_STEP_MARKDOWN }}
           TPL_STEP_TEST='${{ (needs.run-pr-ci-go-tests.result != 'skipped' || needs.run-pr-ci-ai-mock-tests.outputs.ai_mock_status != 'skipped') && format('- [x] `(4) test` `go={3}` `ai-mock={4}` `ai-real={5}`', needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url, github.run_id, needs.run-pr-ci-tests-and-deployments.outputs.pr_number, needs.run-pr-ci-go-tests.result == 'success' && 'passed' || (needs.run-pr-ci-go-tests.result == 'skipped' && 'skipped' || 'failed'), needs.run-pr-ci-ai-mock-tests.outputs.ai_mock_status, 'running') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && '- [x] `(5) release build` `dispatched`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
           TPL_STEP_ANDROID_RELEASE='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_release_android != '' && format('- [x] `(6) android release` [`dispatched`]({0})', needs.run-pr-ci-tests-and-deployments.outputs.android_release_run_url) || '- [ ] ~~`(6) android release` `skipped`~~' }}'
@@ -5779,11 +5953,19 @@ jobs:
             echo "Not a dev merge; skipping the dev -> main promotion PR."
             exit 0
           fi
-          # ci#1067 follow-up: a nested `${{ ... }}` template inside a
+          # ci#1067 follow-up: a nested expression template inside a
           # `${VAR:-fallback}` expansion is ambiguous - bash can close the
           # parameter expansion at the template's brace, which appends the
           # tail of the fallback to a *set* GITHUB_API_URL (`.../api/v1}`) and
           # breaks every request. Resolve the override first, then fall back.
+          # ci#1367: this comment used to spell the template out literally with
+          # a dotted placeholder. Forgejo's expression lexer scans a `run:` body
+          # for a literal template marker and then parses what follows as an
+          # expression; `...` lexes as a variable access starting with a dot and
+          # the run-step fails with "unexpected token '.'", which makes the whole
+          # job "not usable" (the promotion jobs failed at Set up job after ~1s
+          # and the dev -> main hop stayed dead). Never write a dotted literal
+          # template marker inside a run body again.
           api="${GITHUB_API_URL:-}"
           [ -n "$api" ] || api="${{ github.server_url }}/api/v1"
           compare_json="$(curl -fsSL \
@@ -6034,11 +6216,19 @@ jobs:
             echo "Not a dev merge; skipping the divergence guard."
             exit 0
           fi
-          # ci#1067 follow-up: a nested `${{ ... }}` template inside a
+          # ci#1067 follow-up: a nested expression template inside a
           # `${VAR:-fallback}` expansion is ambiguous - bash can close the
           # parameter expansion at the template's brace, which appends the
           # tail of the fallback to a *set* GITHUB_API_URL (`.../api/v1}`) and
           # breaks every request. Resolve the override first, then fall back.
+          # ci#1367: this comment used to spell the template out literally with
+          # a dotted placeholder. Forgejo's expression lexer scans a `run:` body
+          # for a literal template marker and then parses what follows as an
+          # expression; `...` lexes as a variable access starting with a dot and
+          # the run-step fails with "unexpected token '.'", which makes the whole
+          # job "not usable" (the promotion jobs failed at Set up job after ~1s
+          # and the dev -> main hop stayed dead). Never write a dotted literal
+          # template marker inside a run body again.
           api="${GITHUB_API_URL:-}"
           [ -n "$api" ] || api="${{ github.server_url }}/api/v1"
           auth=(-H "Authorization: Bearer ${PR_TOKEN}"
