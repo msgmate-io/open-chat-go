@@ -81,6 +81,15 @@ section honest - it fails if the doc stops naming the private full-profile suite
 as the verifier, or if the `run-pr-ci-go-tests` job stops being the core-only job
 described here.
 
+The run itself says so too. `run-pr-ci-go-tests` measures the packages it could
+not load (`go list -e`: everything flagged `Error`/`Incomplete`) and pipes them
+through `development/scripts/pr-ci-go-coverage-note.sh`, which emits a
+`::warning` annotation and a `GITHUB_STEP_SUMMARY` block naming the private
+full-profile suite as the authoritative verifier and listing every
+touched-but-unverified `backend/<pkg>`. An empty list prints nothing - full
+coverage needs no note. `development/scripts/tests/test_pr_ci_go_coverage_note.sh`
+pins that behaviour and the job wiring, hermetically.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
@@ -348,6 +357,19 @@ python3 -m venv .venv
   providing package ...`; integration module CI reports it as a metadata defect
   of the private repository via `development/scripts/integration_module_go_sum_guard.sh`
   (ci#1317).
+  A materialized integration can therefore ship a `go.mod` that only resolves
+  *because* of the workspace (a private `require` with no sibling `replace` and
+  no `go.sum` entry, ci#1317). The workspace build hides it; the first
+  standalone `GOWORK=off` build of that module fails with
+  `missing go.sum entry for module providing package ...`, which blames the
+  consuming checkout instead of the integration repository. `./full_build.sh`
+  and `development/scripts/integration_module_ci.sh` run
+  [`integration_module_metadata_guard.sh`](development/scripts/integration_module_metadata_guard.sh)
+  right after materialization: it appends the missing sibling `replace` to the
+  generated checkout (idempotent, gitignored, opt out with
+  `OPENCHAT_INTEGRATION_METADATA_REPAIR=0`) and names any module that still
+  does not resolve. Fix such a module upstream by adding the `replace` and
+  regenerating its `go.sum` `require`.
 - `docker compose up` runs an `integration-sync` init service that performs
   `prepare` before the backend starts.
 - Private checkouts need credentials. The manager can discover host git
@@ -616,40 +638,36 @@ Diagnostics checklist for a recurrence:
 
 ## Deploy-approval dispatch tickets (`[Deploy approval] ...`)
 
-An issue titled `[Deploy approval] <trigger> <repo>@<ref>` (e.g. ci#1316) is the
-audit record of one deploy dispatch, filed by `deploy-trigger.yaml` in the
-private CI repository - not a code task. That workflow files the issue,
-dispatches `test-api-deploy.yaml` for every target, and posts the verdict
-itself. Do not open a speculative code PR for one; triage it with the points
-below.
+An issue titled `[Deploy approval] <trigger> <repo>@<ref>` (e.g. ci#1316) is a
+record of a deploy dispatch in the CI repository, not a code task:
+`deploy-trigger.yaml` files it, dispatches `test-api-deploy.yaml` for the target
+profile and then closes the issue itself **only when every target deployed**.
+A failed target leaves the issue **open** with a `failed` verdict comment, so an
+open approval ticket is the record of a red deploy, not of a missing close.
+Do not open a speculative code PR for one; triage it with the points below.
 
-- Verdict comment: `Deploy trigger <trigger> finished: **deployed**` plus one
-  `- <target>: success (run <n>)` line per target, then a close - but **only**
-  when every target succeeded. A failed dispatch is deliberately left open, so
-  a red `[Deploy approval]` issue is not evidence about the target's current
-  state: check the newest sibling for the same `<trigger>` first, and settle a
-  group of them (one verdict comment plus the closes) instead of filing one PR
-  per issue.
-- The linked `Trigger run` is `deploy-trigger.yaml`; it is red exactly when a
-  target run it dispatched did not reach `success` inside its wait window: the
-  trigger run only relays, the failing step lives in the inner
-  `test-api-deploy.yaml` run (`Deploy Staging`). ci#1316 is that shape - trigger
-  run 13019 is red because its inner run 13020 failed, and the retry's inner run
-  13025 failed again.
-- The body marker `<!-- open-chat-deploy-approval dispatch:<id> -->` carries the
-  `DISPATCH_RUN_ID` input verbatim rather than an id the trigger picks:
-  workflows that hand off a deploy pass `<run_id>-<run_attempt>`,
-  `merged-<run_id>-<run_attempt>` or `ci-merged-<run_id>-<run_attempt>`, while a
-  hand-run `workflow_dispatch` passes whatever was typed in (ci#1316:
-  `manual-company-workspace`, ci#1317: `retry-company-workspace`). An
-  unrecognised id therefore means "dispatched by hand", nothing more - it is not
-  a broken correlation: the trigger waits on the derived `<id>-<deployment>` (or
-  a run-title suffix), so a hand-typed id still resolves, relays the failure and
-  comments normally.
-- The per-dispatch verdict is readable without run logs: the approval issue is
-  closed with a comment `Deploy trigger \`ci\` finished: **deployed**` plus
-  `- <target>: success (run <n>)`. List them with
-  `curl -G .../issues --data-urlencode state=closed --data-urlencode q="Deploy approval"`.
+- The body starts with `<!-- open-chat-deploy-approval dispatch:<id> -->`, and
+  `<id>` tells you who dispatched: `<run_id>-<run_attempt>` (PR preview),
+  `merged-<run_id>-<run_attempt>` (deploy after a merge to `main`),
+  `ci-merged-<sha12>` (CI deploy after a push to `main`; keyed on the deployed
+  commit so both merge arms converge on one ticket, ci#1305), or
+  `manual-...`/`retry-...` for a hand-typed `workflow_dispatch` (ci#1316:
+  `manual-company-workspace`). The trigger appends `-<deployment>` to the id it
+  hands to the per-target deploy run, so the tickets read
+  `ci-merged-<sha12>-msgmate-io-ci` etc. The id decides only whether the
+  *dispatching* run can find its own trigger run afterwards (its waiter matches
+  `inputs.DISPATCH_RUN_ID` exactly; a mismatch ends as "No deploy trigger run
+  ... appeared"). It does **not** decide the ticket's state - that is the deploy
+  result alone, per the bullet above, and a manual dispatch simply has no waiter
+  to correlate with. A red manual dispatch followed by a green automated
+  dispatch of the same target means the target recovered: report that on the
+  ticket and leave closing it to the assignee.
+- The per-dispatch verdict is readable without run logs: the trigger always
+  comments `Deploy trigger \`ci\` finished: **deployed**` or
+  `... finished: **failed**`, plus one `- <target>: success|failure (run <n>)`
+  line per target. Query for **both** states - a failed verdict keeps the issue
+  open, so a `state=closed` search silently hides exactly the red dispatches:
+  `curl -G .../issues --data-urlencode state=all --data-urlencode q="Deploy approval"`.
   That run number is the authoritative "did this target deploy" answer.
 - `TARGET_REF` may be a branch name (`main`) or a commit SHA; both resolve via
   `/git/commits/{ref}`. Forgejo 404s the GitHub-shaped `/commits/{sha}` path.

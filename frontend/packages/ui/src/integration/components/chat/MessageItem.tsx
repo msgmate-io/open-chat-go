@@ -555,12 +555,45 @@ function ToolCallCard({
   );
 }
 
+// useStickToBottom keeps a capped, scrollable block pinned to its newest line
+// while it streams, without fighting a reader who scrolled up: the block only
+// auto-scrolls while the scroll position is near the bottom. A reasoning block
+// that grows without a cap pushes the rest of the turn (the tool calls it
+// describes) out of view, and a plain `overflow-auto` leaves the active line
+// below the fold while it streams.
+function useStickToBottom(streaming: boolean) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const stick = useRef(true);
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const onScroll = () => {
+      const distanceFromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
+      stick.current = distanceFromBottom < 24;
+    };
+    element.addEventListener("scroll", onScroll, { passive: true });
+    return () => element.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    if (!streaming) return;
+    if (!stick.current) return;
+    element.scrollTop = element.scrollHeight;
+  });
+
+  return ref;
+}
+
 // TurnThoughtBlockView renders one reasoning block the agent produced, in place
 // in the ordered turn sequence (ci#569), so the user can follow what the agent
 // was thinking between its tool calls. A block that is still being produced keeps
-// a pulsing marker.
+// a pulsing marker and stays scrolled to its newest line inside a capped panel.
 function TurnThoughtBlockView({ text, durationMs, streaming }: TurnThoughtBlock) {
   const duration = durationMs !== undefined ? formatToolDuration(durationMs) : "";
+  const thoughtRef = useStickToBottom(streaming);
   return (
     <div
       data-testid="turn-thought"
@@ -577,7 +610,11 @@ function TurnThoughtBlockView({ text, durationMs, streaming }: TurnThoughtBlock)
         <span>{streaming ? "Thinking" : "Thought"}</span>
         {duration ? <span className="normal-case tabular-nums tracking-normal">{duration}</span> : null}
       </div>
-      <div className="scrollbar-hidden max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs leading-5 text-muted-foreground">
+      <div
+        ref={thoughtRef}
+        data-testid="turn-thought-body"
+        className="scrollbar-hidden max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs leading-5 text-muted-foreground"
+      >
         {text}
       </div>
     </div>
@@ -700,6 +737,13 @@ function TurnSequence({
     [blocks],
   );
 
+  // A long turn can produce dozens of reasoning and tool-call blocks. Left
+  // uncapped the sequence grows without bound, squeezes the rest of the
+  // transcript out of view and makes the live step impossible to follow. Cap
+  // the panel and keep it pinned to its newest line while the turn streams;
+  // a finished turn starts at the top so it reads as history.
+  const sequenceRef = useStickToBottom(!terminal);
+
   if (blocks.length === 0) {
     return null;
   }
@@ -708,7 +752,11 @@ function TurnSequence({
     <Collapsible defaultOpen={defaultOpen} id={`turn-sequence-${messageUUID}`}>
       <CollapsibleTrigger className="flex items-center gap-2 hover:opacity-80">{header}</CollapsibleTrigger>
       <CollapsibleContent className="CollapsibleContent transition-all duration-300">
-        <div className="space-y-2" data-testid="turn-sequence">
+        <div
+          ref={sequenceRef}
+          className="scrollbar-hidden max-h-[28rem] space-y-2 overflow-y-auto pr-1"
+          data-testid="turn-sequence"
+        >
           {orderedBlocks.map((block, blockIndex) =>
             block.kind === "tool_call" ? (
               <ToolCallCard

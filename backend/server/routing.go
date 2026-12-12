@@ -571,6 +571,8 @@ func BackendRouting(
 	v1PrivateApis.HandleFunc("GET /integrations/"+apiintegrations.ProductLandingPageIntegrationID+"/pages", integrationsHandler.ListProductLandingPageConfigs)
 	v1PrivateApis.HandleFunc("GET /integrations/"+apiintegrations.ProductLandingPageIntegrationID+"/pages/{page_slug}", integrationsHandler.GetProductLandingPageConfig)
 	v1PrivateApis.HandleFunc("PUT /admin/integrations/"+apiintegrations.ProductLandingPageIntegrationID+"/pages/{page_slug}", integrationsHandler.UpdateProductLandingPageConfig)
+	v1PrivateApis.HandleFunc("GET /integrations/"+apiintegrations.ProductLandingPageIntegrationID+"/variants", integrationsHandler.ListProductLandingPageVariants)
+	v1PrivateApis.HandleFunc("POST /admin/integrations/"+apiintegrations.ProductLandingPageIntegrationID+"/variants/{name}/activate", integrationsHandler.ActivateProductLandingPageVariant)
 	v1PrivateApis.HandleFunc("GET /admin/integrations/access/users", integrationsHandler.ListAccessUsers)
 	v1PrivateApis.HandleFunc("GET /admin/integrations/access/{user_uuid}", integrationsHandler.GetAccessByUser)
 	v1PrivateApis.HandleFunc("POST /admin/integrations/access/{user_uuid}/{integration_name}", integrationsHandler.GrantAccess)
@@ -706,6 +708,9 @@ func BackendRouting(
 		mux.Handle("GET /interaction/{chat_share_uuid}/badge.svg", badgeHandler)
 
 		mux.Handle("/api/v1/", http.StripPrefix("/api/v1", commonMiddlewares(Logging(AuthMiddleware(v1PrivateApis)))))
+		// Public landing-variant metadata: the landing pages are public, so an
+		// anonymous visitor must render the variant operators switched to.
+		mux.HandleFunc("GET /public/landing-variant", apiintegrations.PublicProductLandingVariant(DB))
 	} else {
 		mux.Handle("/admin/asynq/ui", commonMiddlewares(AuthMiddleware(http.HandlerFunc(admin.AsynqUIHandler(asynqUIHandler)))))
 		mux.Handle("/admin/asynq/ui/", commonMiddlewares(AuthMiddleware(http.HandlerFunc(admin.AsynqUIHandler(asynqUIHandler)))))
