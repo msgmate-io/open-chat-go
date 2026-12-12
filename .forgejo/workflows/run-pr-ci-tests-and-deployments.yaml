@@ -3768,7 +3768,7 @@ jobs:
             development/ci/scripts/ci-flows/check_pin_freshness.py \
             development/ci/scripts/tests/test_ci_failure_relay.py; do
             if [ ! -f "$path" ]; then
-              echo "::error::ci#1244: $path is missing - profile-setup (profile: full-ci, repo ci at path development/ci) left a fragment-only tree with no scripts/; the pin gate cannot run its own checker"
+              echo "::error::ci#1244: $path is missing - profile-setup (profile: full-ci, repo ci at path development/ci) did not leave a tree carrying scripts/; the pin gate cannot run its own checker"
               rc=1
             fi
           done
