@@ -145,6 +145,18 @@ func PlanSearch(action, query, explicit, derived string) (SearchPlan, error) {
 		plan.Repo, plan.RepoFrom = validated, RepoSourceWorkspace
 	}
 
+	// A `repo:` qualifier the caller wrote must never be silently overruled by
+	// the `repo` argument, in either direction: gh searches the *qualifier* and
+	// would return another repository's rows while the payload echoed the flag's
+	// repo (ci#1220 evidence 2). Contradiction is an error, never a substitution.
+	if found := repoQualifierRepo(trimmed); found != "" && plan.Repo != "" && plan.RepoFrom != RepoSourceQuery {
+		if !sameRepo(found, plan.Repo) {
+			return SearchPlan{}, fmt.Errorf("query scopes the search to %q but repo is %q: they contradict each other, so drop one; a query qualifier is never replaced by the repo argument (ci#1220)", found, plan.Repo)
+		}
+		// Same repository given twice: keep the query as written.
+		plan.Repo, plan.RepoFrom = found, RepoSourceQuery
+	}
+
 	if plan.Repo != "" && !plan.QueryCarriesScope && plan.RepoFrom != RepoSourceQuery {
 		plan.Query = trimmed + " repo:" + plan.Repo
 		plan.InjectedRepoQualifier = true
@@ -257,6 +269,25 @@ func IssueSearchPayload(plan SearchPlan, issues []interface{}, truncated bool) m
 		"count":               len(issues),
 		"truncated":           truncated,
 	}
+}
+
+// sameRepo reports whether two "owner/name" references name the same repository,
+// tolerating a `.git` suffix and the `github.com/` prefix a URL-shaped qualifier
+// may carry.
+func sameRepo(a, b string) bool {
+	left, err := ValidateRepo(strings.TrimPrefix(normalizeRepoRef(a), "github.com/"))
+	if err != nil {
+		return false
+	}
+	right, err := ValidateRepo(strings.TrimPrefix(normalizeRepoRef(b), "github.com/"))
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(left, right)
+}
+
+func normalizeRepoRef(repo string) string {
+	return strings.TrimSuffix(strings.TrimSpace(repo), "/")
 }
 
 // repoQualifierRepo extracts the value of the first `repo:` qualifier in a query
