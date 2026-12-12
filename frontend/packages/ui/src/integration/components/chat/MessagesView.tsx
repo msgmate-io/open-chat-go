@@ -5,6 +5,7 @@ import { CollapseIndicator } from "../CollapseIndicator";
 import { usePartialMessageStore } from "./PartialMessages";
 import { useAddPartialMessage, usePartialMessage, useRemovePartialMessage } from "./PartialMessages.selectors";
 import { createScrollPin } from "./scrollPin";
+import { shouldApplyStreamingSnapshot, streamingSnapshotPayload } from "./streamingHydration";
 import { useSidePanelCollapse } from "./ChatBase";
 import { BotDisplay, Button, DropdownMenuItem, MessageInputWithFiles, Text, TextTypes } from "@open-chat-go/ui";
 import { InteractionChatInfo } from "./InteractionChatInfo";
@@ -163,14 +164,15 @@ export function MessagesScroll({
             const snapshot = await res.json();
             if (!snapshot?.session_id) return;
             const existing = usePartialMessageStore.getState().partialMessages[chatUUID];
-            if (existing) return;
+            // ci#1272: apply a snapshot exactly once. A bubble that already
+            // covers this session at this `seq` is left alone (re-applying it is
+            // what duplicated the in-flight text), a new session or a higher
+            // `seq` replaces the bubble, and a stale snapshot is dropped.
+            if (!shouldApplyStreamingSnapshot(existing, snapshot)) return;
+            const payload = streamingSnapshotPayload(snapshot);
             addPartialMessage(chatUUID, {
-                text: snapshot.text || "",
-                thoughts: snapshot.reasoning || [],
+                ...payload,
                 meta_data: { partial_phase: "responding" },
-                tool_calls: snapshot.tool_calls || [],
-                seq: snapshot.seq || 0,
-                session_id: snapshot.session_id,
             }, snapshot.session_id);
         } catch {
             // Hydration is best-effort only.
