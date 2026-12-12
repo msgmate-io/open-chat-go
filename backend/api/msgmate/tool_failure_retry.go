@@ -195,6 +195,69 @@ func isSandboxRegistryConflict(err error) bool {
 	return false
 }
 
+// sandboxEndpointUnresolvableMarkers are the lower-cased fragments of a
+// *name-resolution* failure while waiting for a freshly provisioned per-chat
+// sandbox, e.g.
+//
+//	temporary sandbox "coder-<chat>" not reachable: ssh at
+//	dev-sandbox-coder-<chat>.open-chat-sandboxes.svc.cluster.local:22 not
+//	reachable after 2m30s: dial tcp: lookup
+//	dev-sandbox-coder-<chat>.open-chat-sandboxes.svc.cluster.local on <dns>:53:
+//	no such host
+//
+// ci#1234: the operative read is `no such host` — the name was never
+// registered, so the sandbox's Service (or its Endpoints) does not exist. A slow
+// SSH daemon cannot produce it, and neither can a connection blip: the failure is
+// deterministic for that sandbox, so waiting and re-issuing the identical call
+// re-enters the same absent record. Because "not reachable" is also a transient
+// marker, this class used to be swallowed by the retry loop, retried as an
+// environmental blip, and finally reported to the model as "not your fault, retry
+// after a short wait" — which is how a missing Service degraded into an
+// unattributed "paused after N tool calls" instead of naming the provisioner.
+var sandboxEndpointUnresolvableMarkers = []string{
+	"no such host",
+	"sandbox_endpoint_unresolvable",
+}
+
+// isSandboxEndpointUnresolvable reports whether a tool error is the
+// sandbox-endpoint name-resolution failure described by
+// sandboxEndpointUnresolvableMarkers. A nil error never matches.
+func isSandboxEndpointUnresolvable(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, marker := range sandboxEndpointUnresolvableMarkers {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// buildSandboxEndpointUnresolvableToolErrorPlaceholder builds the model-facing
+// result of a provisioning call that failed because the sandbox host name did
+// not resolve (ci#1234). The verbatim provisioning error is carried through — it
+// is what makes the failure attributable — and the class is stated explicitly so
+// the model does not spend the turn re-issuing a call whose Service does not
+// exist.
+func buildSandboxEndpointUnresolvableToolErrorPlaceholder(toolName string, runErr error) string {
+	reason := "unknown name-resolution failure"
+	if runErr != nil {
+		reason = runErr.Error()
+	}
+	return fmt.Sprintf(
+		"Tool %s failed while provisioning a coding sandbox: its host name does not resolve (%s). "+
+			"The sandbox's Kubernetes Service/DNS record was never created, so this is a provisioner/cluster "+
+			"fault, not a slow sandbox and not a transient blip: it was not retried and it does NOT count "+
+			"against your failed-tool budget. Report it as the blocker in your reply (sandbox_endpoint_unresolvable) "+
+			"instead of repeating the call; if the task can be done without a sandbox, continue there, and "+
+			"otherwise stop and say that the sandbox Service needs operator attention.",
+		toolName,
+		reason,
+	)
+}
+
 // buildSandboxRegistryConflictToolErrorPlaceholder builds the model-facing
 // result of a provisioning call that failed on a deterministic sandbox-registry
 // constraint violation (ci#739) and was therefore *not* retried. The bare error
@@ -372,6 +435,12 @@ func isTransientToolFailure(err error) bool {
 		return false
 	}
 	if isSandboxWorkspaceMarkerFailure(err) {
+		return false
+	}
+	// ci#1234: a name that does not resolve is deterministic for that sandbox
+	// (the Service was never created), and "not reachable" below would otherwise
+	// classify it as a retryable blip and hide the provisioning failure.
+	if isSandboxEndpointUnresolvable(err) {
 		return false
 	}
 	msg := strings.ToLower(err.Error())

@@ -26,6 +26,11 @@ on:
       # `replace` target as the depth problem it is.
       - development/scripts/integration_module_path_guard.sh
       - development/scripts/tests/test_integration_module_path_guard.sh
+      # ci#1317: the standalone-resolution guard that restates a
+      # `missing go.sum entry` failure as the private repository's missing
+      # module metadata (bare go.mod, no interface `replace`, no go.sum).
+      - development/scripts/integration_module_go_sum_guard.sh
+      - development/scripts/tests/test_integration_module_go_sum_guard.sh
       - development/scripts/check_integration_decoupling.py
       - development/scripts/tests/test_integration_decoupling.sh
       - development/scripts/tests/test_integration_module_ci_defaults.sh
@@ -101,6 +106,10 @@ jobs:
           # ci#1075: the structure-preserving workspace-path resolver (+ its test).
           bash -n development/scripts/integration_workspace_path.sh
           bash -n development/scripts/tests/test_integration_workspace_path.sh
+          # ci#1317: the standalone-resolution (go.sum/replace) guard + its test.
+          bash -n development/scripts/integration_module_path_guard.sh
+          bash -n development/scripts/integration_module_go_sum_guard.sh
+          bash -n development/scripts/tests/test_integration_module_go_sum_guard.sh
 
       - name: shellcheck
         run: |
@@ -113,6 +122,9 @@ jobs:
           shellcheck development/scripts/integration_module_ci.sh
           shellcheck development/scripts/integration_workspace_path.sh
           shellcheck development/scripts/tests/test_integration_workspace_path.sh
+          shellcheck development/scripts/integration_module_path_guard.sh
+          shellcheck development/scripts/integration_module_go_sum_guard.sh
+          shellcheck development/scripts/tests/test_integration_module_go_sum_guard.sh
 
       - name: workflow yaml parses
         run: |
@@ -162,6 +174,16 @@ jobs:
       # toolchain, no materialization).
       - name: module layout guard self-test (ci#1075)
         run: bash development/scripts/tests/test_integration_module_path_guard.sh
+
+      # ci#1317: `missing go.sum entry for module providing package ...` inside
+      # a materialized integration is a metadata defect of the *private*
+      # repository, not of this checkout: the module ships a bare go.mod with a
+      # `require` on the interface but no sibling `replace` and no go.sum entry,
+      # so it only resolves while backend/go.work is in effect. The guard names
+      # the repository and the fix; pinned hermetically (no Go toolchain, no
+      # network, no materialization).
+      - name: integration module metadata guard self-test (ci#1317)
+        run: bash development/scripts/tests/test_integration_module_go_sum_guard.sh
 
       # ci#423 step 4: the dependency-surface delta (baseline) reporting decides
       # whether an integration regressed, so its outcomes are pinned

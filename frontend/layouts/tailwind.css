@@ -175,3 +175,113 @@ html[data-openchat-runtime="mobile"] .landing-marketing-tail {
     transform: none !important;
   }
 }
+
+/* --- marketing animation primitives (ci#1314) ------------------------------ */
+@keyframes marketing-fade-up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes marketing-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes marketing-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+@keyframes marketing-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.marketing-fade-up { animation: marketing-fade-up 0.7s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.marketing-fade-in { animation: marketing-fade-in 0.6s ease-out both; }
+.marketing-float { animation: marketing-float 6s ease-in-out infinite; }
+.marketing-marquee { animation: marketing-marquee 28s linear infinite; }
+.marketing-lift { transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease; will-change: transform; }
+.marketing-lift:hover { transform: translateY(-4px); }
+.marketing-stagger > * { animation: marketing-fade-up 0.7s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.marketing-stagger > *:nth-child(1) { animation-delay: 0ms; }
+.marketing-stagger > *:nth-child(2) { animation-delay: 70ms; }
+.marketing-stagger > *:nth-child(3) { animation-delay: 140ms; }
+.marketing-stagger > *:nth-child(4) { animation-delay: 210ms; }
+.marketing-stagger > *:nth-child(5) { animation-delay: 280ms; }
+.marketing-stagger > *:nth-child(6) { animation-delay: 350ms; }
+@media (prefers-reduced-motion: reduce) {
+  .marketing-fade-up, .marketing-fade-in, .marketing-float, .marketing-marquee, .marketing-stagger > * { animation: none !important; }
+  .marketing-lift, .marketing-lift:hover { transition: none; transform: none; }
+}
+
+/* --- marketing surfaces, nav chrome + hover polish (ci#1314) ---------------- */
+.marketing-surface { background: linear-gradient(160deg, rgba(28, 27, 34, 0.92), rgba(17, 17, 21, 0.96)); border: 1px solid rgba(255, 255, 255, 0.08); }
+.marketing-card { background: linear-gradient(160deg, rgba(32, 31, 40, 0.9), rgba(18, 18, 23, 0.95)); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 1rem; }
+.marketing-card:hover { border-color: rgba(255, 255, 255, 0.16); }
+.marketing-pill { display: inline-flex; align-items: center; gap: 0.4rem; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.12); padding: 0.25rem 0.7rem; font-size: 0.75rem; line-height: 1.4; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.85; }
+.marketing-gradient-text { background-image: linear-gradient(92deg, #f5f3ff 12%, #c4b5fd 48%, #67e8f9 88%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.marketing-header { position: sticky; top: 0; z-index: 40; backdrop-filter: blur(14px); background: rgba(12, 12, 16, 0.72); border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.marketing-footer { border-top: 1px solid rgba(255, 255, 255, 0.07); background: rgba(12, 12, 16, 0.6); }
+.marketing-stagger-1 { animation-delay: 70ms; }
+.marketing-stagger-2 { animation-delay: 140ms; }
+.marketing-stagger-3 { animation-delay: 210ms; }
+.marketing-stagger-4 { animation-delay: 280ms; }
+.marketing-signup, .marketing-login { display: inline-flex; align-items: center; gap: 0.4rem; }
+
+/* ------------------------------------------------------------------
+ * Marketing section primitives (landing-pages integration, ci#1314)
+ * Consumed by open-chat-go-product-landing-pages components.
+ * ------------------------------------------------------------------ */
+@layer utilities {
+  .landing-value-props,
+  .landing-capabilities,
+  .landing-how-it-works,
+  .landing-security,
+  .landing-deployment,
+  .landing-compare-teaser,
+  .landing-audiences,
+  .landing-explore,
+  .landing-faq,
+  .landing-cta {
+    scroll-margin-top: 6rem;
+    padding-inline: 1rem;
+    padding-block: 3.5rem;
+  }
+
+  @media (min-width: 768px) {
+    .landing-value-props,
+    .landing-capabilities,
+    .landing-how-it-works,
+    .landing-security,
+    .landing-deployment,
+    .landing-compare-teaser,
+    .landing-audiences,
+    .landing-explore,
+    .landing-faq,
+    .landing-cta {
+      padding-block: 5rem;
+      padding-inline: 1.5rem;
+    }
+  }
+
+  .landing-cta {
+    border-radius: 1.5rem;
+    border: 1px solid var(--oc-border, rgba(148, 163, 184, 0.25));
+    background:
+      radial-gradient(120% 120% at 0% 0%, rgba(56, 189, 248, 0.12), transparent 55%),
+      radial-gradient(120% 120% at 100% 0%, rgba(168, 85, 247, 0.12), transparent 55%);
+  }
+
+  .landing-float {
+    animation: landing-float 7s ease-in-out infinite;
+    will-change: transform;
+  }
+}
+
+@keyframes landing-float {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -10px, 0); }
+}
+
+/* Extra stagger steps (1–4 are defined with the other marketing primitives above). */
+.marketing-stagger-5 { animation-delay: 300ms; }
+.marketing-stagger-6 { animation-delay: 360ms; }
+.marketing-stagger-7 { animation-delay: 420ms; }
+.marketing-stagger-8 { animation-delay: 480ms; }
+.marketing-stagger-9 { animation-delay: 540ms; }
+.marketing-stagger-10 { animation-delay: 600ms; }
+.marketing-stagger-11 { animation-delay: 660ms; }
+.marketing-stagger-12 { animation-delay: 720ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-float,
+  [class*="marketing-stagger-"] {
+    animation: none !important;
+    transition: none !important;
+  }
+}

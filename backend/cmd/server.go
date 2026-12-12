@@ -427,6 +427,21 @@ func findAdminBootstrapUser(specs []string) (*userBootstrapConfig, error) {
 	return nil, nil
 }
 
+// advertisedHost returns the host to publish in the backend's own base URL.
+//
+// ci#1234: an empty --host (HOST) is a valid *bind* address (all interfaces), but
+// using it as an advertised host produces "http://:<port>" — a URL with no
+// authority, which no client can dial. In-pod callers (the queue worker, the
+// integration tool bridge) must reach this backend over loopback, so an empty
+// bind address advertises 127.0.0.1 — the same value
+// workqueue.DefaultBackendHost uses as its fallback.
+func advertisedHost(host string) string {
+	if trimmed := strings.TrimSpace(host); trimmed != "" {
+		return trimmed
+	}
+	return "127.0.0.1"
+}
+
 func normalizeSessionCookieDomain(host string) string {
 	host = strings.TrimSpace(host)
 	host = strings.Trim(host, "[]")
@@ -909,7 +924,7 @@ func runServer(ctx context.Context, c *cli.Command) error {
 		"DEBUG":                   {Value: fmt.Sprintf("%t", c.Bool("debug")), Sensitive: false},
 		"SETUP_TEST_USERS":        {Value: fmt.Sprintf("%t", c.Bool("setup-test-users")), Sensitive: false},
 		"RESET_DB":                {Value: fmt.Sprintf("%t", c.Bool("reset-db")), Sensitive: false},
-		"HOST":                    {Value: c.String("host"), Sensitive: false},
+		"HOST":                    {Value: advertisedHost(c.String("host")), Sensitive: false},
 		"PORT":                    {Value: fmt.Sprintf("%d", c.Uint16("port")), Sensitive: false},
 		"ROOT_CREDENTIALS":        {Value: c.String("root-credentials"), Sensitive: true},
 		"DEFAULT_BOT_CREDENTIALS": {Value: c.String("default-bot"), Sensitive: true},
@@ -1138,7 +1153,25 @@ func runServer(ctx context.Context, c *cli.Command) error {
 		database.SetupTestUsers(DB)
 	}
 
-	fullHost := fmt.Sprintf("http://%s:%d", c.String("host"), c.Uint16("port"))
+	// ci#1234: the base URL below is what the queue worker dials for every async
+	// bot turn and what integrations compose the tool-bridge URL from. Deriving it
+	// from an empty bind address used to yield the legal-but-undialable
+	// "http://:1984": the server listened fine on ":1984" while every tool call
+	// (typed GitHub tools included) died in the integration bridge as a deadline
+	// exceeded. The bind address staying empty is legitimate (bind all
+	// interfaces), the *advertised* address never may be.
+	fullHost := fmt.Sprintf("http://%s:%d", advertisedHost(c.String("host")), c.Uint16("port"))
+	if err := workqueue.ValidateAdvertisedBaseURL(fullHost); err != nil {
+		return err
+	}
+	if c.String("host") == "" {
+		logging.Warnf("server: --host (HOST) is empty, binding all interfaces; advertising %s as the internal backend base URL. Set --host (HOST) or --public-base-url (PUBLIC_BASE_URL) explicitly to avoid an empty tool-bridge host (ci#1234)", fullHost)
+	}
+	if public := runtimecfg.PublicBaseURL(); public != "" {
+		if err := workqueue.ValidateAdvertisedBaseURL(public); err != nil {
+			return err
+		}
+	}
 	sessionCookieDomain := normalizeSessionCookieDomain(c.String("host"))
 
 	// Initialize HTTP server and websocket handler.
