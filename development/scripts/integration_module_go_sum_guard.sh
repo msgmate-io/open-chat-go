@@ -35,7 +35,7 @@
 #   Print the `module` path declared by <go.mod> (empty when absent/unreadable).
 integration_module_go_mod_module() {
   local go_mod="${1:?integration_module_go_mod_module needs a go.mod path}"
-  local line="" fields=""
+  local line=""
   [ -f "$go_mod" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     # shellcheck disable=SC2086 # intentional word splitting of a go.mod line
