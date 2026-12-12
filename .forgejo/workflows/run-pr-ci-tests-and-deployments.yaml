@@ -3770,14 +3770,28 @@ jobs:
           token: ${{ secrets.BOT_TOKEN || github.token }}
 
       # ci#1244: every step below runs private-tree tooling out of
-      # `development/ci`, and every red this gate has produced lately came from
-      # that tree not being usable rather than from an actual pin: either the
-      # profile-setup materialisation left no `scripts/` (profile_setup.yaml
-      # maps both `ci_fragment` - fragment + sparse: [openchat] - and `ci` to
-      # the same `path: development/ci` and reuses an existing checkout), or the
-      # pin-check credential is missing/under-scoped, which shows up only much
-      # later as a bare `403 / User permission denied` from the frozen build.
-      # Name both conditions here, up front, so the red is self-describing.
+      # `development/ci`. Three distinct conditions can make this job red, and
+      # the job output has so far only ever named the first one inline:
+      #
+      #   1. the profile-setup materialisation left no `scripts/`
+      #      (profile_setup.yaml maps both `ci_fragment` - fragment + sparse:
+      #      [openchat] - and `ci` to the same `path: development/ci` and
+      #      reuses an existing checkout);
+      #   2. the pin-check credential is missing/under-scoped, which shows up
+      #      only much later as a bare `403 / User permission denied` from the
+      #      frozen build;
+      #   3. a pin in the *private* lock that the gate reads -
+      #      `development/ci/openchat/integrations.private.lock.json`, shipped
+      #      by the `ci` checkout and NOT tracked in this repository - is behind
+      #      its upstream main. No branch of open-chat-go can fix that: the bump
+      #      has to land in `msgmate-io/open-chat-go-ci` first, after which the
+      #      next `ci` checkout carries it and this job goes green on an
+      #      unchanged head. Verified for ci#1244: the gate reports
+      #      `private-integration:product_landing_pages` and
+      #      `private-integration:company_workspace` STALE from ci@2578051f and
+      #      FRESH from ci@a9214dbc, with no change in this repository.
+      #
+      # Name each condition here, up front, so the red is self-describing.
       # Diagnostic only: nothing is skipped and no exit status is swallowed.
       - name: Pin-gate preflight (ci#1244)
         env:
@@ -4062,6 +4076,22 @@ jobs:
         run: |
           set -euo pipefail
           bash development/scripts/tests/test_chat_perf_dod_harness.sh
+
+      # ci#1365: nothing failed when prompt caching silently stopped working, so
+      # the private sandbox test `msgmate_coder_prompt_cache` runs one small coder
+      # task twice and asserts cached_tokens/prompt_tokens on the second run.
+      # Two real model runs are needed for the gate itself, so pin only its
+      # decision logic here with recorded reply fixtures: warm passes, cold fails,
+      # a *mutated prefix* fails while naming the cause and showing the diff, an
+      # unchanged prefix is never blamed, an unusable threshold warns instead of
+      # disabling the gate, and the observed ratio is published in the report.
+      - name: Prompt cache gate unit tests
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/prompt_cache_gate.sh
+          bash -n development/scripts/tests/test_prompt_cache_gate.sh
+          bash -n development/sandbox_tests/msgmate_coder_prompt_cache/verify.sh
+          bash development/scripts/tests/test_prompt_cache_gate.sh
 
       # ci#1322: E2E shard 3/4 of consolidation run r112 (open-chat-go#85) died
       # in stack bring-up - "failed to bind host port 0.0.0.0:6380 for TCP: port
