@@ -188,10 +188,25 @@ case_read_only_checkout() {
       fail "repair modified a read-only checkout"
   fi
   # The report still has to name the module so the failure is actionable.
-  integration_module_metadata_report_all "$root" | grep -qF 'company_workspace' ||
-    fail "report did not name the read-only broken integration"
-  integration_module_metadata_report_all "$root" | grep -qF 'go-integration-interface' ||
-    fail "report did not name the unresolved requirement"
+  # Capture first: under `set -o pipefail` a `... | grep -q` probe makes grep
+  # exit on the first match, SIGPIPE-kills the report and turns a match into a
+  # spurious failure (observed as an intermittent red on ci#1317).
+  local report
+  report="$(integration_module_metadata_report_all "$root")"
+  case "$report" in
+    *company_workspace*)
+      ;;
+    *)
+      fail "report did not name the read-only broken integration"
+      ;;
+  esac
+  case "$report" in
+    *go-integration-interface*)
+      ;;
+    *)
+      fail "report did not name the unresolved requirement"
+      ;;
+  esac
 }
 
 case_filesystem_repair_pass() {
@@ -251,8 +266,15 @@ case_unknown_sibling_left_for_upstream() {
     fail "repair failed on an unrepairable module"
   [ "$(cksum < "$dir/go.mod")" = "$before" ] ||
     fail "repair invented a replace target for a module with no sibling checkout"
-  integration_module_metadata_report_all "$root" | grep -qF 'go-private-sdk' ||
-    fail "report did not name the unrepairable requirement"
+  local report
+  report="$(integration_module_metadata_report_all "$root")"
+  case "$report" in
+    *go-private-sdk*)
+      ;;
+    *)
+      fail "report did not name the unrepairable requirement"
+      ;;
+  esac
 }
 
 make_layout "$TMP_ROOT/bare"
