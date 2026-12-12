@@ -14,6 +14,7 @@ import (
 	"backend/api/user"
 	"backend/api/websocket"
 	"backend/integrations"
+	"backend/obs"
 	"backend/runtimecfg"
 	"bytes"
 	"context"
@@ -472,15 +473,20 @@ func BackendRouting(
 
 	v1PrivateApis.HandleFunc("GET /chats/list", chatsHandler.List)
 	v1PrivateApis.HandleFunc("GET /chats/tags", chatsHandler.ListTags)
-	v1PrivateApis.HandleFunc("GET /chats/{chat_uuid}/messages/list", chatsHandler.ListMessages)
-	v1PrivateApis.HandleFunc("GET /chats/{chat_uuid}/messages/streaming", chatsHandler.GetStreamingMessage)
+	// ci#1274: the five endpoints the chat client polls are instrumented with a
+	// per-route latency histogram so a 4-9 s action-tasks poll or an
+	// un-paginated transcript fetch shows up on /metrics instead of only in the
+	// logs. The labels are the static route patterns (obs.Route*) and are
+	// asserted against this file by server latency_route_test.go.
+	v1PrivateApis.HandleFunc(obs.RouteMessagesList, obs.HotRoute(obs.RouteMessagesList, chatsHandler.ListMessages))
+	v1PrivateApis.HandleFunc(obs.RouteStreamingMessage, obs.HotRoute(obs.RouteStreamingMessage, chatsHandler.GetStreamingMessage))
 	v1PrivateApis.HandleFunc("GET /chats/{chat_uuid}", chatsHandler.GetChat)
 	v1PrivateApis.HandleFunc("DELETE /chats/{chat_uuid}", chatsHandler.Delete)
 	v1PrivateApis.HandleFunc("PUT /chats/{chat_uuid}/settings", chatsHandler.UpdateSettings)
 	v1PrivateApis.HandleFunc("PUT /chats/{chat_uuid}/pin", chatsHandler.UpdatePin)
-	v1PrivateApis.HandleFunc("GET /chats/{chat_uuid}/status", chatsHandler.GetInteractionStatus)
-	v1PrivateApis.HandleFunc("GET /chats/states", chatsHandler.GetChatStates)
-	v1PrivateApis.HandleFunc("GET /chats/action-tasks", chatsHandler.GetActionTasks)
+	v1PrivateApis.HandleFunc(obs.RouteChatStatus, obs.HotRoute(obs.RouteChatStatus, chatsHandler.GetInteractionStatus))
+	v1PrivateApis.HandleFunc(obs.RouteChatStates, obs.HotRoute(obs.RouteChatStates, chatsHandler.GetChatStates))
+	v1PrivateApis.HandleFunc(obs.RouteActionTasks, obs.HotRoute(obs.RouteActionTasks, chatsHandler.GetActionTasks))
 	v1PrivateApis.HandleFunc("POST /chats/action-tasks/dismiss-all", chatsHandler.DismissAllActionTasks)
 	v1PrivateApis.HandleFunc("POST /chats/{chat_uuid}/action-tasks/dismiss", chatsHandler.DismissActionTask)
 	v1PrivateApis.HandleFunc("GET /chats/{chat_uuid}/contact", contactsHandler.GetContactByChatUUID)
@@ -609,6 +615,7 @@ func BackendRouting(
 	v1PrivateApis.HandleFunc("POST /admin/integration-settings/raw/download", admin.DownloadRawIntegrationSettings)
 
 	v1PrivateApis.HandleFunc("GET /metrics", metricsHandler.Metrics)
+	v1PrivateApis.HandleFunc("GET /metrics/route-latency", metricsHandler.RouteLatencyPrometheus)
 
 	v1PrivateApis.HandleFunc("POST /files/upload", filesHandler.UploadFile)
 	v1PrivateApis.HandleFunc("GET /files/{file_id}", filesHandler.GetFile)
