@@ -146,7 +146,7 @@ uses="$(grep -c '\${VERIFIER_JOB}' "$note")"
 [ "$uses" -ge 2 ] || fail "VERIFIER_JOB must be used in both the annotation and the summary, found ${uses}"
 
 verifier="$(sed -n 's/^VERIFIER_JOB="\(.*\)"$/\1/p' "$note")"
-printf '%s\n' "$(job_block "$verifier")" | grep -Fq . \
+[ -n "$(job_block "$verifier")" ] \
   || fail "the named verifier '${verifier}' must exist as a job in the forge workflow"
 [ -n "$(job_block dispatch-private-sandbox-tests)" ] \
   || fail "the private full-profile dispatch job must still exist"
