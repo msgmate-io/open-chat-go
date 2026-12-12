@@ -692,3 +692,32 @@ below.
   only the token-file call returning 200 disambiguates.
   `openchat-pr comments <n> | tail -2` is the cheapest read-back that a comment
   actually landed.
+
+## Prompt-cache efficiency gate (ci#1365)
+
+Prompt caching only pays off while the *prefix* of the rendered request stays
+identical: model id, tool schema list (in order) and system prompt. A silent
+regression there - a timestamp interpolated into the system prompt, tools
+emitted from a map, a reworded system prompt - keeps every functional test green
+while every request pays full prompt price.
+
+The private sandbox test `msgmate_coder_prompt_cache` runs one small coder task
+twice against the same workspace/chat context and asserts
+`cached_tokens / prompt_tokens` on the **second** run. Its logic lives in
+`development/scripts/prompt_cache_gate.sh` and is unit tested in
+`development/scripts/tests/test_prompt_cache_gate.sh` (runs in the public
+script-test step, no provider calls):
+
+    bash development/scripts/tests/test_prompt_cache_gate.sh
+
+The threshold is a repository variable so it can be tightened as the
+prefix-optimisation work (umbrella ci#1357) lands:
+
+| variable | default | notes |
+| --- | --- | --- |
+| `PROMPT_CACHE_MIN_HIT_RATIO` | `0.30` | decimal ratio in `[0,1]`; an invalid value warns and falls back to the default so a typo cannot silently disable the gate |
+
+Every run publishes the observed ratio as a one-line JSON report
+(`prompt_cache_verdict_json`) next to the pass/fail verdict, including the
+truncated diff of the two rendered request prefixes when they differ - which is
+the failure message a cache regression gets.
