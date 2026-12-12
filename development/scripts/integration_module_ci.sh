@@ -75,6 +75,8 @@ cd "$REPO_ROOT"
 . "$REPO_ROOT/development/scripts/integration_workspace_path.sh"
 # shellcheck source=development/scripts/integration_module_path_guard.sh disable=SC1091
 . "$REPO_ROOT/development/scripts/integration_module_path_guard.sh"
+# shellcheck source=development/scripts/integration_module_metadata_guard.sh disable=SC1091
+. "$REPO_ROOT/development/scripts/integration_module_metadata_guard.sh"
 INTEGRATION_SRC="$(cd "$(dirname "${INTEGRATION_SRC:?INTEGRATION_SRC must point at the integration checkout}")" && pwd)/$(basename "${INTEGRATION_SRC}")"
 WORKSPACE_PATH="$(integration_workspace_path "$REPO_ROOT" "${WORKSPACE_PATH:?WORKSPACE_PATH must be the workspace-relative build path}")"
 INTEGRATION_PROFILE="${INTEGRATION_PROFILE:-core-only}"
@@ -147,6 +149,31 @@ if [ -n "$MISSING_REPLACES" ]; then
   integration_module_layout_hint "$WORKSPACE_PATH"
 else
   echo "all relative replace targets resolve at $WORKSPACE_PATH"
+fi
+
+# ci#1317: the same module may require a private sibling module without a
+# `replace` and without a go.sum entry, so it only resolves inside
+# backend/go.work. `GOWORK=off` then fails with
+# `missing go.sum entry for module providing package ... to add: go get <this
+# module>`, blaming this checkout instead of the integration repository that
+# shipped the bare go.mod. Name the repository to fix before the compile, and
+# repair the materialized (generated) checkout when it is the deploy path.
+step "Module metadata preflight: standalone go.mod resolution (ci#1317)"
+UNRESOLVED_REQUIRES="$(integration_module_metadata_unresolved "$WORKSPACE_PATH")"
+if [ -n "$UNRESOLVED_REQUIRES" ]; then
+  if [ "${OPENCHAT_INTEGRATION_METADATA_REPAIR:-1}" = "0" ]; then
+    echo "skipped repair (OPENCHAT_INTEGRATION_METADATA_REPAIR=0)"
+  elif integration_module_metadata_repair "$WORKSPACE_PATH"; then
+    UNRESOLVED_REQUIRES="$(integration_module_metadata_unresolved "$WORKSPACE_PATH")"
+  fi
+  if [ -n "$UNRESOLVED_REQUIRES" ]; then
+    echo "::warning::$WORKSPACE_PATH does not resolve outside backend/go.work (ci#1317)"
+    printf 'unresolved requirement: %s\n' "$UNRESOLVED_REQUIRES"
+  else
+    echo "standalone resolution restored by the sibling replace repair"
+  fi
+else
+  echo "the module resolves standalone (no workspace-only requirement)"
 fi
 
 if [ "$DECOUPLED" = "true" ]; then

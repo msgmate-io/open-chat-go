@@ -339,6 +339,19 @@ python3 -m venv .venv
   set `OPENCHAT_INTEGRATION_<ID>_PATH=/path/to/checkout`.
 - The generated Go workspace lives at `backend/go.work` (gitignored). All
   modules resolve through it; `backend/go.mod` does not hardcode integrations.
+  A materialized integration can therefore ship a `go.mod` that only resolves
+  *because* of the workspace (a private `require` with no sibling `replace` and
+  no `go.sum` entry, ci#1317). The workspace build hides it; the first
+  standalone `GOWORK=off` build of that module fails with
+  `missing go.sum entry for module providing package ...`, which blames the
+  consuming checkout instead of the integration repository. `./full_build.sh`
+  and `development/scripts/integration_module_ci.sh` run
+  [`integration_module_metadata_guard.sh`](development/scripts/integration_module_metadata_guard.sh)
+  right after materialization: it appends the missing sibling `replace` to the
+  generated checkout (idempotent, gitignored, opt out with
+  `OPENCHAT_INTEGRATION_METADATA_REPAIR=0`) and names any module that still
+  does not resolve. Fix such a module upstream by adding the `replace` and
+  regenerating its `go.sum` `require`.
 - `docker compose up` runs an `integration-sync` init service that performs
   `prepare` before the backend starts.
 - Private checkouts need credentials. The manager can discover host git
