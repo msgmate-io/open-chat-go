@@ -551,3 +551,47 @@ Diagnostics checklist for a recurrence:
   Broken pipe`, so `sandbox_turn_stall_class` correctly stays empty for it. That is
   a SIGPIPE/`pipefail` bug in the harness helper, which lives in
   `open-chat-go-ci` - do not chase it here as a model regression.
+
+## Deploy-approval dispatch tickets (`[Deploy approval] ...`)
+
+An issue titled `[Deploy approval] <trigger> <repo>@<ref>` (e.g. ci#1316) is a
+record of a manual deploy dispatch in the CI repository, not a code task:
+`deploy-trigger.yaml` files it, dispatches `test-api-deploy.yaml` for the target
+profile and closes the issue itself once the deploy settles. Do not open a
+speculative code PR for one; triage it with the points below.
+
+- The body starts with `<!-- open-chat-deploy-approval dispatch:<id> -->`, and
+  `<id>` tells you who dispatched. The dispatching workflows set
+  `DISPATCH_RUN_ID` to `<run_id>-<run_attempt>` (PR preview), `merged-<run_id>-
+  <run_attempt>` (main/production merge) or `ci-merged-<run_id>-<run_attempt>`
+  (CI deploy after a push to `main`). Anything else - e.g. `manual-...` or
+  `retry-...` as in ci#1316 (`manual-company-workspace`) - is a hand-typed
+  correlation id from a manual `workflow_dispatch`, i.e. a human re-running the
+  trigger. Those are the dispatches that go red and stay red: a manual
+  `DISPATCH_RUN_ID` no longer matches what the dispatching run waited for, so
+  nothing closes the approval issue. A failed manual/retry dispatch followed by
+  a green automated `ci-merged-*` dispatch for the same target means the target
+  recovered; close the stale approval issue, do not open a monorepo PR for it.
+- The per-dispatch verdict is readable without run logs: the approval issue is
+  closed with a comment `Deploy trigger \`ci\` finished: **deployed**` plus
+  `- <target>: success (run <n>)`. List them with
+  `curl -G .../issues --data-urlencode state=closed --data-urlencode q="Deploy approval"`.
+  That run number is the authoritative "did this target deploy" answer.
+- `TARGET_REF` may be a branch name (`main`) or a commit SHA; both resolve via
+  `/git/commits/{ref}`. Forgejo 404s the GitHub-shaped `/commits/{sha}` path.
+- `ci` and `staging` are bound to `main` by "Assert the deploy target tracks the
+  dispatched revision" (ci#890): a revision not contained in its tracked branch
+  is refused rather than deployed. So a `ci` failure is *not* a ref-mismatch
+  story unless that assertion says so - compare `origin/main` with the `@<ref>`
+  in the title first and drop the hypothesis if they agree.
+- A live `ci.msgmate.io/api/version` one patch **above** `origin/main`'s
+  `backend/api/metrics/handler.go` `VERSION` is expected, not drift: release
+  images are compiled with an inline `x.y.(z+1)` bump and the post-rollout
+  assertion accepts exactly that one-step bump. Version-provenance drift looks
+  like a version that exists only on an unmerged branch (ci#890), not like
+  `main + 1`.
+- Forgejo exposes no jobs/steps/logs endpoint (`actions/runs/{n}/jobs` and
+  `.../logs` -> 404, the run page is not fetchable with a bot credential), so the
+  failing step of a red deploy cannot be read from a sandbox. Use the approval
+  issue verdict above, and otherwise ask for the log lines or re-dispatch -
+  never guess at a root cause.
