@@ -125,8 +125,11 @@ func TestTaskRepoFromBareTrackerName(t *testing.T) {
 func TestReconcileTaskRepoRewritesTrackerPin(t *testing.T) {
 	config := storedPinnedConfig("msgmate-io/open-chat-go-ci")
 	out := ReconcileTaskRepo(config, []string{"repo:msgmate-io/open-chat-go-ci"}, nil)
-	if got := pinnedWorkspaceRepo(out); got != "msgmate-io/open-chat-go" {
-		t.Fatalf("reconciled pin = %q, want msgmate-io/open-chat-go", got)
+	// ReconcileTaskRepo records the pin in URL form (see
+	// TestReconcileTaskRepoReplacesContradictingPin); the point here is that a
+	// tracker tag must not leave a tracker pin behind.
+	if got, want := pinnedWorkspaceRepo(out), "https://github.com/msgmate-io/open-chat-go"; got != want {
+		t.Fatalf("reconciled pin = %q, want %q", got, want)
 	}
 	if got := pinnedWorkspaceRepo(config); got != "msgmate-io/open-chat-go-ci" {
 		t.Fatalf("input config mutated: pin = %q", got)
