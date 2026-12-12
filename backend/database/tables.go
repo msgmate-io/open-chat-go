@@ -267,6 +267,7 @@ var Tabels []interface{} = []interface{}{
 	&IntegrationAccess{},
 	&ActionTaskDismissal{},
 	&ProductLandingPageConfig{},
+	&ProductLandingPageVariant{},
 	&WorkspaceLease{},
 	&EventClaim{},
 	&UserIdentity{},
@@ -304,6 +305,8 @@ var Migrations []Migration = []Migration{
 	TableMigration{&ActionTaskDismissal{}},
 	TableMigration{&ProductLandingPageConfig{}},
 	SeedProductLandingPageConfigsMigration{},
+	TableMigration{&ProductLandingPageVariant{}},
+	SeedProductLandingPageVariantsMigration{},
 	TableMigration{&WorkspaceLease{}},
 	TableMigration{&EventClaim{}},
 	// UserIdentity persists `(issuer, subject) -> user_id` so an external
