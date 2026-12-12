@@ -22,11 +22,3 @@ Retention keeps the newest `HotMessageFloorPerChat` (default 200) messages per c
 (`MESSAGE_RETENTION_*` env knobs, see `backend/database/message_retention.go`).
 Retention applies to `messages` only - `streaming_messages` rows are never part of
 the retention window; they are retired exclusively by the stale-snapshot sweeper.
-
-## EXPLAIN regression gate
-`scripts/ci/db-plan-regression.sh` seeds a 300-chat/50k-message Postgres fixture
-(`scripts/ci/db-plan/fixture.sql`), runs `EXPLAIN (ANALYZE, FORMAT JSON)` on the four
-pinned queries (messages list, action-tasks batch, status tail, streaming GET) and
-fails on a Seq Scan over `messages`/`streaming_messages` or a >2x plan-cost increase
-versus `scripts/ci/db-plan/baseline.json`. `.forgejo/workflows/db-plan-regression.yaml`
-runs it nightly and publishes the JSON plans as a `db-plan-report` artifact.

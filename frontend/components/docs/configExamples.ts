@@ -81,7 +81,6 @@ const defaultBot: ConfigExample = {
             username: "support-bot",
             name: "Support Bot",
             email: "support-bot@example.com",
-            is_automated: true,
             password: "generated-by-the-platform",
           },
           default_shared_config: {
@@ -117,7 +116,7 @@ const anchorsAndFiles: ConfigExample = {
       bots: [
         {
           primary_owner: "admin",
-          bot: { username: "support-bot", is_automated: true, password: "..." },
+          bot: { username: "support-bot", password: "..." },
           default_shared_config: {
             backend: "openrouter",
             model: "deepseek/deepseek-v4.1-flash-1017",
@@ -191,7 +190,6 @@ const completeConfig: ConfigExample = {
             username: "support-bot",
             name: "Support Bot",
             email: "support-bot@example.com",
-            is_automated: true,
             password: "generated-by-the-platform",
           },
           default_shared_config: {
@@ -232,7 +230,7 @@ const customProvider: ConfigExample = {
       bots: [
         {
           primary_owner: "admin",
-          bot: { username: "gateway-bot", is_automated: true, password: "..." },
+          bot: { username: "gateway-bot", password: "..." },
           default_shared_config: {
             backend: "internal-gateway",
             model: "internal/assistant",
