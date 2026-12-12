@@ -288,6 +288,35 @@ else
     record "not ok" "--json reports complete when every child is green" "$out"
 fi
 
+# --- a child that landed under its alternate package is still recognised -----
+# The children were implemented in parallel and the perf instrumentation moved
+# `backend/perf` + `backend/api/metrics` -> `backend/obs`, while the reload child
+# landed its acceptance test as `StreamingMessageSnapshot_test.go`. A candidate
+# list that only knew the old location would report a landed child as pending.
+new_repo
+rm -f "$repo/backend/perf/budget_test.go" "$repo/backend/api/metrics/latency_test.go"
+mkdir -p "$repo/backend/obs"
+printf '// placeholder\n' > "$repo/backend/obs/budget_test.go"
+printf '// placeholder\n' > "$repo/backend/obs/latency_test.go"
+rm -f "$repo/backend/api/chats/StreamingMessage_test.go"
+printf '// placeholder\n' > "$repo/backend/api/chats/StreamingMessageSnapshot_test.go"
+set +e
+case_out=$(run_harness GO_STUB_MODE=pass JS_STUB_MODE=pass)
+set -e
+expect_contains 'ci#1275 DoD: complete' 'a child landed under its alternate path still counts as landed'
+expect_absent 'PENDING' 'no candidate mismatch produces a false PENDING'
+expect_contains 'ok=8 pending=0 failed=0 skipped=0' 'alternate-location children are counted as ok'
+
+# ... and when neither candidate exists the check is still PENDING, never ok.
+new_repo
+rm -f "$repo/backend/perf/budget_test.go" "$repo/backend/api/metrics/latency_test.go"
+set +e
+case_out=$(run_harness GO_STUB_MODE=pass JS_STUB_MODE=pass)
+set -e
+expect_contains 'PENDING (acceptance test not landed yet)' 'a child landed nowhere is pending'
+expect_contains 'ci#1275 DoD: incomplete' 'a child landed nowhere keeps the DoD incomplete'
+expect_absent 'ci#1275 DoD: complete' 'a child landed nowhere never reports the umbrella as done'
+
 # --- a non-repo cwd is a harness error, not a false pass -------------------
 case_no=$(( case_no + 1 ))
 mkdir -p "$work/not-a-repo/development/scripts"

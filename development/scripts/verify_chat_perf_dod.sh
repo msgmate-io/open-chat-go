@@ -79,13 +79,34 @@ report() { # item, label, status
     esac
 }
 
-# run_go <item> <label> <package> <acceptance-test-file> <-run regex>
+# run_go <item> <label> <-run regex> <package> <acceptance-test-file> [<package> <file> ...]
+#
+# A child may land its acceptance test in more than one place: the children were
+# implemented in parallel and the perf instrumentation moved from `backend/perf`
+# + `backend/api/metrics` to `backend/obs` during review. Every candidate is
+# listed, the first file that exists is authoritative, and only when none exists
+# is the check PENDING - so a child that lands under the newer package still
+# flips the umbrella to done, and a child that has not landed at all can never be
+# counted as green.
 run_go() {
+    local item=$1 label=$2 regex=$3
+    shift 3
+    local pkg file
+    while [ "$#" -ge 2 ]; do
+        pkg=$1
+        file=$2
+        shift 2
+        if [ -f "$file" ]; then
+            run_go_file "$item" "$label" "$pkg" "$file" "$regex"
+            return
+        fi
+    done
+    report "$item" "$label" 'PENDING (acceptance test not landed yet)'
+}
+
+# run_go_file <item> <label> <package> <existing acceptance-test file> <-run regex>
+run_go_file() {
     local item=$1 label=$2 pkg=$3 file=$4 regex=$5 out rc
-    if [ ! -f "$file" ]; then
-        report "$item" "$label" 'PENDING (acceptance test not landed yet)'
-        return
-    fi
     if ! command -v "$GO_BIN" >/dev/null 2>&1; then
         report "$item" "$label" 'SKIP (no go toolchain on PATH)'
         return
@@ -107,17 +128,31 @@ run_go() {
     printf '%s\n' "$out" | tail -20 >&2
 }
 
-# run_js <item> <label> <test file relative to frontend/packages/ui>
+# run_js <item> <label> <test file relative to frontend/packages/ui> [<file> ...]
+#
+# Same multi-candidate rule as run_go: the first candidate that exists decides
+# the verdict, so a child landing under either of its two acceptance tests is
+# recognised and a child that landed nowhere stays PENDING.
 run_js() {
+    local item=$1 label=$2
+    shift 2
+    local file
+    for file in "$@"; do
+        if [ "$no_js" -eq 1 ]; then
+            report "$item" "$label" 'SKIP (--no-js)'
+            return
+        fi
+        if [ -f "$UI_DIR/$file" ]; then
+            run_js_file "$item" "$label" "$file"
+            return
+        fi
+    done
+    report "$item" "$label" 'PENDING (acceptance test not landed yet)'
+}
+
+# run_js_file <item> <label> <existing test file relative to frontend/packages/ui>
+run_js_file() {
     local item=$1 label=$2 file=$3
-    if [ "$no_js" -eq 1 ]; then
-        report "$item" "$label" 'SKIP (--no-js)'
-        return
-    fi
-    if [ ! -f "$UI_DIR/$file" ]; then
-        report "$item" "$label" 'PENDING (acceptance test not landed yet)'
-        return
-    fi
     if [ ! -d frontend/node_modules ] && [ ! -d "$UI_DIR/node_modules" ] \
         && [ "${FORCE_JS:-0}" != "1" ]; then
         report "$item" "$label" 'SKIP (frontend deps not installed)'
@@ -161,23 +196,27 @@ run_file() {
     fi
 }
 
-run_go  a 'action-tasks poll p95 budget'          api/chats \
-    backend/api/chats/action_tasks_poll_test.go \
-    'TestActionTasksPoll|TestCollectPendingActionTasksDedupedSharesOneScan'
+run_go  a 'action-tasks poll p95 budget' \
+    'TestActionTasksPoll|TestCollectPendingActionTasksDedupedSharesOneScan' \
+    api/chats backend/api/chats/action_tasks_poll_test.go
 run_js  b 'delta burst renders only live bubble' \
-    src/integration/components/chat/transcript-memo.test.ts
-run_go  c 'reload while streaming resumes once'   api/chats \
-    backend/api/chats/StreamingMessage_test.go \
-    'TestGetStreamingMessage'
-run_go  d 'cursor pagination + compact payload'   api/chats \
-    backend/api/chats/ListMessagesCursor_test.go \
-    'TestListMessagesCursor|TestListMessagesCompactProjection'
-run_go  e 'perf budget evaluation'                perf \
-    backend/perf/budget_test.go \
-    'TestEvaluate'
-run_go  e 'route latency histograms'              api/metrics \
-    backend/api/metrics/latency_test.go \
-    'TestLatencyRegistry|TestRouteLatencyMiddleware'
+    src/integration/components/chat/transcript-memo.test.ts \
+    src/integration/components/chat/TranscriptHistory.test.ts
+run_go  c 'reload while streaming resumes once' \
+    'TestGetStreamingMessage|TestStreamingSnapshotIsStale|TestParseStreamingToolCalls' \
+    api/chats backend/api/chats/StreamingMessage_test.go \
+    api/chats backend/api/chats/StreamingMessageSnapshot_test.go
+run_go  d 'cursor pagination + compact payload' \
+    'TestListMessagesCursor|TestListMessagesCompactProjection' \
+    api/chats backend/api/chats/ListMessagesCursor_test.go
+run_go  e 'perf budget evaluation' \
+    'TestEvaluate' \
+    obs backend/obs/budget_test.go \
+    perf backend/perf/budget_test.go
+run_go  e 'route latency histograms' \
+    'TestLatencyRegistry|TestRouteLatencyMiddleware' \
+    obs backend/obs/latency_test.go \
+    api/metrics backend/api/metrics/latency_test.go
 run_js  e 'render-count CI budget' \
     src/integration/components/chat/transcriptRenderProfiler.test.ts
 run_file e 'nightly perf workflow' "$NIGHTLY"
