@@ -531,10 +531,21 @@ func RegisterFrontendRoutes(root *http.ServeMux, wrapper func(http.Handler, bool
 	for _, def := range List() {
 		for _, frontendPage := range def.FrontendPages {
 			frontendPage := frontendPage
-			if owner, exists := routeOwners[frontendPage.Route]; exists {
-				return fmt.Errorf("duplicate integration frontend route %q from %q and %q", frontendPage.Route, owner, def.Name)
+			// A route ending in "/*" is a *subtree*: the same prerendered shell
+			// serves every deeper path (used by preview namespaces such as
+			// /landing/<variant>/<route>). http.ServeMux matches a subtree only
+			// with a trailing slash, so normalise the pattern but keep one
+			// ownership key for the logical route.
+			routeKey := frontendPage.Route
+			muxPattern := frontendPage.Route
+			if strings.HasSuffix(routeKey, "/*") {
+				routeKey = strings.TrimSuffix(routeKey, "/*")
+				muxPattern = routeKey + "/"
 			}
-			routeOwners[frontendPage.Route] = def.Name
+			if owner, exists := routeOwners[routeKey]; exists {
+				return fmt.Errorf("duplicate integration frontend route %q from %q and %q", routeKey, owner, def.Name)
+			}
+			routeOwners[routeKey] = def.Name
 
 			content, err := fs.ReadFile(def.FrontendAssets, frontendPage.AssetPath)
 			if err != nil {
@@ -549,7 +560,7 @@ func RegisterFrontendRoutes(root *http.ServeMux, wrapper func(http.Handler, bool
 			if wrapper != nil {
 				h = wrapper(h, frontendPage.Public)
 			}
-			root.Handle(frontendPage.Route, h)
+			root.Handle(muxPattern, h)
 		}
 
 		for _, frontendDoc := range def.FrontendDocs {
