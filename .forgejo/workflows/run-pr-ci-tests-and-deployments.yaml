@@ -3931,6 +3931,19 @@ jobs:
           set -euo pipefail
           bash development/scripts/tests/test_coder_docker.sh
 
+      # ci#1275: the chat performance umbrella (streaming, transcript rendering,
+      # reload) is only done when all of its children land, and each child ships its
+      # own acceptance test. `verify_chat_perf_dod.sh` runs those tests by name and
+      # reports ok / PENDING / SKIP / FAIL, so the umbrella's definition of done is
+      # checkable in one command instead of five. Pin the verdict logic itself: a
+      # child that has not landed yet must stay PENDING and must not fail the run, a
+      # landed child whose acceptance test regressed must fail it, and a missing
+      # toolchain (SKIP) must never be able to report the umbrella as complete.
+      - name: Chat performance DoD harness unit tests
+        run: |
+          set -euo pipefail
+          bash development/scripts/tests/test_chat_perf_dod_harness.sh
+
       - name: PR CI progress-comment target unit tests
         run: |
           set -euo pipefail
