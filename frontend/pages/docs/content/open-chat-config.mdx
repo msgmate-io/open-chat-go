@@ -260,10 +260,15 @@ chat started with that bot inherits.
 | `primary_owner` | Username that owns the bot (the account that can manage it). |
 | `overwrite_if_exists` | `true` makes the document authoritative on restart; omit it to let admins edit the bot in the UI without the boot overwriting their changes. |
 | `bot.username` / `bot.name` / `bot.email` | The account and display name. |
-| `bot.is_automated` | Always `true` for bots: they act, they do not sign in interactively. |
 | `bot.password` | Optional; generated when omitted. |
 | `default_shared_config` | Backend, model, endpoint, system prompt, tools and any integration-specific settings (for example `coder_*` for coding agents). |
 | `additional_owners` | Extra usernames allowed to manage the bot. |
+
+Bots are service identities by construction: the platform marks their account as
+automated and they cannot sign in interactively, so the `bot` block has no
+`is_automated` field. Setting one is rejected as an unknown field, which fails
+the boot seed - use `bootstrap.users[].is_automated` only for a human-created
+service account.
 
 The same block works for every bot type - a plain chat assistant, a coder, a
 plan/review/repl agent - because the behaviour lives in
