@@ -18,6 +18,12 @@ type stubGitHubPR struct {
 	patchSeen map[string]interface{}
 	addLabels []string
 	removed   []string
+	// patchCalls counts the PATCH requests the tool actually issued, so a
+	// refused edit can be pinned as "no write at all" (ci#1232).
+	patchCalls int
+	// requests records "METHOD /path" for every call the stub served, which
+	// lets a test pin that no branch/ref deletion endpoint is ever touched.
+	requests []string
 	// ignoreWrites makes the stub pretend the write succeeded while never
 	// applying it - the "verified:false" read-back path.
 	ignoreWrites bool
@@ -45,12 +51,14 @@ func (s *stubGitHubPR) handler() http.Handler {
 			_, _ = w.Write([]byte(`{"message":"bad credentials"}`))
 			return
 		}
+		s.requests = append(s.requests, r.Method+" "+r.URL.Path)
 		switch r.Method {
 		case http.MethodGet:
 			_ = json.NewEncoder(w).Encode(s.pull)
 		case http.MethodPatch:
 			decoded := map[string]interface{}{}
 			_ = json.NewDecoder(r.Body).Decode(&decoded)
+			s.patchCalls++
 			s.patchSeen = decoded
 			if !s.ignoreWrites {
 				for key, value := range decoded {
@@ -302,5 +310,118 @@ func TestNormalizeGitHubLabels(t *testing.T) {
 	want := []string{"ci", "test"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("expected %v, got %v", want, got)
+	}
+}
+
+// TestGitHubPREditCloseGuard is the ci#1232 fail-closed table: a close of a
+// pull request that carries the standalone merge-gate link must be refused
+// unless a force_close + reason is supplied, an unlinked PR may be closed with a
+// reason, and every close must carry state_reason. A refused close must issue
+// ZERO PATCH requests, and the tool must never touch a branch/ref endpoint.
+func TestGitHubPREditCloseGuard(t *testing.T) {
+	linkedBody := "## Summary\n\nsome work\n\nCloses msgmate-io/open-chat-go-ci#1231\n"
+	unlinkedBody := "## Summary\n\nsome work without a link\n"
+	// A line that merely *mentions* the link (bullet, bold, inline) is not the
+	// standalone merge-gate line, so it must not trigger the refusal.
+	quotedButNotStandalone := "- Closes msgmate-io/open-chat-go-ci#1231\n\n**Closes msgmate-io/open-chat-go-ci#1231**\n"
+
+	cases := []struct {
+		name string
+		body string
+		in   GitHubPREditInput
+		// wantRefused means the call returns an error and issues no PATCH.
+		wantRefused bool
+		// wantErrContains is a substring of the refusal error.
+		wantErrContains string
+		// wantStateReason is the state_reason the PATCH must carry.
+		wantStateReason string
+	}{
+		{
+			name:            "linked PR without close_reason is refused",
+			body:            linkedBody,
+			in:              GitHubPREditInput{State: "closed"},
+			wantRefused:     true,
+			wantErrContains: "close_reason",
+		},
+		{
+			name:            "linked PR with close_reason but no force_close is refused",
+			body:            linkedBody,
+			in:              GitHubPREditInput{State: "closed", CloseReason: "superseded"},
+			wantRefused:     true,
+			wantErrContains: "merge-gate link",
+		},
+		{
+			name:            "linked PR with force_close but no reason is refused",
+			body:            linkedBody,
+			in:              GitHubPREditInput{State: "closed", ForceClose: true},
+			wantRefused:     true,
+			wantErrContains: "close_reason",
+		},
+		{
+			name:            "linked PR with force_close and reason is allowed",
+			body:            linkedBody,
+			in:              GitHubPREditInput{State: "closed", ForceClose: true, CloseReason: "duplicate of #7"},
+			wantStateReason: "not_planned",
+		},
+		{
+			name:            "unlinked PR with close_reason is allowed",
+			body:            unlinkedBody,
+			in:              GitHubPREditInput{State: "closed", CloseReason: "superseded by #8"},
+			wantStateReason: "not_planned",
+		},
+		{
+			name:            "unlinked PR with a non-standalone mention is allowed",
+			body:            quotedButNotStandalone,
+			in:              GitHubPREditInput{State: "closed", CloseReason: "superseded by #9"},
+			wantStateReason: "not_planned",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := newStubGitHubPR()
+			stub.pull["body"] = tc.body
+			base := newStubPREditServer(t, stub)
+
+			in := tc.in
+			in.Repo = "msgmate-io/open-chat-go"
+			in.PullNumber = 42
+
+			result, err := runGitHubPREdit(nil, base, "test-token", in)
+			if tc.wantRefused {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErrContains) {
+					t.Fatalf("expected a refusal containing %q, got err=%v result=%v", tc.wantErrContains, err, result)
+				}
+				if stub.patchCalls != 0 {
+					t.Fatalf("a refused close must issue zero PATCH requests, saw %d (last patch %v)", stub.patchCalls, stub.patchSeen)
+				}
+				if stub.pull["state"] != "open" {
+					t.Fatalf("a refused close must leave the PR open, stub state is %v", stub.pull["state"])
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("expected the close to go through: %v", err)
+				}
+				if stub.patchCalls != 1 {
+					t.Fatalf("expected exactly one PATCH, saw %d", stub.patchCalls)
+				}
+				if stub.patchSeen["state"] != "closed" {
+					t.Fatalf("expected the PATCH to carry state=closed, got %v", stub.patchSeen)
+				}
+				if stub.patchSeen["state_reason"] != tc.wantStateReason {
+					t.Fatalf("expected the PATCH to carry state_reason=%q, got %v", tc.wantStateReason, stub.patchSeen["state_reason"])
+				}
+				if result["verified"] != true {
+					t.Fatalf("expected verified:true, got %v (problems %v)", result["verified"], result["verification_problems"])
+				}
+			}
+
+			// No head-ref / branch deletion call may ever be issued.
+			for _, call := range stub.requests {
+				if strings.Contains(call, "/git/refs") || strings.Contains(call, "/branches") || strings.Contains(call, "git/ref") {
+					t.Fatalf("github_pr_edit must never touch a branch/ref endpoint, saw %q", call)
+				}
+			}
+		})
 	}
 }
