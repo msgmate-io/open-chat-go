@@ -3,6 +3,8 @@ package agentdefaults
 import (
 	"fmt"
 	"strings"
+
+	"backend/logging"
 )
 
 // Task-repo reconciliation (ci#687, surfaced by the native-coder self-check
@@ -58,19 +60,113 @@ var WorkspaceIdentityConfigKeys = []string{
 	"sandbox_uuid",
 }
 
-// TaskRepoFromTags returns the canonical `owner/name` slug named by the dispatch
-// tags, or "" when the dispatch does not name a task repo.
+// Tracker-vs-code resolution (ci#1234).
+//
+// A dispatch may tag the *tracker* repository instead of the code repository -
+// `repo:open-chat-go-ci` (the private CI tracker) or `repo:open-chat-go-dev` -
+// because that is where the work item lives. The tracker has no code to edit, so
+// using the tag verbatim as the workspace checkout spec provisions a tracker
+// checkout: the agent then cannot reach the code refs it was asked to change
+// (the observed failure was a sandbox whose origin was the tracker/fixture
+// remote, so every open-chat-go ref lookup failed). The tag must therefore be
+// resolved to the code repository, and the decision must be visible in the log.
+const (
+	// CodeRepoSlug is the canonical `owner/name` of the repository a coder
+	// dispatch must check out when the tag named a tracker.
+	CodeRepoSlug = "msgmate-io/open-chat-go"
+	// codeRepoName is the repository *name* half of CodeRepoSlug, so a tracker
+	// tag keeps its own owner (`open-chat/open-chat-go-ci` ->
+	// `open-chat/open-chat-go`).
+	codeRepoName = "open-chat-go"
+)
+
+// trackerRepoReasons maps a repository *name* that carries only a tracker (no
+// code to edit) onto the reason it must not become the checkout.
+var trackerRepoReasons = map[string]string{
+	"open-chat-go-ci":  "the CI tracker repository carries no code to edit",
+	"open-chat-go-dev": "the dev-side tracker repository carries no code to edit",
+}
+
+// TaskRepoFromTags returns the canonical `owner/name` slug of the repository a
+// dispatch must check out, or "" when the dispatch does not name a repo.
 func TaskRepoFromTags(tags []string) string {
+	slug, _ := ResolveTaskRepoFromTags(tags)
+	return slug
+}
+
+// ResolveTaskRepoFromTags returns the code repository an interaction must check
+// out plus the reason it was chosen, and logs the decision (ci#1234) so a
+// misprovisioned sandbox can be attributed to the tag that caused it.
+func ResolveTaskRepoFromTags(tags []string) (string, string) {
+	var trackerSlug, trackerReason, trackerTag string
 	for _, tag := range tags {
 		trimmed := strings.TrimSpace(tag)
 		if !strings.HasPrefix(strings.ToLower(trimmed), TaskRepoTagPrefix) {
 			continue
 		}
-		if slug := RepoSlug(trimmed[len(TaskRepoTagPrefix):]); slug != "" {
-			return slug
+		raw := strings.TrimSpace(trimmed[len(TaskRepoTagPrefix):])
+		if raw == "" {
+			continue
+		}
+		if slug := RepoSlug(raw); slug != "" {
+			owner, name, _ := strings.Cut(slug, "/")
+			reason, tracker := trackerRepoReasons[name]
+			if !tracker {
+				// An explicit code repo tag is authoritative: return it at once,
+				// even when an earlier tag named a tracker.
+				logging.Infof("workspace repo selection: tag %q names code repo %q (ci#1234)", trimmed, slug)
+				return slug, "explicit code repo tag"
+			}
+			if trackerSlug == "" {
+				trackerSlug, trackerReason, trackerTag = owner+"/"+codeRepoName, reason, trimmed
+			}
+			continue
+		}
+		// A bare repository name (no owner) is not a slug, but it still names a
+		// repository: resolve it against the tracker aliases too.
+		bare := strings.ToLower(strings.TrimSuffix(strings.Trim(raw, "/"), ".git"))
+		if reason, tracker := trackerRepoReasons[bare]; tracker && trackerSlug == "" {
+			trackerSlug, trackerReason, trackerTag = CodeRepoSlug, reason, trimmed
 		}
 	}
-	return ""
+	if trackerSlug != "" {
+		// ci#1234: log the tag, the chosen repo and why, so a sandbox provisioned
+		// from the wrong remote is attributable after the fact.
+		logging.Infof("workspace repo selection: tag %q names %s; selecting code repo %q instead (ci#1234)", trackerTag, trackerReason, trackerSlug)
+		return trackerSlug, trackerReason
+	}
+	return "", ""
+}
+
+// ResolveWorkspaceRepo applies the tracker-vs-code rule (ci#1234) to a single
+// workspace repo selector: the value a sandbox request carries as its checkout
+// spec (`repo:` tag, stored pin or tool-init pin). A selector naming a tracker
+// repository is rewritten to the code repository and the second return value
+// explains why; every other selector is returned unchanged with an empty reason.
+//
+// This is the last line of defence: even when a caller passes a tracker selector
+// straight into TempWorkspaceRootSpec, the workspace is never provisioned as a
+// tracker checkout that cannot reach the code refs the agent must edit.
+func ResolveWorkspaceRepo(repo string) (string, string) {
+	trimmed := strings.TrimSpace(repo)
+	if trimmed == "" {
+		return "", ""
+	}
+	if slug := RepoSlug(trimmed); slug != "" {
+		owner, name, _ := strings.Cut(slug, "/")
+		if reason, tracker := trackerRepoReasons[name]; tracker {
+			resolved := owner + "/" + codeRepoName
+			logging.Infof("workspace repo selection: selector %q names %s; selecting code repo %q instead (ci#1234)", trimmed, reason, resolved)
+			return resolved, reason
+		}
+		return slug, ""
+	}
+	bare := strings.ToLower(strings.TrimSuffix(strings.Trim(trimmed, "/"), ".git"))
+	if reason, tracker := trackerRepoReasons[bare]; tracker {
+		logging.Infof("workspace repo selection: selector %q names %s; selecting code repo %q instead (ci#1234)", trimmed, reason, CodeRepoSlug)
+		return CodeRepoSlug, reason
+	}
+	return trimmed, ""
 }
 
 // RepoSlug reduces a repository reference (`owner/name`,
@@ -167,7 +263,13 @@ func RepoPrefix(reference string) string {
 // classifier sees - so the stale identity is dropped and the next turn
 // re-selects a workspace instead of replaying the dead pin.
 func ReconcileTaskRepo(config map[string]interface{}, tags []string, explicitToolInit map[string]interface{}) map[string]interface{} {
-	taskRepo := TaskRepoFromTags(tags)
+	taskRepo, taskRepoReason := ResolveTaskRepoFromTags(tags)
+	if taskRepo != "" {
+		// ci#1234: make the selection attributable from the transcript/logs -
+		// which tag decided the checkout, which repo was chosen and why - so a
+		// sandbox provisioned from the wrong remote can be explained afterwards.
+		logging.Infof("workspace repo selection: resolved task repo %q from dispatch tags (reason: %s)", taskRepo, taskRepoReason)
+	}
 	if config == nil {
 		return config
 	}

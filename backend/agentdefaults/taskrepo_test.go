@@ -44,6 +44,95 @@ func TestTaskRepoFromTags(t *testing.T) {
 	}
 }
 
+// ci#1234: a dispatch may tag the *tracker* repository - `repo:open-chat-go-ci`
+// (the private CI tracker) or `repo:open-chat-go-dev` - because that is where the
+// work item lives. The tracker carries no code to edit, so using it verbatim as
+// the workspace checkout spec provisions a tracker/fixture checkout that cannot
+// reach the code refs: the observed failure was a sandbox whose origin remote was
+// the tracker (native-coder-fixture), i.e. the `repo:` tag did not select the
+// open-chat-go checkout at all. The tag must resolve to the code repository.
+func TestTaskRepoFromTrackerTagsResolvesCodeRepo(t *testing.T) {
+	cases := []struct {
+		name       string
+		tags       []string
+		wantSlug   string
+		wantReason string
+	}{
+		{
+			name:       "owner-qualified tracker tag",
+			tags:       []string{"repo:open-chat/open-chat-go-ci", "ci", "issue:1234"},
+			wantSlug:   "open-chat/open-chat-go",
+			wantReason: trackerRepoReasons["open-chat-go-ci"],
+		},
+		{
+			name:       "tracker tag under the github owner",
+			tags:       []string{"repo:msgmate-io/open-chat-go-ci"},
+			wantSlug:   "msgmate-io/open-chat-go",
+			wantReason: trackerRepoReasons["open-chat-go-ci"],
+		},
+		{
+			name:       "dev tracker tag",
+			tags:       []string{"repo:msgmate-io/open-chat-go-dev"},
+			wantSlug:   "msgmate-io/open-chat-go",
+			wantReason: trackerRepoReasons["open-chat-go-dev"],
+		},
+		{
+			name:       "explicit code repo tag is left alone",
+			tags:       []string{"repo:open-chat/open-chat-go"},
+			wantSlug:   "open-chat/open-chat-go",
+			wantReason: "explicit code repo tag",
+		},
+		{
+			name:       "explicit code repo tag wins over an earlier tracker tag",
+			tags:       []string{"repo:msgmate-io/open-chat-go-ci", "repo:msgmate-io/open-chat-go"},
+			wantSlug:   "msgmate-io/open-chat-go",
+			wantReason: "explicit code repo tag",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotSlug, gotReason := ResolveTaskRepoFromTags(tc.tags)
+			if gotSlug != tc.wantSlug {
+				t.Fatalf("ResolveTaskRepoFromTags(%v) slug = %q, want %q", tc.tags, gotSlug, tc.wantSlug)
+			}
+			if gotReason != tc.wantReason {
+				t.Fatalf("ResolveTaskRepoFromTags(%v) reason = %q, want %q", tc.tags, gotReason, tc.wantReason)
+			}
+			if got := TaskRepoFromTags(tc.tags); got != tc.wantSlug {
+				t.Fatalf("TaskRepoFromTags(%v) = %q, want %q", tc.tags, got, tc.wantSlug)
+			}
+		})
+	}
+}
+
+// ci#1234: a bare tracker name carries no owner, so it is not a slug; it must
+// still resolve to the code repository rather than to nothing (which would let
+// the stale pin / fixture default decide the checkout).
+func TestTaskRepoFromBareTrackerName(t *testing.T) {
+	for _, tag := range []string{"repo:open-chat-go-ci", "repo:open-chat-go-dev", "repo:Open-Chat-Go-CI/"} {
+		got, reason := ResolveTaskRepoFromTags([]string{tag})
+		if got != CodeRepoSlug {
+			t.Fatalf("ResolveTaskRepoFromTags(%q) = %q, want %q", tag, got, CodeRepoSlug)
+		}
+		if reason == "" {
+			t.Fatalf("ResolveTaskRepoFromTags(%q) returned no reason", tag)
+		}
+	}
+}
+
+// ci#1234: the reconciliation must consume the resolved code repo - a tracker
+// tag must rewrite a stored pin that names the tracker.
+func TestReconcileTaskRepoRewritesTrackerPin(t *testing.T) {
+	config := storedPinnedConfig("msgmate-io/open-chat-go-ci")
+	out := ReconcileTaskRepo(config, []string{"repo:msgmate-io/open-chat-go-ci"}, nil)
+	if got := pinnedWorkspaceRepo(out); got != "msgmate-io/open-chat-go" {
+		t.Fatalf("reconciled pin = %q, want msgmate-io/open-chat-go", got)
+	}
+	if got := pinnedWorkspaceRepo(config); got != "msgmate-io/open-chat-go-ci" {
+		t.Fatalf("input config mutated: pin = %q", got)
+	}
+}
+
 // storedPinnedConfig models a role bot's default_shared_config: it carries a
 // stored workspace pin that names the monorepo the bot was configured with,
 // not the task repo of a single dispatch.
