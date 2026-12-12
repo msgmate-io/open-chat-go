@@ -198,8 +198,26 @@ func PromptPrefixDigest(messages []map[string]interface{}, tools []interface{}) 
 // A digest that changes between the consecutive turns of one chat while the
 // transcript is only growing is the signature of a cache-invalidating
 // regression, so it is logged next to the provider's cached_tokens accounting.
-func logPromptPrefixStability(before, after []map[string]interface{}, tools []interface{}) {
+func logPromptPrefixStability(before, after []map[string]interface{}, tools []interface{}) string {
 	moved := len(after) - len(before)
+	digest := PromptPrefixDigest(after, tools)
 	logging.Debugf("[prompt_cache] prefix digest=%s dynamic_segments_moved=%d tools=%d",
-		PromptPrefixDigest(after, tools), moved, len(tools))
+		digest, moved, len(tools))
+	return digest
+}
+
+// logPromptCacheAccounting logs the provider's prompt-cache accounting for one
+// turn next to the digest of the prefix that produced it (ci#1359). A digest
+// that is stable across the consecutive turns of a chat while cached_tokens
+// stays at 0 means the prefix is not being served from the provider cache (or
+// is below its cache granularity) — the difference between "we send a stable
+// prefix" and "the stable prefix actually saves tokens". Emitting both values
+// per turn is what makes the acceptance evidence measurable from sandbox logs
+// without another round-trip.
+func logPromptCacheAccounting(digest string, usage *TokenUsage) {
+	if usage == nil {
+		return
+	}
+	logging.Debugf("[prompt_cache] digest=%s prompt_tokens=%d cached_tokens=%d ratio=%.3f",
+		digest, usage.PromptTokens, usage.CachedTokens(), usage.CacheHitRatio())
 }

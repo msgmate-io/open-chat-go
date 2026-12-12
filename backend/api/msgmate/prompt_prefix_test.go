@@ -106,6 +106,17 @@ func renderCoderRequest(t *testing.T, turn coderTurnFixture) map[string]interfac
 	return buildStreamingRequestBody("openrouter", "coder-model", laidOutMessages, laidOutTools, SamplingParams{})
 }
 
+// naiveCoderMessages assembles a turn's messages without the cache layout:
+// the leading system prompt (with its per-turn state paragraph) plus transcript.
+func naiveCoderMessages(turn coderTurnFixture) []map[string]interface{} {
+	messages := make([]map[string]interface{}, 0, len(turn.transcript)+1)
+	messages = append(messages, map[string]interface{}{
+		"role":    "system",
+		"content": coderSystemPrompt(turn.dynamicState),
+	})
+	return append(messages, turn.transcript...)
+}
+
 // requestParts pulls the cache-relevant parts back out of a rendered body.
 func requestParts(t *testing.T, body map[string]interface{}) ([]map[string]interface{}, []interface{}) {
 	t.Helper()
@@ -293,4 +304,47 @@ func sameJSON(t *testing.T, a, b map[string]interface{}) bool {
 		t.Fatalf("marshal message: %v", err)
 	}
 	return string(encodedA) == string(encodedB)
+}
+
+// TestPromptCacheAccountingLogIsNilSafe guards the pairing of the prefix digest
+// with the provider's cache accounting (ci#1359): a request that produced no
+// usage (failed attempt, test backend) must not panic or log a fake hit, and a
+// real usage report must be rendered from the same digest the layout logged.
+func TestPromptCacheAccountingLogIsNilSafe(t *testing.T) {
+	logPromptCacheAccounting("deadbeefdeadbeef", nil)
+
+	usage := &TokenUsage{PromptTokens: 1000, PromptTokensDetails: PromptTokensDetails{CachedTokens: 800}}
+	if got := usage.CacheHitRatio(); got < 0.799 || got > 0.801 {
+		t.Fatalf("CacheHitRatio = %v, want 0.8", got)
+	}
+	logPromptCacheAccounting("deadbeefdeadbeef", usage)
+
+	empty := &TokenUsage{}
+	logPromptCacheAccounting("deadbeefdeadbeef", empty)
+	if empty.CachedTokens() != 0 || empty.CacheHitRatio() != 0 {
+		t.Fatalf("a zero usage report must render a zero cache hit, got %#v", empty)
+	}
+}
+
+// TestLogPromptPrefixStabilityReturnsLayoutDigest pins the contract the
+// accounting log relies on: the digest returned by the layout log is exactly
+// the digest of the laid-out request prefix, and it is the same for two
+// consecutive turns of one chat (ci#1359).
+func TestLogPromptPrefixStabilityReturnsLayoutDigest(t *testing.T) {
+	first, second := coderTurnFixtures()
+	turn1 := naiveCoderMessages(first)
+	turn2 := naiveCoderMessages(second)
+
+	laidOut1, tools1 := applyPromptCacheLayout(turn1, first.tools)
+	laidOut2, tools2 := applyPromptCacheLayout(turn2, second.tools)
+
+	digest1 := logPromptPrefixStability(turn1, laidOut1, tools1)
+	digest2 := logPromptPrefixStability(turn2, laidOut2, tools2)
+
+	if digest1 != PromptPrefixDigest(laidOut1, tools1) {
+		t.Fatalf("returned digest %q is not the layout digest %q", digest1, PromptPrefixDigest(laidOut1, tools1))
+	}
+	if digest1 != digest2 {
+		t.Fatalf("prefix digest drifted between consecutive turns: %q != %q", digest1, digest2)
+	}
 }
