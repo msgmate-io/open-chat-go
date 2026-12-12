@@ -877,21 +877,25 @@ jobs:
             fi
             tokens="$(cut -f6 "$f" | tr -d '\t\r\n')"
             if [ -n "$tokens" ] && [ "$tokens" != "-" ] && [ "$tokens" != "null" ]; then
-              # Token-usage cell (ci#1364). Accept both the legacy
-              # "in:N out:M" pair and the full ci#1364 envelope
-              # "in:N cached:C (R%) out:M think:K total:T calls:X tools:Y";
-              # unknown shapes stay untouched (and are warned about) so the
-              # ci#479 regression guard keeps seeing the same report.
-              tokens_cell="$(printf '%s' "$tokens" | sed -E \
-                -e 's/^in:([0-9]+) out:([0-9]+)$/in: \1 - out: \2/' \
-                -e 's/ in:/<br\/>in:/' -e 's/ cached:/<br\/>cached:/' \
-                -e 's/ out:/<br\/>out:/' -e 's/ think:/<br\/>think:/' \
-                -e 's/ total:/<br\/>total:/' -e 's/ calls:/<br\/>calls:/' \
-                -e 's/ tools:/<br\/>tools:/')"
-              case "$tokens_cell" in
-                in:*|*"<br/>"*) runtime="${runtime}<br/>${tokens_cell}" ;;
-                *) echo "::warning::unexpected token usage format in $f: '$tokens'" ;;
-              esac
+              # Token-usage cell (ci#1364). Render the legacy "in:N out:M" pair
+              # byte-identically (the ci#479 regression guard diffes the report)
+              # and lay out the full ci#1364 envelope
+              # "in:N cached:C (R%) out:M think:K total:T calls:X tools:Y" as
+              # multi-line cells; unknown shapes stay untouched with a warning.
+              legacy_cell="$(printf '%s' "$tokens" | sed -E 's/^in:([0-9]+) out:([0-9]+)$/in: \1 · out: \2/')"
+              if [ "$legacy_cell" != "$tokens" ]; then
+                runtime="${runtime}<br/>${legacy_cell}"
+              else
+                tokens_cell="$(printf '%s' "$tokens" | sed -E \
+                  -e 's/ in:/<br\/>in:/' -e 's/ cached:/<br\/>cached:/' \
+                  -e 's/ out:/<br\/>out:/' -e 's/ think:/<br\/>think:/' \
+                  -e 's/ total:/<br\/>total:/' -e 's/ calls:/<br\/>calls:/' \
+                  -e 's/ tools:/<br\/>tools:/')"
+                case "$tokens_cell" in
+                  in:*|*"<br/>"*) runtime="${runtime}<br/>${tokens_cell}" ;;
+                  *) echo "::warning::unexpected token usage format in $f: '$tokens'" ;;
+                esac
+              fi
             fi
             model="$(cut -f5 "$f" | tr -d '\t\r\n')"
             [ -z "$model" ] && model="-"
