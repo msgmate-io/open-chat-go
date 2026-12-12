@@ -260,6 +260,22 @@ def budget_violations(usage: Usage, budget: Dict[str, Any]) -> List[str]:
             violations.append(f"{field} tokens {value} exceed {key}={limit}")
         elif comparator is min and value < limit:
             violations.append(f"{field} tokens {value} below {key}={limit}")
+    # Call counts and reasoning tokens (ci#1364): a test can cap how many model
+    # / tool round-trips it needs, so a runaway agent loop is caught even when
+    # the token counters stay inside the prompt/completion limits.
+    for key, field, label in (
+        ("reasoning_tokens_max", "reasoning", "reasoning tokens"),
+        ("model_calls_max", "model_calls", "model calls"),
+        ("tool_calls_max", "tool_calls", "tool calls"),
+    ):
+        limit = _as_int(budget.get(key))
+        if limit is None:
+            continue
+        value = getattr(usage, field)
+        if value is None:
+            continue
+        if value > limit:
+            violations.append(f"{label} {value} exceed {key}={limit}")
     ratio_min = budget.get("cache_hit_ratio_min")
     if ratio_min is not None:
         try:
