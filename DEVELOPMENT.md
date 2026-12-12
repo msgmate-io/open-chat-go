@@ -81,6 +81,15 @@ section honest - it fails if the doc stops naming the private full-profile suite
 as the verifier, or if the `run-pr-ci-go-tests` job stops being the core-only job
 described here.
 
+The run itself says so too. `run-pr-ci-go-tests` measures the packages it could
+not load (`go list -e`: everything flagged `Error`/`Incomplete`) and pipes them
+through `development/scripts/pr-ci-go-coverage-note.sh`, which emits a
+`::warning` annotation and a `GITHUB_STEP_SUMMARY` block naming the private
+full-profile suite as the authoritative verifier and listing every
+touched-but-unverified `backend/<pkg>`. An empty list prints nothing - full
+coverage needs no note. `development/scripts/tests/test_pr_ci_go_coverage_note.sh`
+pins that behaviour and the job wiring, hermetically.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so

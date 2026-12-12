@@ -1582,6 +1582,28 @@ jobs:
       # One writer per key, on the lightest shard, and only when the stable key
       # missed. A re-run of the same dependency graph hits the cache and skips
       # the upload entirely.
+      # ci#1223: a green core-only run is not tree coverage. Measure which
+      # packages this run could not load - they (transitively) import a private
+      # `github.com/msgmate-io/*` integration module - and say so, naming the
+      # authoritative verifier. The compile gap is by design; the silence was not.
+      - name: Report core-only coverage narrowing (ci#1223)
+        if: always() && steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          # `-e` keeps going on packages whose imports cannot be resolved, so
+          # Error/Incomplete is exactly the private-module subset.
+          unloadable="$(
+            go list -e -f '{{if or .Error .Incomplete}}{{.ImportPath}}{{end}}' ./... 2>/dev/null \
+              | grep -v '^$' || true
+          )"
+          if [ -z "$unloadable" ]; then
+            echo "Core-only Go run covered the whole module set (ci#1223: no narrowing)."
+            exit 0
+          fi
+          printf '%s\n' "$unloadable" \
+            | bash "$GITHUB_WORKSPACE/development/scripts/pr-ci-go-coverage-note.sh"
+
       - name: Save Go build cache
         if: always() && steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != '' && matrix.shard == 4 && steps.go-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -3806,6 +3828,15 @@ jobs:
           set -euo pipefail
           bash -n development/scripts/tests/test_authoritative_verifier_doc.sh
           bash development/scripts/tests/test_authoritative_verifier_doc.sh
+
+      # ci#1223: the coverage note is the deliverable, not the run's exit code.
+      # Pin it hermetically (no Go toolchain, no network) so a later edit cannot
+      # drop the verifier's name or the touched-but-unverified package list.
+      - name: PR CI core-only coverage note unit tests (ci#1223)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_pr_ci_go_coverage_note.sh
+          bash development/scripts/tests/test_pr_ci_go_coverage_note.sh
 
       # ci#1248: the private suite handshake must be idempotent per head. A
       # label-event re-run (or any second event for the same commit) must never
