@@ -141,8 +141,11 @@ func (h *ChatsHandler) ListMessages(w http.ResponseWriter, r *http.Request) {
 		Where("chat_id = ?", chat.ID).
 		Where("deleted_at IS NULL")
 
-	// Now list the messages paginated
+	// Now list the messages paginated. The projection leaves `content` (legacy
+	// bytea payload, never read here) on the row instead of detoasting it for
+	// every listed message (ci#1284).
 	result = messageQuery.Scopes(database.Paginate(&messages, &pagination, messageQuery)).
+		Select(messageListColumns).
 		Preload("Sender").
 		Find(&messages)
 
