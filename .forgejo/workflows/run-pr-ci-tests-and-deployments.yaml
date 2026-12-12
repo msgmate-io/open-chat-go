@@ -4310,9 +4310,22 @@ jobs:
           if [ -x ".venv/bin/python" ]; then
             PYTHON=".venv/bin/python"
           fi
+          # ci#1244: this step's output has arrived empty in the runner log
+          # even when the step fails (the failure surfaces only as the step's
+          # exit status), so state the interpreter, the exit code and the log
+          # size before dumping the log. That distinguishes "the script never
+          # ran" from "the log was produced but not captured".
+          echo "frozen-workspace: interpreter ${PYTHON} ($("$PYTHON" --version 2>&1 || true))"
           log="$(mktemp)"
-          "$PYTHON" development/scripts/check_frozen_workspace.py --root . >"$log" 2>&1
-          rc=$?
+          echo "frozen-workspace: log ${log}"
+          # Stream the report live through tee instead of only into a temp
+          # file: a step whose output is captured at completion loses every
+          # line if the process/container goes away early (the previous CI
+          # failure left the log empty with rc=1). PYTHONUNBUFFERED keeps the
+          # script from block-buffering its report.
+          PYTHONUNBUFFERED=1 "$PYTHON" development/scripts/check_frozen_workspace.py --root . 2>&1 | tee "$log"
+          rc=${PIPESTATUS[0]}
+          echo "frozen-workspace: check_frozen_workspace.py --root . exited ${rc}; log $(wc -c <"$log" | tr -d ' ') byte(s), $(wc -l <"$log" | tr -d ' ') line(s)"
           cat "$log"
           if [ "$rc" -ne 0 ]; then
             # The runner log is not readable through the API, so put the
