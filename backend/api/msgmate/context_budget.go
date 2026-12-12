@@ -1228,7 +1228,14 @@ func TruncateToolResultForTool(result, toolName string, limits ToolResultLimits)
 // exactly the same function instead of re-implementing it.
 func CompactAndReportContext(messages []map[string]interface{}, chatUUID string, budget ContextBudget, truncatedToolResults int) ([]map[string]interface{}, ContextUsageReport) {
 	budget = budget.WithDefaults()
-	currentMessages := messages
+	// ci#1363 (umbrella ci#1357): before the budget guard runs, replace every
+	// historical tool result except the newest few with a compact one-line
+	// summary and hard-cap each replayed result. ci#1283 took the payloads off
+	// the hot message row, but the rebuilt model context still replayed them, so
+	// the prompt grew with every call. This runs inside the one function that
+	// both the native tool loop and a self-driving integration call, so history
+	// replay and in-turn growth are both covered.
+	currentMessages := CompactToolResultsForContext(messages)
 
 	// ci#822 r46: resolve the notice *first* and reserve its length in the
 	// compaction budget. The notice is merged into the leading system message,
