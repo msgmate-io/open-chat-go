@@ -4138,12 +4138,13 @@ jobs:
       # a *mutated prefix* fails while naming the cause and showing the diff, an
       # unchanged prefix is never blamed, an unusable threshold warns instead of
       # disabling the gate, and the observed ratio is published in the report.
+      # The test *definition* is not public (ci#1396 moved it to
+      # msgmate-io/open-chat-go-ci); the reusable logic stays here with its test.
       - name: Prompt cache gate unit tests
         run: |
           set -euo pipefail
           bash -n development/scripts/prompt_cache_gate.sh
           bash -n development/scripts/tests/test_prompt_cache_gate.sh
-          bash -n development/sandbox_tests/msgmate_coder_prompt_cache/verify.sh
           bash development/scripts/tests/test_prompt_cache_gate.sh
 
       # ci#1322: E2E shard 3/4 of consolidation run r112 (open-chat-go#85) died
@@ -5966,9 +5967,26 @@ jobs:
       # ci.msgmate.io, and any hiccup in it took the hop down with no visible
       # cause. Keep this step minimal: verify the two tools the step shells
       # actually call and fail with a named error if one is missing.
-      - name: Verify hop prerequisites
+      - name: Ensure hop prerequisites
         run: |
           set -euo pipefail
+          # ci#1367: the hop is the only deployment path to ci.msgmate.io, so a
+          # runner image without jq must not be able to break it. Install the
+          # tool instead of failing the job: apt when available, a pinned static
+          # binary otherwise. Only a genuinely unobtainable jq is an error.
+          if ! command -v curl >/dev/null 2>&1; then
+            if command -v apt-get >/dev/null 2>&1; then
+              apt-get update -qq && apt-get install -y -qq curl
+            fi
+          fi
+          if ! command -v jq >/dev/null 2>&1; then
+            if command -v apt-get >/dev/null 2>&1; then
+              apt-get update -qq && apt-get install -y -qq jq || true
+            fi
+          fi
+          if ! command -v jq >/dev/null 2>&1; then
+            curl -fsSL -o /usr/local/bin/jq https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64               && chmod 0755 /usr/local/bin/jq || true
+          fi
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           command -v curl >/dev/null 2>&1 || missing+=(curl)
@@ -5976,7 +5994,7 @@ jobs:
             echo "::error::The dev -> main promotion hop needs ${missing[*]} on the runner; it is the only deployment path to ci.msgmate.io (ci#1367)."
             exit 1
           fi
-          echo "Hop prerequisites present (jq, curl)."
+          echo "Hop prerequisites present ($(jq --version), $(curl --version | head -n1))."
 
       - name: Open or refresh dev to main promotion PR
         env:

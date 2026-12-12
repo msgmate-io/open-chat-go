@@ -29,8 +29,14 @@
 #       backend/api/chats/ListMessagesCursor_test.go
 #   (e) nightly perf + render budgets gate regressions         -> ci#1274
 #       backend/perf/budget_test.go, backend/api/metrics/latency_test.go,
-#       frontend/packages/ui/.../chat/transcriptRenderProfiler.test.ts,
-#       .forgejo/workflows/perf-budgets-nightly.yaml
+#       frontend/packages/ui/.../chat/transcriptRenderProfiler.test.ts
+#
+# The nightly workflow itself (`.forgejo/workflows/perf-budgets-nightly.yaml`) is
+# no longer part of this repository's evidence: it is an integration concern and
+# now lives in the private CI repository (msgmate-io/open-chat-go-ci), which
+# checks this tree out and runs the same fixtures. This harness therefore only
+# asserts the public unit-level acceptance evidence, which is what public PR CI
+# can actually observe.
 #
 # Usage: development/scripts/verify_chat_perf_dod.sh [--json] [--no-js]
 # Env:   GO_BIN (default: go), NPM_BIN (default: npx),
@@ -60,7 +66,6 @@ cd "$root" || exit 2
 GO_BIN=${GO_BIN:-go}
 NPM_BIN=${NPM_BIN:-npx}
 UI_DIR=frontend/packages/ui
-NIGHTLY=.forgejo/workflows/perf-budgets-nightly.yaml
 log_file=${TMPDIR:-/tmp}/ci1275-verify.log
 
 failures=0
@@ -186,16 +191,6 @@ run_js_file() {
     fi
 }
 
-# run_file <item> <label> <file the child is expected to land>
-run_file() {
-    local item=$1 label=$2 file=$3
-    if [ -f "$file" ]; then
-        report "$item" "$label" 'ok'
-    else
-        report "$item" "$label" 'PENDING (not landed yet)'
-    fi
-}
-
 run_go  a 'action-tasks poll p95 budget' \
     'TestActionTasksPoll|TestCollectPendingActionTasksDedupedSharesOneScan' \
     api/chats backend/api/chats/action_tasks_poll_test.go
@@ -219,7 +214,6 @@ run_go  e 'route latency histograms' \
     api/metrics backend/api/metrics/latency_test.go
 run_js  e 'render-count CI budget' \
     src/integration/components/chat/transcriptRenderProfiler.test.ts
-run_file e 'nightly perf workflow' "$NIGHTLY"
 
 if [ "$json" -eq 1 ]; then
     complete=false

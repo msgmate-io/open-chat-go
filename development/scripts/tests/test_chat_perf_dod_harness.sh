@@ -31,7 +31,6 @@ landed_files=(
     backend/api/chats/ListMessagesCursor_test.go
     backend/perf/budget_test.go
     backend/api/metrics/latency_test.go
-    .forgejo/workflows/perf-budgets-nightly.yaml
     frontend/packages/ui/src/integration/components/chat/transcript-memo.test.ts
     frontend/packages/ui/src/integration/components/chat/transcriptRenderProfiler.test.ts
 )
@@ -138,7 +137,7 @@ expect_absent() { # needle, description
 # --- every child landed and green -> complete, exit 0 -----------------------
 expect_exit 0 "all children green is a complete DoD" GO_STUB_MODE=pass JS_STUB_MODE=pass
 expect_contains 'ci#1275 DoD: complete' 'complete verdict is printed'
-expect_contains 'ok=8 pending=0 failed=0 skipped=0' 'all eight checks counted as ok'
+expect_contains 'ok=7 pending=0 failed=0 skipped=0' 'all seven checks counted as ok'
 expect_absent 'PENDING' 'no check is reported pending when everything landed'
 expect_absent 'SKIP' 'no check is skipped when the toolchains are present'
 
@@ -236,14 +235,21 @@ set -e
 expect_contains 'PENDING (acceptance test not landed yet)' 'missing render test file is reported as pending'
 expect_contains 'ci#1275 DoD: incomplete' 'missing render test keeps the DoD incomplete'
 
-# --- the nightly perf workflow file is itself part of the DoD --------------
+# --- the nightly perf workflow is no longer this repository's evidence -------
+# ci#1396 moved `.forgejo/workflows/perf-budgets-nightly.yaml` to the private CI
+# repository, so the harness must NOT treat its absence here as a pending DoD
+# child (that would pin the umbrella permanently incomplete).
 new_repo
 rm -f "$repo/.forgejo/workflows/perf-budgets-nightly.yaml"
 set +e
 case_out=$(run_harness GO_STUB_MODE=pass JS_STUB_MODE=pass)
 set -e
-expect_contains 'nightly perf workflow' 'nightly perf workflow is one of the checks'
-expect_contains 'ci#1275 DoD: incomplete' 'a missing nightly workflow keeps the DoD incomplete'
+if printf '%s' "$case_out" | grep -q 'nightly perf workflow'; then
+    record "not ok" "the private nightly workflow is not a public DoD check" "$case_out"
+else
+    record ok "the private nightly workflow is not a public DoD check"
+fi
+expect_contains 'ci#1275 DoD: complete' 'all landed children plus no nightly workflow is complete'
 
 # --- --json emits a machine-readable verdict -------------------------------
 case_no=$(( case_no + 1 ))
@@ -260,7 +266,7 @@ doc = json.load(sys.stdin)
 assert doc["complete"] is False, doc
 assert doc["pending"] >= 1, doc
 assert doc["failed"] == 0, doc
-assert len(doc["checks"]) == 8, doc
+assert len(doc["checks"]) == 7, doc
 assert {c["item"] for c in doc["checks"]} == {"a", "b", "c", "d", "e"}, doc
 assert all(c["status"] for c in doc["checks"]), doc
 ' 2>/dev/null; then
@@ -281,7 +287,7 @@ if printf '%s' "$out" | python3 -c '
 import json, sys
 doc = json.load(sys.stdin)
 assert doc["complete"] is True, doc
-assert doc["ok"] == 8, doc
+assert doc["ok"] == 7, doc
 ' 2>/dev/null; then
     record ok "--json reports complete when every child is green"
 else
@@ -305,7 +311,7 @@ case_out=$(run_harness GO_STUB_MODE=pass JS_STUB_MODE=pass)
 set -e
 expect_contains 'ci#1275 DoD: complete' 'a child landed under its alternate path still counts as landed'
 expect_absent 'PENDING' 'no candidate mismatch produces a false PENDING'
-expect_contains 'ok=8 pending=0 failed=0 skipped=0' 'alternate-location children are counted as ok'
+expect_contains 'ok=7 pending=0 failed=0 skipped=0' 'alternate-location children are counted as ok'
 
 # ... and when neither candidate exists the check is still PENDING, never ok.
 new_repo
