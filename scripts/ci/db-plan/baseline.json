@@ -1,0 +1,6 @@
+[
+  {"name": "messages_list", "cost": 60, "sql": "SELECT id, uuid, chat_id, created_at, updated_at, read_at, sender_id, receiver_id, data_type, text, tool_calls, meta_data FROM messages WHERE deleted_at IS NULL AND chat_id = 1 ORDER BY created_at DESC, id DESC LIMIT 50"},
+  {"name": "action_tasks_batch", "cost": 40, "sql": "SELECT id, uuid, chat_id, created_at, meta_data, tool_calls, text FROM messages WHERE deleted_at IS NULL AND chat_id = 1 ORDER BY created_at DESC, id DESC LIMIT 10"},
+  {"name": "status_tail", "cost": 40, "sql": "SELECT id, chat_id, created_at, data_type, sender_id, tool_calls, meta_data FROM messages WHERE deleted_at IS NULL AND chat_id = 1 ORDER BY created_at DESC, id DESC LIMIT 25"},
+  {"name": "streaming_get", "cost": 5, "sql": "SELECT id, uuid, chat_id, session_id, seq, text, updated_at FROM streaming_messages WHERE session_id = 'fixture-session-7' AND deleted_at IS NULL ORDER BY seq DESC LIMIT 1"}
+]
