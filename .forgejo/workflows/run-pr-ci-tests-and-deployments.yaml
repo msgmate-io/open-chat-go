@@ -114,6 +114,15 @@ on:
       - main
 
 concurrency:
+  # Each pull-request run (opened/synchronize/label event) gets its own group.
+  # Forgejo starts this workflow for label events even though they are not in
+  # `on.pull_request.types`, and a label event shares the PR-number group; with
+  # `cancel-in-progress: true` the private dispatch's `ci-private-*` labels
+  # therefore cancelled the very run waiting for the private verdict, so no
+  # consolidation/promotion could ever go green (ci#1078/ci#1267). The run id
+  # keeps the real run alive; superseded verdicts are still reconciled by the
+  # gate. Push arms keep their ref-keyed group.
+  #
   # Key pull-request runs by PR number ALONE so a new push cancels every
   # in-flight run of the same pull request (ci#1207).
   #
@@ -149,10 +158,7 @@ concurrency:
         && format('{0}-push', github.ref_name)
         || github.event.action == 'closed'
         && format('merged-deploy-{0}-{1}', github.event.pull_request.base.ref, github.event.pull_request.merge_commit_sha)
-        || (github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared')
-        && contains(github.event.label.name, 'ci-private-')
-        && format('pr-ci-gate-{0}', github.event.pull_request.number)
-        || format('pr-ci-{0}-{1}', github.event.pull_request.number, github.event.action || 'none') }}
+        || format('pr-ci-{0}-{1}', github.event.pull_request.number, github.run_id) }}
   cancel-in-progress: true
 
 permissions:
