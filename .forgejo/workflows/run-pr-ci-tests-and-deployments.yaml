@@ -5877,11 +5877,19 @@ jobs:
             echo "Not a dev merge; skipping the dev -> main promotion PR."
             exit 0
           fi
-          # ci#1067 follow-up: a nested `${{ ... }}` template inside a
+          # ci#1067 follow-up: a nested expression template inside a
           # `${VAR:-fallback}` expansion is ambiguous - bash can close the
           # parameter expansion at the template's brace, which appends the
           # tail of the fallback to a *set* GITHUB_API_URL (`.../api/v1}`) and
           # breaks every request. Resolve the override first, then fall back.
+          # ci#1367: this comment used to spell the template out literally with
+          # a dotted placeholder. Forgejo's expression lexer scans a `run:` body
+          # for a literal template marker and then parses what follows as an
+          # expression; `...` lexes as a variable access starting with a dot and
+          # the run-step fails with "unexpected token '.'", which makes the whole
+          # job "not usable" (the promotion jobs failed at Set up job after ~1s
+          # and the dev -> main hop stayed dead). Never write a dotted literal
+          # template marker inside a run body again.
           api="${GITHUB_API_URL:-}"
           [ -n "$api" ] || api="${{ github.server_url }}/api/v1"
           compare_json="$(curl -fsSL \
@@ -6132,11 +6140,19 @@ jobs:
             echo "Not a dev merge; skipping the divergence guard."
             exit 0
           fi
-          # ci#1067 follow-up: a nested `${{ ... }}` template inside a
+          # ci#1067 follow-up: a nested expression template inside a
           # `${VAR:-fallback}` expansion is ambiguous - bash can close the
           # parameter expansion at the template's brace, which appends the
           # tail of the fallback to a *set* GITHUB_API_URL (`.../api/v1}`) and
           # breaks every request. Resolve the override first, then fall back.
+          # ci#1367: this comment used to spell the template out literally with
+          # a dotted placeholder. Forgejo's expression lexer scans a `run:` body
+          # for a literal template marker and then parses what follows as an
+          # expression; `...` lexes as a variable access starting with a dot and
+          # the run-step fails with "unexpected token '.'", which makes the whole
+          # job "not usable" (the promotion jobs failed at Set up job after ~1s
+          # and the dev -> main hop stayed dead). Never write a dotted literal
+          # template marker inside a run body again.
           api="${GITHUB_API_URL:-}"
           [ -n "$api" ] || api="${{ github.server_url }}/api/v1"
           auth=(-H "Authorization: Bearer ${PR_TOKEN}"
