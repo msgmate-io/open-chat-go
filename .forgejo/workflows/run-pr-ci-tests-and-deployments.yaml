@@ -3856,6 +3856,21 @@ jobs:
           bash -n development/scripts/tests/test_authoritative_verifier_doc.sh
           bash development/scripts/tests/test_authoritative_verifier_doc.sh
 
+      # ci#1316: the deploy-approval triage section had three load-bearing
+      # falsehoods, and each one sent a triaging agent the wrong way: it claimed
+      # `deploy-trigger.yaml` closes the ticket "once the deploy settles" (it
+      # closes only when every target succeeded, so a red target leaves the
+      # ticket open), it documented the CI dispatch id as run-keyed
+      # `ci-merged-<run_id>-<run_attempt>` (it is SHA-keyed `ci-merged-<sha12>`
+      # since ci#1305), and it told you to find verdicts with `state=closed` -
+      # which hides exactly the failed dispatches it exists to find. Pin the
+      # section against the workflow's own id derivation.
+      - name: Deploy-approval triage doc self-test (ci#1316)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_deploy_approval_triage_doc.sh
+          bash development/scripts/tests/test_deploy_approval_triage_doc.sh
+
       # ci#1248: the private suite handshake must be idempotent per head. A
       # label-event re-run (or any second event for the same commit) must never
       # dispatch a second private run: the head is claimed with
