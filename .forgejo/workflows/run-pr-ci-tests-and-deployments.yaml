@@ -409,6 +409,10 @@ jobs:
       pr_deploy_url: ${{ steps.context.outputs.pr_deploy_url }}
       pr_slug: ${{ steps.context.outputs.pr_slug }}
       unique_suffix: ${{ steps.context.outputs.unique_suffix }}
+      # Comma-separated preview variants to deploy (`core`, `full`). Both by
+      # default; narrowed by the preview-core / preview-full labels.
+      preview_variants: ${{ steps.context.outputs.preview_variants }}
+      pr_deploy_url_full: ${{ steps.context.outputs.pr_deploy_url_full }}
       should_deploy: ${{ steps.context.outputs.should_deploy }}
       should_test: ${{ steps.context.outputs.should_test }}
       should_e2e_test: ${{ steps.context.outputs.should_e2e_test }}
@@ -546,6 +550,21 @@ jobs:
             SOURCE_REPOSITORY="${{ github.repository }}"
             DEPLOY_TRIGGER="pr-preview"
             SHOULD_DEPLOY="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'deploy' || true)"
+            # Preview variants: `deploy` deploys BOTH a core-only and a
+            # full-profile server by default; `preview-core` / `preview-full`
+            # narrow that to the selected variant(s). The full image is built
+            # and deployed entirely inside the private CI repository.
+            SHOULD_PREVIEW_CORE="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'preview-core' || true)"
+            SHOULD_PREVIEW_FULL="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'preview-full' || true)"
+            PREVIEW_VARIANTS=""
+            if [ -n "$SHOULD_DEPLOY" ]; then
+              if [ -n "$SHOULD_PREVIEW_CORE$SHOULD_PREVIEW_FULL" ]; then
+                [ -n "$SHOULD_PREVIEW_CORE" ] && PREVIEW_VARIANTS="core"
+                [ -n "$SHOULD_PREVIEW_FULL" ] && PREVIEW_VARIANTS="${PREVIEW_VARIANTS:+$PREVIEW_VARIANTS,}full"
+              else
+                PREVIEW_VARIANTS="core,full"
+              fi
+            fi
             SHOULD_TEST="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'test' || true)"
             # E2E has several accepted label aliases (e2e/test-e2e/test); when
             # more than one alias label is present the grep would return
@@ -673,8 +692,10 @@ jobs:
               PR_SLUG="pr"
             fi
             PR_DEPLOY_HOST="${PR_SLUG}-${UNIQUE_SUFFIX}.pr-env.msgmate.io"
+            PR_DEPLOY_HOST_FULL="${PR_SLUG}-${UNIQUE_SUFFIX}-full.pr-env.msgmate.io"
           else
             PR_DEPLOY_HOST=""
+            PR_DEPLOY_HOST_FULL=""
           fi
           # Generic approval environments: the deployment identities are
           # resolved in the private CI repository.
@@ -708,6 +729,12 @@ jobs:
           else
             echo "pr_deploy_url=" >> "$GITHUB_OUTPUT"
           fi
+          if [ -n "$PR_DEPLOY_HOST_FULL" ]; then
+            echo "pr_deploy_url_full=https://$PR_DEPLOY_HOST_FULL" >> "$GITHUB_OUTPUT"
+          else
+            echo "pr_deploy_url_full=" >> "$GITHUB_OUTPUT"
+          fi
+          echo "preview_variants=$PREVIEW_VARIANTS" >> "$GITHUB_OUTPUT"
           echo "should_deploy=$SHOULD_DEPLOY" >> "$GITHUB_OUTPUT"
           echo "should_test=$SHOULD_TEST" >> "$GITHUB_OUTPUT"
           echo "should_e2e_test=$SHOULD_E2E_TEST" >> "$GITHUB_OUTPUT"
@@ -4440,6 +4467,7 @@ jobs:
               --arg sourcePrNumber "${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}" \
               --arg prSlug "${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_slug }}" \
               --arg uniqueSuffix "${{ needs.run-pr-ci-tests-and-deployments.outputs.unique_suffix }}" \
+              --arg previewVariants "${{ needs.run-pr-ci-tests-and-deployments.outputs.preview_variants }}" \
               --arg botUser "$DEPLOY_BOT_USER" \
               --arg dispatchRunId "$DISPATCH_RUN_ID" \
               '{
@@ -4449,6 +4477,7 @@ jobs:
                   PR_NUMBER: $sourcePrNumber,
                   PR_SLUG: $prSlug,
                   UNIQUE_SUFFIX: $uniqueSuffix,
+                  PREVIEW_VARIANTS: (if $previewVariants == "" then "core" else $previewVariants end),
                   TARGET_REF: $targetRef,
                   BUILT_IMAGE_URL: $imageUrl,
                   SOURCE_REPOSITORY: $sourceRepository,
@@ -5276,6 +5305,23 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+      - name: Compose the preview deploy step
+        if: steps.guard.outputs.should_run == 'true'
+        env:
+          CORE_URL: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url }}
+          FULL_URL: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url_full }}
+          VARIANTS: ${{ needs.run-pr-ci-tests-and-deployments.outputs.preview_variants }}
+        run: |
+          set -euo pipefail
+          line='- [x] `(3) deploy`'
+          case ",${VARIANTS:-core}," in
+            *,core,*) [ -n "${CORE_URL:-}" ] && line="$line [\`core=${CORE_URL}\`](${CORE_URL})" ;;
+          esac
+          case ",${VARIANTS:-core}," in
+            *,full,*) [ -n "${FULL_URL:-}" ] && line="$line [\`full=${FULL_URL}\`](${FULL_URL})" ;;
+          esac
+          printf 'DEPLOY_STEP_MARKDOWN=%s\n' "$line" >> "$GITHUB_ENV"
+
       - name: Update progress comment after approved dispatch
         if: steps.guard.outputs.should_run == 'true'
         env:
@@ -5289,7 +5335,7 @@ jobs:
           set -euo pipefail
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.image_url != '' && format('- [x] `(2) build` `image={0}`', needs.run-pr-ci-tests-and-deployments.outputs.image_url) || '- [ ] ~~`(2) build` `skipped`~~' }}'
-          TPL_STEP_DEPLOY='- [x] `(3) deploy` [`url=${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url }}`](${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url }})'
+          TPL_STEP_DEPLOY: ${{ env.DEPLOY_STEP_MARKDOWN }}
           TPL_STEP_TEST='${{ (needs.run-pr-ci-go-tests.result != 'skipped' || needs.run-pr-ci-ai-mock-tests.outputs.ai_mock_status != 'skipped') && format('- [x] `(4) test` `go={3}` `ai-mock={4}` `ai-real={5}`', needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url, github.run_id, needs.run-pr-ci-tests-and-deployments.outputs.pr_number, needs.run-pr-ci-go-tests.result == 'success' && 'passed' || (needs.run-pr-ci-go-tests.result == 'skipped' && 'skipped' || 'failed'), needs.run-pr-ci-ai-mock-tests.outputs.ai_mock_status, 'running') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && '- [x] `(5) release build` `dispatched`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
           TPL_STEP_ANDROID_RELEASE='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_release_android != '' && format('- [x] `(6) android release` [`dispatched`]({0})', needs.run-pr-ci-tests-and-deployments.outputs.android_release_run_url) || '- [ ] ~~`(6) android release` `skipped`~~' }}'
