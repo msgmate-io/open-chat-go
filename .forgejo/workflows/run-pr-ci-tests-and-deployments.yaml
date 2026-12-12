@@ -608,7 +608,13 @@ jobs:
               SHOULD_SANDBOX_TEST="sandbox-test"
               SHOULD_SANDBOX_TAGS=""
               SHOULD_BUILD="build"
-              SHOULD_RELEASE_ANDROID="release-android"
+              # `release-android` is NOT part of the forced suite: it dispatches
+              # `release-apk.yml` in msgmate-io/open-chat-go-mobile, which is a
+              # release path, not a test. Forcing it made every production
+              # promotion PR fail in the context job when that dispatch could not
+              # be made ("workflow not found" / HTTP 404), which then skipped the
+              # Go/E2E suites and turned `pr-test-merge-requirement` red - the
+              # production hop could never merge.
               SHOULD_AI_TEST_MOCK="ai-test-mock"
               SHOULD_AI_TEST_REAL="ai-test-real"
               SHOULD_TEST_CORE_ONLY="test-core-only"
@@ -794,9 +800,15 @@ jobs:
           status_code="204"
           forgejo_dispatch_payload "${MOBILE_RELEASE_REPO}" "${MOBILE_RELEASE_WORKFLOW}" "$payload" 2>/tmp/android_release_dispatch.json || status_code="000"
           if [ "$status_code" != "204" ]; then
-            echo "::error::Failed to dispatch Android release workflow (status $status_code)."
-            cat /tmp/android_release_dispatch.json || true
-            exit 1
+            # A cross-repo dispatch outage (404 "workflow not found", a network
+            # failure, ...) must not fail the whole PR CI context job: every
+            # suite and the merge gate hang off this job, so one optional
+            # Android build would turn an otherwise green PR red. Report it and
+            # continue with the rest of the suite.
+            echo "::warning::Could not dispatch the Android release workflow (status $status_code); continuing without it."
+            cat /tmp/android_release_dispatch.json 2>/dev/null || true
+            echo "android_release_run_url=" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
           run_url="${{ github.server_url }}/${MOBILE_RELEASE_REPO}/actions/workflows/${MOBILE_RELEASE_WORKFLOW}"
