@@ -253,6 +253,7 @@ var Tabels []interface{} = []interface{}{
 	&SharedChatInstance{},
 	&ChatPin{},
 	&Message{},
+	&MessageToolCallDetail{},
 	&StreamingMessage{},
 	&UploadedFile{},
 	&FileAccess{},
@@ -280,6 +281,8 @@ var Migrations []Migration = []Migration{
 	TableMigration{&Contact{}},
 	ChatAndMessageMigration{}, // Migrates: 'Chat', 'SharedChatConfig', 'Message'
 	NormalizeMessageMetaDataMigration{},
+	// Tool-call arguments/results move off the hot messages row (ci#1283).
+	MessageToolCallDetailMigration{},
 	TableMigration{&StreamingMessage{}},
 	TableMigration{&ChatSettings{}},
 	TableMigration{&SharedChatInstance{}},
