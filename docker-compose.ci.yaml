@@ -7,7 +7,7 @@ services:
     ports:
       - "${BACKEND_PORT:-1984}:1984"
     environment:
-      ROOT_CREDENTIALS: "admin:password"
+      ROOT_CREDENTIALS: "admin:AdminPass1!"
       HOST: "0.0.0.0"
       PORT: 1984
       REDIS_URL: "redis://redis:6379/0"

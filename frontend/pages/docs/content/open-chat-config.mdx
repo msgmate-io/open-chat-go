@@ -226,7 +226,7 @@ provider credential the bots will use.
 | Field | Purpose |
 | --- | --- |
 | `username` | Login name (required). |
-| `password` | Initial password; keep it behind an anchor in real deployments. |
+| `password` | Initial password; keep it behind an anchor in real deployments. It must satisfy the password policy: at least 8 characters with a letter, a number and a special character (see below). |
 | `email` | Contact and OIDC linking. |
 | `is_admin` | Grants the admin surfaces. |
 | `is_automated` | Marks the account as a bot/service identity (cannot log in interactively by default). |
@@ -234,6 +234,13 @@ provider credential the bots will use.
 The seed is **idempotent**: on every start the account is ensured, its
 attributes are reconciled, and an existing password hash is preserved unless the
 entry explicitly replaces it. Re-running the same document is always safe.
+
+Declared passwords must satisfy the server's password policy: at least 8
+characters, containing a letter, a number and a special character. This applies
+to `bootstrap.users[].password`, to a bot's `password`, and to
+`ROOT_CREDENTIALS`; a document that violates it fails the boot seed (under
+`DEBUG=true` the check is relaxed). Existing accounts seeded by an earlier
+document are not re-validated.
 
 With the user in place, choose the backend. A bot's backend is described by the
 same four fields everywhere:
@@ -260,10 +267,15 @@ chat started with that bot inherits.
 | `primary_owner` | Username that owns the bot (the account that can manage it). |
 | `overwrite_if_exists` | `true` makes the document authoritative on restart; omit it to let admins edit the bot in the UI without the boot overwriting their changes. |
 | `bot.username` / `bot.name` / `bot.email` | The account and display name. |
-| `bot.is_automated` | Always `true` for bots: they act, they do not sign in interactively. |
 | `bot.password` | Optional; generated when omitted. |
 | `default_shared_config` | Backend, model, endpoint, system prompt, tools and any integration-specific settings (for example `coder_*` for coding agents). |
 | `additional_owners` | Extra usernames allowed to manage the bot. |
+
+Bots are service identities by construction: the platform marks their account as
+automated and they cannot sign in interactively, so the `bot` block has no
+`is_automated` field. Setting one is rejected as an unknown field, which fails
+the boot seed - use `bootstrap.users[].is_automated` only for a human-created
+service account.
 
 The same block works for every bot type - a plain chat assistant, a coder, a
 plan/review/repl agent - because the behaviour lives in

@@ -44,10 +44,19 @@ export const usePartialMessageStore = create<PartialMessageState>()(
                 };
             }),
             appendPartialMessage: (uuid: string, message: Partial<PartialMessage>, sessionId?: string) => set((state) => {
-                const currentMessage = state.partialMessages[uuid] || { text: "", thoughts: [], meta_data: {}, tool_calls: [] };
-                if (currentMessage.session_id && sessionId && currentMessage.session_id !== sessionId) {
-                    return { partialMessages: state.partialMessages };
-                }
+                const existingMessage = state.partialMessages[uuid];
+                // ci#1272: a delta that belongs to a NEW stream session must
+                // start a fresh bubble. Previously such a delta was silently
+                // dropped, which left the stale bubble on screen and lost the
+                // whole new session's text after a reload mid-stream.
+                const isNewSession = Boolean(
+                    existingMessage?.session_id &&
+                    sessionId &&
+                    existingMessage.session_id !== sessionId
+                );
+                const currentMessage = !existingMessage || isNewSession
+                    ? { text: "", thoughts: [], meta_data: {}, tool_calls: [] }
+                    : existingMessage;
 
                 return { 
                     partialMessages: { 

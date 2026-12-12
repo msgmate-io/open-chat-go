@@ -109,18 +109,39 @@ allowed_count() {
 
 readonly SELF_REL='development/scripts/tests/test_pr_close_guard.sh'
 
-# scan_files <root> -> prints "relative/path:line:content" for every raw close
-# write under <root>. Kept separate so the fixture tests can drive it
-# hermetically. This guard file itself is skipped: it necessarily contains the
-# patterns it hunts for, in its documentation and in its fixtures.
+# is_tracked <root> <rel> -> 0 when <rel> is tracked by the git worktree at
+# <root>. non-git roots (the hermetic fixtures) are treated as "everything
+# tracked" so the fixture self-tests keep working unchanged.
+is_tracked() {
+  local root="$1" rel="$2"
+  git -C "${root}" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  git -C "${root}" ls-files --error-unmatch -- "${rel}" >/dev/null 2>&1
+}
+
+# scan_files <root> [tracked_only] -> prints "relative/path:line:content" for
+# every raw close write under <root>. Kept separate so the fixture tests can
+# drive it hermetically. This guard file itself is skipped: it necessarily
+# contains the patterns it hunts for, in its documentation and in its fixtures.
+#
+# ci#1244: in Part 1 the scan is restricted to paths this repository actually
+# tracks (`tracked_only`). The checkout also carries subtrees that are
+# materialised from *other* repositories at CI time (notably development/ci,
+# a DAIM checkout of the private ci repo) and are not tracked here. A raw close
+# write inside such a tree is unreachable from an open-chat-go branch, so it
+# used to fail this job on every head - including on `dev` itself - with no
+# possible fix in a pull request. Those trees keep their own repo's guard; the
+# invariant this file holds is over the surface this repo can actually change.
 scan_files() {
-  local root="$1" glob path rel
+  local root="$1" tracked_only="${2:-0}" glob path rel
   shopt -s nullglob globstar
   for glob in "${scan_globs[@]}"; do
     for path in "${root}/"${glob}; do
       [ -f "${path}" ] || continue
       rel="${path#"${root}"/}"
       [ "${rel}" = "${SELF_REL}" ] && continue
+      if [ "${tracked_only}" = '1' ] && ! is_tracked "${root}" "${rel}"; then
+        continue
+      fi
       grep -nEI -- "${close_patterns}" "${path}" 2>/dev/null \
         | sed -e "s|^|${rel}:|" || true
     done
@@ -133,9 +154,28 @@ printf '# ci#1232 pull-request close guard: scanning the tracked close surface\n
 # ---------------------------------------------------------------------------
 # Part 1: the repository itself.
 # ---------------------------------------------------------------------------
-repo_hits="$(scan_files "${repo_root}")"
+repo_hits="$(scan_files "${repo_root}" 1)"
 if [ -z "${repo_hits}" ]; then
-  ok 'no raw close write anywhere in the scanned surface'
+  ok 'no raw close write anywhere in the tracked close surface'
+fi
+
+# ci#1244: a materialised, untracked subtree (development/ci is a DAIM checkout
+# of the private ci repo) must not be able to redden this job, because no
+# open-chat-go branch can change it. Prove both halves: the tree is really
+# untracked here, and a hit inside it is skipped rather than reported.
+materialised='development/ci/scripts/forgejo-gh.py'
+if git -C "${repo_root}" ls-files --error-unmatch -- "${materialised}" >/dev/null 2>&1; then
+  fail "${materialised} became tracked - it belongs to the private ci repo, not this one (ci#1244)"
+else
+  ok 'the private development/ci subtree is not tracked by this repository (ci#1244)'
+fi
+if [ -f "${repo_root}/${materialised}" ]; then
+  if printf '%s\n' "${repo_hits}" | grep -qxF "$(printf '%s' "${materialised}")" 2>/dev/null \
+     || printf '%s\n' "${repo_hits}" | grep -q "^${materialised}:"; then
+    fail 'a raw close write in the untracked development/ci subtree still reddens this job (ci#1244)'
+  else
+    ok 'a raw close write in the untracked development/ci subtree is out of scope here (ci#1244)'
+  fi
 fi
 
 declare -A per_file=()

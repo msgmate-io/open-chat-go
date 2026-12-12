@@ -29,12 +29,40 @@ type TokenUsage struct {
 	// turn that re-sends the whole (growing) context should hit the cache for
 	// the stable prefix, not pay full price for all ~15k prompt tokens again.
 	PromptTokensDetails PromptTokensDetails `json:"prompt_tokens_details"`
+	// CompletionTokensDetails carries the reasoning split some providers report
+	// (ci#1358): reasoning models bill reasoning tokens as completion tokens, so
+	// without this split we cannot see how much of a turn's output was actually
+	// thinking rather than answer.
+	CompletionTokensDetails CompletionTokensDetails `json:"completion_tokens_details"`
+	// ReasoningTokens is the flat reasoning count some providers return instead
+	// of (or in addition to) `completion_tokens_details`.
+	ReasoningTokens int `json:"reasoning_tokens"`
 }
 
 // PromptTokensDetails mirrors the OpenAI-compatible `prompt_tokens_details`
 // object. Providers that do not report caching leave CachedTokens at 0.
 type PromptTokensDetails struct {
 	CachedTokens int `json:"cached_tokens"`
+}
+
+// CompletionTokensDetails mirrors the OpenAI-compatible
+// `completion_tokens_details` object. Providers that do not report reasoning
+// leave ReasoningTokens at 0.
+type CompletionTokensDetails struct {
+	ReasoningTokens int `json:"reasoning_tokens"`
+}
+
+// ResolvedReasoningTokens is the reasoning-token count of this usage, accepting
+// both the nested `completion_tokens_details.reasoning_tokens` shape and the
+// flat `reasoning_tokens` one (ci#1358).
+func (u TokenUsage) ResolvedReasoningTokens() int {
+	if u.CompletionTokensDetails.ReasoningTokens > 0 {
+		return u.CompletionTokensDetails.ReasoningTokens
+	}
+	if u.ReasoningTokens > 0 {
+		return u.ReasoningTokens
+	}
+	return 0
 }
 
 // CachedTokens is the number of prompt tokens served from the provider's
@@ -613,6 +641,10 @@ func streamChatCompletion(
 		// the chat config and the deployment env) and the running count of tool
 		// results this turn's per-tool output budget cut.
 		contextBudget := meta.Context.WithDefaults()
+		// ci#1362: per-chat de-duplication of repeated tool results (an
+		// already-read file is answered with a change digest instead of the
+		// full body).
+		toolResultDedupe := toolResultDedupeForChat(meta.ChatUUID)
 		truncatedToolResults := 0
 		lastContextReport := ContextUsageReport{}
 		processedToolIds := make(map[string]bool)            // Track processed tool IDs
@@ -699,6 +731,9 @@ func streamChatCompletion(
 			// notice injection -> belt-and-braces re-compaction -> usage record)
 			// lives in CompactAndReportContext, so a client that bypasses this
 			// loop can run exactly the same step instead of silently skipping it.
+			// ci#1362: one de-duplication turn per provider round, so a digest
+			// can say when the content was delivered.
+			toolResultDedupe.beginTurn()
 			currentMessages, lastContextReport = CompactAndReportContext(currentMessages, meta.ChatUUID, contextBudget, truncatedToolResults)
 
 			// Make initial request (with provider retries when enabled).
@@ -949,6 +984,13 @@ func streamChatCompletion(
 							// so a self-re-arming turn is readable.
 							completionData["tool_call_budget_exempt_count"] = budgetExemptToolCalls
 
+							// ci#1362: how much tool output the tool-result
+							// de-duplication kept out of the transcript (the
+							// measured effect of the digest/delta path).
+							if dedupeStats, ok := ToolResultDedupeStatsForChat(meta.ChatUUID); ok && dedupeStats.Deduped > 0 {
+								completionData["tool_result_dedupe"] = dedupeStats.Metadata()
+							}
+
 							toolResult, err := tool.RunTool(completionData)
 							if err != nil {
 								logging.Errorf("Error executing interaction_complete tool %s: %v", actualToolName, err)
@@ -995,7 +1037,7 @@ func streamChatCompletion(
 			// matches the calls it made — instead of only the last call of a
 			// batch, which left the model guessing which results existed and in
 			// what order (ci#655).
-			appended, updatedMessages, roundTruncatedResults := appendExecutedToolCalls(ctx, currentMessages, toolCallResult.calls, processedToolIds, contextBudget.Limits)
+			appended, updatedMessages, roundTruncatedResults := appendExecutedToolCalls(ctx, currentMessages, toolCallResult.calls, processedToolIds, contextBudget.Limits, toolResultDedupe)
 			currentMessages = updatedMessages
 			truncatedToolResults += roundTruncatedResults
 			for _, call := range appended {
@@ -1200,6 +1242,7 @@ func appendExecutedToolCalls(
 	calls []executedToolCall,
 	processed map[string]bool,
 	limits ToolResultLimits,
+	dedupe *toolResultDedupe,
 ) ([]executedToolCall, []map[string]interface{}, int) {
 	messages := currentMessages
 	appended := make([]executedToolCall, 0, len(calls))
@@ -1228,6 +1271,15 @@ func appendExecutedToolCalls(
 				},
 			},
 		})
+
+		// ci#1362: an already-delivered result is replaced by a digest (or,
+		// for a changed file, by the delta) before it enters the transcript,
+		// so a repeat read costs a handful of tokens instead of the whole
+		// body. The rewrite never hides content the chat has not seen: the
+		// first delivery is always verbatim and `full=true` bypasses it.
+		if rewritten, replaced := dedupe.Rewrite(call); replaced {
+			call.result = rewritten
+		}
 
 		modelToolResult, cut := truncateToolResultForTool(call.result, call.name, limits)
 		// ci#739: a failed `coder_*` call whose output shows the sandbox
@@ -1542,6 +1594,17 @@ func processStreamingRequest(
 
 	normalizedMessages := normalizeMessagesForBackend(messages, backend)
 
+	// ci#1359: pin the cache-relevant request layout
+	// [stable system prompt][stable tool schema][dynamic transcript]. The
+	// per-turn paragraphs of the leading system prompt are lifted behind the
+	// transcript and the tool schema is canonicalized, so the prefix bytes stay
+	// identical between the consecutive turns of an interaction and the
+	// provider serves them from its context cache instead of re-billing them.
+	laidOutMessages, laidOutTools := applyPromptCacheLayout(normalizedMessages, tools)
+	prefixDigest := logPromptPrefixStability(normalizedMessages, laidOutMessages, laidOutTools)
+	normalizedMessages = laidOutMessages
+	tools = laidOutTools
+
 	requestBody := buildStreamingRequestBody(backend, model, normalizedMessages, tools, samplingParams)
 
 	middlewareCtx := &ProviderRequestContext{
@@ -1656,6 +1719,10 @@ func processStreamingRequest(
 			response["tool_call"] = toolCallRepr
 		}
 	}
+	// ci#1359: pair the provider's cache accounting with the digest of the
+	// prefix that produced it, so a stable prefix that still misses the cache
+	// (or a prefix that drifted) is visible in one log line.
+	logPromptCacheAccounting(prefixDigest, usage)
 	reportOutcome(0, streamErr, usage, response)
 
 	return result, streamErr

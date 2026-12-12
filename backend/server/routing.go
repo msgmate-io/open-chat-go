@@ -594,6 +594,8 @@ func BackendRouting(
 	// completion vs cached token totals, so cost spikes and cache regressions
 	// are observable.
 	v1PrivateApis.HandleFunc("GET /admin/token-usage", admin.GetTokenUsageOverview)
+	// Per-ticket token/cost budget report (ci#1366).
+	v1PrivateApis.HandleFunc("GET /admin/ticket-efficiency", admin.GetTicketEfficiency)
 	// Pool-level DNS/egress readiness gate (ci#613, follow-up of the ci#546
 	// shared-sandbox networking design): the verdict a pooled backing sandbox
 	// has to pass before it accepts leases, plus the ingestion of the in-pod
