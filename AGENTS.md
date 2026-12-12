@@ -25,6 +25,25 @@ Prefer the typed GitHub tools (`github_pr_view`, `github_pr_edit`,
 `github_pr_merge`, ...) over `gh` in `coder_bash`. A typed write is re-read and
 reported as `verified:true/false`, so a silent no-op cannot pass as done.
 
+### Reading searches: `github_search_code` / `github_search_issues` (ci#1220)
+
+Both tools are usable for reading; the decisions they must make live in
+`backend/githubsearch` and are pinned by its unit tests.
+
+- `github_search_code`: GitHub code search is only indexed/authorised for some
+  repos, and that degrades to an empty result list. An empty result for a
+  **scoped** search is therefore reported as `search_available:false` plus a
+  `reason`, never as `count:0` meaning "the code is absent". An empty result is
+  only a genuine no-match for an unscoped (global) search. Verify a concrete
+  path with `github_file_read`/`coder_read` rather than concluding absence.
+- `github_search_issues`: the `repo` argument is always honoured. Precedence is
+  `repo` argument → a `repo:` qualifier already in the query → the workspace
+  `origin` as a fallback for a query that carries no scope at all. A `repo:`
+  qualifier the caller wrote is never replaced by the workspace origin, and no
+  second scope (`--repo` or an appended `repo:`) is injected next to one the
+  query already carries. The payload always echoes `repo`, `repo_source` and
+  `repo_scope_injected`, so a substituted scope cannot pass unnoticed.
+
 ### `gh pr edit` is broken in the coding sandbox
 
 The per-chat sandbox GitHub token has no `read:org`, so every `gh` command that
