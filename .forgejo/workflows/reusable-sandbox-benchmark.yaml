@@ -770,6 +770,60 @@ jobs:
             attempt=$(( attempt + 1 ))
           done
 
+      - name: Collect token usage
+        # ci#1364: the private harness only tallies tokens for the opencode
+        # runtime, so every native-coder row showed `-`. Fold whatever usage
+        # artefacts the run left behind (any runtime) into one envelope, write it
+        # next to the TSV as `<test>.usage.json`, and fill the report's token
+        # column when the harness left it empty. The optional per-test budget
+        # (`<test>/budget.json`) is enforced here.
+        if: always() && steps.guard.outputs.should_run == 'true'
+        run: |
+          set -euo pipefail
+          results_dir="${SANDBOX_RESULTS_DIR:-$PWD}"
+          helper="${GITHUB_WORKSPACE}/development/scripts/sandbox_token_usage.py"
+          test="${{ matrix.test }}"
+          if [ ! -f "$helper" ]; then
+            echo "::warning::token-usage helper ${helper} is missing; rows keep whatever the harness reported."
+            exit 0
+          fi
+          # Per-test expectation files live with the sandbox tests, which the CI
+          # syncs into development/ci (public checkout) or ships as sandbox_tests.
+          budget_dir=""
+          for candidate in "${GITHUB_WORKSPACE}/development/ci/sandbox_tests" "${GITHUB_WORKSPACE}/sandbox_tests"; do
+            if [ -d "$candidate" ]; then budget_dir="$candidate"; break; fi
+          done
+          usage_file="$results_dir/${test}.usage.json"
+          rc=0
+          cell="$(python3 "$helper" --results-dir "$results_dir" --test "$test" \
+            --budget-dir "$budget_dir" --write "$usage_file")" || rc=$?
+          echo "[token-usage] ${test}: ${cell}"
+          tsv="$results_dir/${test}.tsv"
+          if [ -f "$tsv" ]; then
+            # Column 6 is the report's token cell. Only fill it when the harness
+            # left it empty, so an opencode run keeps its own (ci#479) bytes.
+            current="$(cut -f6 "$tsv" | tr -d '\t\r\n')"
+            if [ -z "$current" ] || [ "$current" = "-" ] || [ "$current" = "null" ]; then
+              if [ "$cell" != "-" ] && [ -n "$cell" ]; then
+                awk -F '\t' -v OFS='\t' -v cell="$cell" \
+                  'NR==1 { while (NF < 6) { $(NF+1) = "" } $6 = cell } { print }' \
+                  "$tsv" > "$tsv.tmp" && mv "$tsv.tmp" "$tsv"
+              fi
+            fi
+          fi
+          if [ "$rc" -eq 3 ]; then
+            # Budget mode `fail`: the test produced more tokens than its
+            # expectation file allows. Mark the row and fail the step with the
+            # violation the helper printed on stderr.
+            if [ -f "$tsv" ]; then
+              awk -F '\t' -v OFS='\t' \
+                'NR==1 { while (NF < 4) { $(NF+1) = "" } $2 = "failed"; $3 = "token budget exceeded" } { print }' \
+                "$tsv" > "$tsv.tmp" && mv "$tsv.tmp" "$tsv"
+            fi
+            echo "::error title=Token budget exceeded::sandbox test '${test}' exceeded the token budget declared in its expectation file; see ${usage_file} for the per-field comparison."
+            exit 3
+          fi
+
       - name: Upload sandbox test result
         if: always() && steps.guard.outputs.should_run == 'true' && inputs.upload_artifacts
         uses: actions/upload-artifact@v3
@@ -777,6 +831,7 @@ jobs:
           name: sandbox-result-${{ matrix.test }}
           path: |
             ${{ github.workspace }}/sandbox-results/${{ matrix.test }}.tsv
+            ${{ github.workspace }}/sandbox-results/${{ matrix.test }}.usage.json
             ${{ github.workspace }}/sandbox-results/${{ matrix.test }}.out
             ${{ github.workspace }}/sandbox-results/*.last_bot.json
             ${{ github.workspace }}/sandbox-results/*.provider_account_failure

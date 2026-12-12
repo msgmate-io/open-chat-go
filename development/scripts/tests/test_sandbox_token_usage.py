@@ -196,6 +196,72 @@ class CommandLineTest(unittest.TestCase):
     def test_no_usage_arguments_prints_dash(self):
         self.assertEqual(usage.main([]), 0)
 
+    def test_results_dir_is_discovered_for_every_runtime(self):
+        """`--results-dir` folds whatever <test>.*json the run left behind."""
+        native = {  # a backend `messages` dump, as the native coder writes it
+            "messages": [{"meta_data": {"token_usage": {
+                "prompt_tokens": 700, "cached_tokens": 500,
+                "completion_tokens": 70, "total_tokens": 770}}}],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp)
+            (results / "native_case.messages.json").write_text(
+                json.dumps(native), encoding="utf-8")
+            (results / "native_case.tokens.json").write_text(
+                json.dumps(OPENCODE_EXPORT), encoding="utf-8")
+            # A previously published envelope must not be folded into itself.
+            (results / "native_case.usage.json").write_text(
+                json.dumps({"total_tokens": 999999}), encoding="utf-8")
+            # Another test's artefacts are never picked up.
+            (results / "other_case.tokens.json").write_text(
+                json.dumps(OPENCODE_EXPORT), encoding="utf-8")
+            paths = usage.discover_usage_paths(str(results), "native_case")
+        self.assertEqual([Path(p).name for p in paths],
+                         ["native_case.messages.json", "native_case.tokens.json"])
+
+    def test_missing_results_dir_discovery_is_empty(self):
+        self.assertEqual(usage.discover_usage_paths("/nonexistent-sandbox-results", "x"), [])
+
+    def test_write_publishes_the_per_run_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp)
+            (results / "case.tokens.json").write_text(
+                json.dumps(OPENCODE_EXPORT), encoding="utf-8")
+            out = results / "case.usage.json"
+            code = usage.main(["--results-dir", str(results), "--test", "case",
+                               "--write", str(out)])
+            self.assertEqual(code, 0)
+            payload = json.loads(out.read_text(encoding="utf-8"))
+        self.assertTrue(payload["available"])
+        self.assertEqual(payload["prompt_tokens"], 4200)
+        self.assertIn("budget", payload)
+
+    def test_budget_dir_finds_the_expectation_file_and_its_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case_dir = Path(tmp) / "case"
+            case_dir.mkdir()
+            (case_dir / "budget.json").write_text(
+                json.dumps({"max_total_tokens": 10, "mode": "fail"}), encoding="utf-8")
+            alias_dir = Path(tmp) / "alias"
+            alias_dir.mkdir()
+            (alias_dir / "token_budget.json").write_text(
+                json.dumps({"max_total_tokens": 10}), encoding="utf-8")
+            self.assertTrue(usage.find_budget(tmp, "case").endswith("case/budget.json"))
+            self.assertTrue(usage.find_budget(tmp, "alias").endswith("alias/token_budget.json"))
+            self.assertEqual(usage.find_budget(tmp, "undeclared"), "")
+            results = Path(tmp) / "results"
+            results.mkdir()
+            (results / "case.tokens.json").write_text(
+                json.dumps(OPENCODE_EXPORT), encoding="utf-8")
+            code = usage.main(["--results-dir", str(results), "--test", "case",
+                               "--budget-dir", tmp])
+        self.assertEqual(code, usage.EXIT_BUDGET_EXCEEDED)
+
+    def test_markdown_cell_rendering_has_no_dashes_or_nulls(self):
+        envelope = usage.build_envelope([OPENCODE_EXPORT])
+        self.assertNotIn("-", usage.format_cell(envelope, "<br/>"))
+        self.assertEqual(usage.format_cell(usage.build_envelope([]), "<br/>"), "-")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

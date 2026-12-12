@@ -19,6 +19,18 @@ Usage:
     sandbox_token_usage.py --usage .sandbox-results/<test>.tokens.json \
         [--budget sandbox_tests/<test>/budget.json] [--test <test>] [--json]
 
+In the CI job the artefacts are already on disk, so the helper can discover
+them itself and record the envelope for the report:
+
+    sandbox_token_usage.py --results-dir sandbox-results --test <test> \
+        --budget-dir development/ci/sandbox_tests \
+        --write sandbox-results/<test>.usage.json
+
+`--results-dir` folds every `<test>.*json` artefact the run left behind (so it
+works for the native-coder and the opencode runtime alike), `--budget-dir`
+picks up an optional per-test expectation file (`<test>/budget.json`), and
+`--write` publishes the per-run JSON next to the TSV.
+
 Without `--json` the default output is the single matrix-report cell (no tabs,
 so it stays a valid TSV field and the ci#479 regression guard keeps working).
 When no usage is available at all the cell degrades to `-` and the JSON reports
@@ -38,9 +50,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 BUDGET_FILE_NAME = "budget.json"
+# Alternate name a test may use for its expectation file.
+BUDGET_FILE_ALIASES = ("budget.json", "token_budget.json")
 EXIT_BUDGET_EXCEEDED = 3
 
 # Envelope fields that a budget may cap.
@@ -171,11 +186,9 @@ def _fmt(value):
     return str(value)
 
 
-def format_cell(envelope):
-    """Render the matrix-report cell; `-` when the run reported no usage."""
-    if not envelope.get("available"):
-        return "-"
-    return " ".join((
+def cell_fields(envelope):
+    """The individual matrix-report lines of the ci#1364 usage envelope."""
+    return [
         f"in:{_fmt(envelope['prompt_tokens'])}",
         f"cached:{_fmt(envelope['cached_tokens'])}"
         f" ({int(round(envelope['cache_hit_ratio'] * 100))}%)",
@@ -184,7 +197,19 @@ def format_cell(envelope):
         f"total:{_fmt(envelope['total_tokens'])}",
         f"calls:{envelope['model_calls']}",
         f"tools:{envelope['tool_calls']}",
-    ))
+    ]
+
+
+def format_cell(envelope, separator=" "):
+    """Render the matrix-report cell; `-` when the run reported no usage.
+
+    The default is one flat, tab-free line so it stays a valid TSV field (the
+    ci#479 regression guard diffs the report). `separator="<br/>"` renders the
+    same figures as separate lines of a markdown table cell.
+    """
+    if not envelope.get("available"):
+        return "-"
+    return separator.join(cell_fields(envelope))
 
 
 def load_budget(path):
@@ -243,17 +268,62 @@ def _load_docs(paths):
     return docs
 
 
+def discover_usage_paths(results_dir, test):
+    """Every `<test>.*json` artefact a run left behind, for any runtime.
+
+    The harness writes different files per runtime (opencode session export,
+    backend `messages` dump, per-run summary). Folding whatever matches keeps the
+    helper runtime-agnostic without a change to the private harness (ci#1364).
+    """
+    if not results_dir or not os.path.isdir(results_dir):
+        return []
+    paths = []
+    for name in sorted(os.listdir(results_dir)):
+        if not name.endswith(".json"):
+            continue
+        if test and not name.startswith(f"{test}."):
+            continue
+        # A previously published envelope must not be folded into itself.
+        if name.endswith(".usage.json"):
+            continue
+        full = os.path.join(results_dir, name)
+        if os.path.isfile(full):
+            paths.append(full)
+    return paths
+
+
+def find_budget(budget_dir, test):
+    """The optional per-test expectation file, or '' when the test declares none."""
+    if not budget_dir or not test:
+        return ""
+    for name in BUDGET_FILE_ALIASES:
+        full = os.path.join(budget_dir, test, name)
+        if os.path.isfile(full):
+            return full
+    return ""
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Summarise sandbox test token usage (ci#1364).")
     parser.add_argument("--usage", action="append", default=[], metavar="PATH",
                         help="usage artefact(s): opencode session export, backend messages dump or per-run JSON")
+    parser.add_argument("--results-dir", default="",
+                        help="discover every <test>.*json artefact in this directory instead of --usage")
     parser.add_argument("--budget", default="", help=f"per-test expectation file (default name: {BUDGET_FILE_NAME})")
+    parser.add_argument("--budget-dir", default="",
+                        help="directory holding per-test expectation files (<test>/budget.json)")
     parser.add_argument("--test", default="", help="test name used in budget messages")
+    parser.add_argument("--write", default="", metavar="PATH",
+                        help="also write the envelope + budget verdict as JSON to PATH")
     parser.add_argument("--json", action="store_true", help="print the envelope + budget verdict as JSON")
     args = parser.parse_args(argv)
 
-    envelope = build_envelope(_load_docs(args.usage))
-    budget = load_budget(args.budget)
+    usage_paths = list(args.usage)
+    usage_paths.extend(discover_usage_paths(args.results_dir, args.test))
+    budget_path = args.budget or find_budget(args.budget_dir, args.test)
+
+    envelope = build_envelope(_load_docs(usage_paths))
+    budget = load_budget(budget_path)
     verdict = check_budget(envelope, budget)
 
     label = args.test or "test"
@@ -261,8 +331,17 @@ def main(argv=None):
         for violation in verdict["violations"]:
             print(f"[token-usage] {label}: token budget exceeded: {violation}", file=sys.stderr)
 
+    payload = {**envelope, "budget": verdict}
+    if args.write:
+        try:
+            with open(args.write, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, sort_keys=True, indent=2)
+                handle.write("\n")
+        except OSError as exc:
+            print(f"[token-usage] cannot write {args.write}: {exc}", file=sys.stderr)
+
     if args.json:
-        print(json.dumps({**envelope, "budget": verdict}, sort_keys=True))
+        print(json.dumps(payload, sort_keys=True))
     else:
         print(format_cell(envelope))
 
