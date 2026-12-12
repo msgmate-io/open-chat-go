@@ -442,7 +442,8 @@ func loadDismissedActionTaskKeys(DB *gorm.DB, userID uint) (map[string]struct{},
 
 func latestPendingActionMessage(DB *gorm.DB, chatID uint) (database.Message, []ActionTaskAction, bool) {
 	var messages []database.Message
-	err := DB.Where("chat_id = ?", chatID).
+	err := DB.Select(messageTailColumns).
+		Where("chat_id = ?", chatID).
 		Where("deleted_at IS NULL").
 		Order("created_at DESC").
 		Limit(confirmationScanLimit).
@@ -484,6 +485,12 @@ const messageTailColumnList = "id, uuid, created_at, updated_at, read_at, " +
 // messageTailColumns is the unaliased form for the GORM single-chat read (that
 // query has no table alias).
 const messageTailColumns = messageTailColumnList
+
+// messageListColumns is the projection of the transcript list endpoints. It is
+// messageTailColumnList plus `reasoning` (the list response returns it) but
+// still without `content`: that bytea column is legacy payload storage and is
+// never read by the list, so selecting it detoasted it for nothing (ci#1284).
+const messageListColumns = messageTailColumnList + ", reasoning"
 
 // tailColumnsFor prefixes the column list with a table alias. The batch query
 // joins the ranking subquery with `messages m`, where an unprefixed `id` is

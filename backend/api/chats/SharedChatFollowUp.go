@@ -96,7 +96,8 @@ func followUpReferenceFromConfig(DB *gorm.DB, chat database.Chat) (followUpRefer
 // that was actually picked without any extra integration hook.
 func followUpReferenceFromRuntimeSelector(DB *gorm.DB, chat database.Chat) (followUpReference, bool) {
 	var messages []database.Message
-	if err := DB.Where("chat_id = ?", chat.ID).
+	if err := DB.Select(messageTailColumns).
+		Where("chat_id = ?", chat.ID).
 		Where("deleted_at IS NULL").
 		Order("created_at DESC").
 		Limit(confirmationScanLimit).
