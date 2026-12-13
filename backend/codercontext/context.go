@@ -167,10 +167,10 @@ func BuildBlock(s Snapshot, maxBytes int) Block {
 	}
 	text := b.String()
 	if truncated {
-		logf("[coder_context] block truncated to %d/%d bytes for workspace %q repo=%q branch=%q (ci#1360)",
+		logf("[coder_context] block truncated to %d/%d bytes (budget) for workspace %q repo=%q branch=%q (ci#1360)",
 			len(text), maxBytes, s.Workspace, s.Repo, s.Branch)
 	} else {
-		logf("[coder_context] block built: %d/%d bytes for workspace %q repo=%q (ci#1360)",
+		logf("[coder_context] block built: %d/%d bytes within budget for workspace %q repo=%q (ci#1360)",
 			len(text), maxBytes, s.Workspace, s.Repo)
 	}
 	return Block{
@@ -251,6 +251,20 @@ type Stats struct {
 	Invalidated  int
 	WriteCalls   int
 	LastModified time.Time
+}
+
+// String renders the stats as a single stable, log- and comment-friendly line.
+// The umbrella (ci#1357) records this line per task so the reduction in
+// coder_read/coder_list calls stays measurable.
+func (s Stats) String() string {
+	mod := "never"
+	if !s.LastModified.IsZero() {
+		mod = s.LastModified.UTC().Format(time.RFC3339)
+	}
+	return fmt.Sprintf(
+		"reads=%d lists=%d greps=%d blocks=%d hits=%d invalidations=%d writes=%d last=%s",
+		s.ReadCalls, s.ListCalls, s.GrepCalls, s.BlocksBuilt, s.CacheHits, s.Invalidated, s.WriteCalls, mod,
+	)
 }
 
 type entry struct {
