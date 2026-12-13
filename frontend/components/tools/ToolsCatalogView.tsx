@@ -10,6 +10,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DocsHeadingAnchor,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -19,6 +20,7 @@ import {
   Input,
   Text,
   TextTypes,
+  slugifyHeading,
 } from "@open-chat-go/ui"
 
 function SchemaBlock({ title, schema }: { title: string; schema: Record<string, unknown> | undefined }) {
@@ -64,7 +66,7 @@ type ToolsResponse = {
   }
 }
 
-export function ToolsCatalogView({ mode = "private" }: { mode?: "private" | "public" }) {
+export function ToolsCatalogView({ mode = "private", docsPath }: { mode?: "private" | "public"; docsPath?: string }) {
   const [page, setPage] = useState(1)
   const [searchQuery, setSearchQuery] = useState("")
   const [typeFilter, setTypeFilter] = useState("")
@@ -91,15 +93,27 @@ export function ToolsCatalogView({ mode = "private" }: { mode?: "private" | "pub
   const detailTool = detailToolData ?? detailToolSeed
   const hasActiveFilters = Boolean(searchQuery.trim() || typeFilter || requiresInitFilter)
 
+  const groupedTools = useMemo(() => {
+    const rows = data?.rows ?? []
+    const groups = new Map<string, ToolRow[]>()
+    for (const tool of rows) {
+      const key = tool.type || "other"
+      const existing = groups.get(key) ?? []
+      existing.push(tool)
+      groups.set(key, existing)
+    }
+    return Array.from(groups.entries()).sort(([left], [right]) => left.localeCompare(right))
+  }, [data?.rows])
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-        <div className="min-w-0">
-          <Text type={TextTypes.Heading5} tag="h1" bold>Platform Tools</Text>
+    <div className="docs-catalog">
+      <div className="docs-catalog__header">
+        <div className="docs-catalog__heading">
+          <Text type={TextTypes.Heading5} tag="h2" bold>Platform Tools</Text>
           <Text type={TextTypes.Body5} color="muted">Discover runtime tools, inspect source-linked docs, and review precise call/init schemas.</Text>
           <Text type={TextTypes.Body6} color="muted" className="mt-1">{data?.total_rows ?? 0} total tools</Text>
         </div>
-        <div className="flex w-full flex-wrap items-center justify-end gap-2 xl:w-auto xl:max-w-[68%]">
+        <div className="docs-catalog__toolbar">
           <Input
             value={searchQuery}
             onChange={(e) => {
@@ -107,111 +121,129 @@ export function ToolsCatalogView({ mode = "private" }: { mode?: "private" | "pub
               setPage(1)
             }}
             placeholder="Search tools..."
-            className="h-9 w-[210px]"
+            aria-label="Search tools"
+            className="docs-catalog__search h-9"
           />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="min-w-40 justify-between">
-                <span className="truncate">Type {typeFilter ? `: ${typeFilter}` : "(all)"}</span>
-                <ChevronDown className="h-4 w-4 opacity-70" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuLabel>Filter by tool type</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => { setTypeFilter(""); setPage(1) }}>All types</DropdownMenuItem>
-              {(data?.filters?.types ?? []).map((type) => (
-                <DropdownMenuItem key={type} onClick={() => { setTypeFilter(type); setPage(1) }}>{type}</DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          {isPrivate ? (
+          <div className="docs-catalog__filters">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="min-w-48 justify-between">
-                  <span className="truncate">Init Required {requiresInitFilter ? `: ${requiresInitFilter}` : "(all)"}</span>
+                <Button variant="outline" size="sm" className="min-w-40 justify-between">
+                  <span className="truncate">Type {typeFilter ? `: ${typeFilter}` : "(all)"}</span>
                   <ChevronDown className="h-4 w-4 opacity-70" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuLabel>Filter by init requirement</DropdownMenuLabel>
+                <DropdownMenuLabel>Filter by tool type</DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => { setRequiresInitFilter(""); setPage(1) }}>All</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => { setRequiresInitFilter("true"); setPage(1) }}>Requires init</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => { setRequiresInitFilter("false"); setPage(1) }}>No init required</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => { setTypeFilter(""); setPage(1) }}>All types</DropdownMenuItem>
+                {(data?.filters?.types ?? []).map((type) => (
+                  <DropdownMenuItem key={type} onClick={() => { setTypeFilter(type); setPage(1) }}>{type}</DropdownMenuItem>
+                ))}
               </DropdownMenuContent>
             </DropdownMenu>
-          ) : null}
-          <Button variant="ghost" size="sm" disabled={!hasActiveFilters} onClick={() => {
-            setSearchQuery("")
-            setTypeFilter("")
-            setRequiresInitFilter("")
-            setPage(1)
-          }}>Clear</Button>
+            {isPrivate ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm" className="min-w-48 justify-between">
+                    <span className="truncate">Init Required {requiresInitFilter ? `: ${requiresInitFilter}` : "(all)"}</span>
+                    <ChevronDown className="h-4 w-4 opacity-70" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuLabel>Filter by init requirement</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => { setRequiresInitFilter(""); setPage(1) }}>All</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => { setRequiresInitFilter("true"); setPage(1) }}>Requires init</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => { setRequiresInitFilter("false"); setPage(1) }}>No init required</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+            <Button variant="ghost" size="sm" disabled={!hasActiveFilters} onClick={() => {
+              setSearchQuery("")
+              setTypeFilter("")
+              setRequiresInitFilter("")
+              setPage(1)
+            }}>Clear</Button>
+          </div>
         </div>
       </div>
 
-      {isLoading ? <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">{Array.from({ length: pageSize }).map((_, idx) => <div key={idx} className="h-36 animate-pulse rounded-xl bg-muted" />)}</div> : null}
+      {isLoading ? <div className="docs-catalog__grid">{Array.from({ length: pageSize }).map((_, idx) => <div key={idx} className="h-36 animate-pulse rounded-xl bg-muted" />)}</div> : null}
       {error ? <Text type={TextTypes.Body5} color="muted">Failed to load tools.</Text> : null}
 
       {!isLoading && !error ? (
         <>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {(data?.rows ?? []).map((tool) => (
-              <div key={tool.name} className="rounded-2xl border border-border/70 bg-gradient-to-b from-card to-card/70 p-4 shadow-sm">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <Text type={TextTypes.Body4} bold className="break-all">{tool.name}</Text>
-                    <Text type={TextTypes.Body7} color="muted" className="mt-1 break-all">{tool.function_name}</Text>
+          {groupedTools.map(([type, tools]) => (
+            <section key={type} className="docs-catalog__section" aria-label={`${type} tools`}>
+              <h3
+                id={`${slugifyHeading(type) || "tools"}-tools`}
+                className="docs-catalog__section-label docs-heading"
+              >
+                <DocsHeadingAnchor
+                  id={`${slugifyHeading(type) || "tools"}-tools`}
+                  label={`${type} tools`}
+                  docsPath={docsPath}
+                />
+                {type}
+              </h3>
+              <div className="docs-catalog__grid mt-3">
+                {tools.map((tool) => (
+                  <div key={tool.name} className="docs-catalog-card">
+                    <div className="flex min-w-0 items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <Text type={TextTypes.Body4} bold className="docs-catalog-card__title break-all">{tool.name}</Text>
+                        <Text type={TextTypes.Body7} color="muted" className="mt-1 break-all">{tool.function_name}</Text>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <Badge variant="outline">{tool.type || "tool"}</Badge>
+                        {isPrivate ? (
+                          <Badge variant={tool.requires_init ? "secondary" : "outline"}>
+                            {tool.requires_init ? "Init required" : "No init"}
+                          </Badge>
+                        ) : null}
+                        {isPrivate ? (
+                          <Badge variant={tool.requires_confirmation ? "secondary" : "outline"}>
+                            {tool.requires_confirmation ? "Confirm required" : "No confirmation"}
+                          </Badge>
+                        ) : null}
+                      </div>
+                    </div>
+                    <Text type={TextTypes.Body6} color="muted" className="docs-catalog-card__description line-clamp-4 min-h-16">
+                      {tool.description || "No description provided."}
+                    </Text>
+                    <div className="docs-catalog-card__meta">
+                      <span className="docs-catalog-card__meta-item">group: {tool.type || "tool"}</span>
+                      <span className="docs-catalog-card__meta-item">params: {(tool.required ?? []).length}</span>
+                      {tool.source_path ? <span className="docs-catalog-card__meta-item">source: {tool.source_path}</span> : null}
+                    </div>
+                    <div className="docs-catalog-card__actions">
+                      <Button size="sm" variant="outline" onClick={() => {
+                        setDetailToolSeed(tool)
+                        setDetailToolName(tool.name)
+                      }}>
+                        <Info className="mr-1 h-4 w-4" />
+                        Details
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!tool.source_url}
+                        onClick={() => {
+                          if (!tool.source_url) return
+                          window.open(tool.source_url, "_blank", "noopener,noreferrer")
+                        }}
+                      >
+                        <ExternalLink className="mr-1 h-4 w-4" />
+                        Source
+                      </Button>
+                    </div>
                   </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1">
-                    <Badge variant="outline">{tool.type || "tool"}</Badge>
-                    {isPrivate ? (
-                      <Badge variant={tool.requires_init ? "secondary" : "outline"}>
-                        {tool.requires_init ? "Init required" : "No init"}
-                      </Badge>
-                    ) : null}
-                    {isPrivate ? (
-                      <Badge variant={tool.requires_confirmation ? "secondary" : "outline"}>
-                        {tool.requires_confirmation ? "Confirm required" : "No confirmation"}
-                      </Badge>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="mt-3 rounded-lg border border-border/60 bg-muted/20 p-3">
-                  <Text type={TextTypes.Body6} color="muted" className="line-clamp-4 min-h-16">{tool.description || "No description provided."}</Text>
-                </div>
-                {isPrivate ? (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {(tool.required ?? []).length > 0 ? <Badge variant="outline">{tool.required?.length} required param(s)</Badge> : null}
-                  </div>
-                ) : null}
-                <div className="mt-4 flex items-center gap-2">
-                  <Button size="sm" variant="outline" onClick={() => {
-                    setDetailToolSeed(tool)
-                    setDetailToolName(tool.name)
-                  }}>
-                    <Info className="mr-1 h-4 w-4" />
-                    Details
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={!tool.source_url}
-                    onClick={() => {
-                      if (!tool.source_url) return
-                      window.open(tool.source_url, "_blank", "noopener,noreferrer")
-                    }}
-                  >
-                    <ExternalLink className="mr-1 h-4 w-4" />
-                    Source
-                  </Button>
-                </div>
+                ))}
               </div>
-            ))}
-          </div>
+            </section>
+          ))}
 
-          <div className="flex items-center justify-between rounded-xl border border-border/70 bg-card/80 p-3">
+          <div className="docs-catalog__pager">
             <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((prev) => Math.max(1, prev - 1))}>Previous</Button>
             <Text type={TextTypes.Body6}>Page {data?.page ?? page} of {Math.max(1, data?.total_pages ?? 1)}</Text>
             <Button variant="outline" size="sm" disabled={page >= (data?.total_pages ?? 1)} onClick={() => setPage((prev) => prev + 1)}>Next</Button>

@@ -19,18 +19,21 @@ export function ModelCard({
   selected = false,
   onSelectChange,
   actions,
+  className,
 }: {
   model: ModelCardData
   selectable?: boolean
   selected?: boolean
   onSelectChange?: (selected: boolean) => void
   actions?: React.ReactNode
+  className?: string
 }) {
   return (
     <Card
       className={cn(
-        "relative flex h-full touch-pan-y flex-col border border-border/70 bg-card/95 transition-[border-color,box-shadow,background-color]",
+        "relative flex h-full min-w-0 touch-pan-y flex-col border border-border bg-card transition-[border-color,box-shadow,background-color]",
         selected && "border-primary/70 bg-primary/5 shadow-md ring-1 ring-primary/30",
+        className,
       )}
     >
       {selectable ? (
@@ -43,34 +46,46 @@ export function ModelCard({
           Select
         </label>
       ) : null}
-      <CardHeader className="pb-3">
-        <div className="flex items-start justify-between gap-2">
-          <CardTitle className="line-clamp-2 text-base">{model.title || model.modelId}</CardTitle>
+      <CardHeader className="pb-2">
+        <div className="flex min-w-0 items-start justify-between gap-2">
+          <CardTitle className="line-clamp-2 min-w-0 break-words text-base">{model.title || model.modelId}</CardTitle>
         </div>
-        <CardDescription className="font-mono text-xs text-muted-foreground">
+        <CardDescription className="break-all font-mono text-xs text-muted-foreground">
           {model.modelId}
         </CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-1 flex-col space-y-3">
-        <p className="line-clamp-3 text-sm text-muted-foreground">
+      <CardContent className="flex min-w-0 flex-1 flex-col gap-3">
+        <p className="line-clamp-3 min-w-0 break-words text-sm text-muted-foreground">
           {model.description || "No description available."}
         </p>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5">
           {model.backend ? <Badge variant="outline">{model.backend}</Badge> : null}
           {typeof model.maxTokens === "number" ? (
             <Badge variant="outline">max {model.maxTokens}</Badge>
           ) : null}
           {typeof model.context === "number" ? <Badge variant="outline">ctx {model.context}</Badge> : null}
-          <Badge
-            variant="outline"
-            className="border-emerald-400/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-          >
-            {(model.bots?.length ?? 0) > 0
-              ? `bots: ${model.bots?.join(", ")}`
-              : "bots: none"}
-          </Badge>
+          {model.isDefault ? <Badge variant="secondary">default</Badge> : null}
         </div>
-        {actions ? <div className="mt-auto pt-1">{actions}</div> : null}
+        <dl className="mt-auto grid gap-1 border-t border-border pt-2 text-[0.7rem] text-muted-foreground">
+          <div className="flex min-w-0 items-baseline justify-between gap-2">
+            <dt>origin</dt>
+            <dd className="min-w-0 truncate text-right">{model.backend || "unknown"}</dd>
+          </div>
+          <div className="flex min-w-0 items-baseline justify-between gap-2">
+            <dt>context</dt>
+            <dd className="min-w-0 truncate text-right">
+              {typeof model.context === "number" ? model.context : "—"}
+              {typeof model.maxTokens === "number" ? ` / max ${model.maxTokens}` : ""}
+            </dd>
+          </div>
+          <div className="flex min-w-0 items-baseline justify-between gap-2">
+            <dt>bots</dt>
+            <dd className="min-w-0 truncate text-right">
+              {(model.bots?.length ?? 0) > 0 ? model.bots?.join(", ") : "none"}
+            </dd>
+          </div>
+        </dl>
+        {actions ? <div className="pt-1">{actions}</div> : null}
       </CardContent>
     </Card>
   )

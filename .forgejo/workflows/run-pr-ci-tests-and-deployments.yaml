@@ -6278,11 +6278,21 @@ jobs:
             exit 0
           fi
 
-          open_json="$(curl -fsSL "${auth[@]}" \
-            "${api}/repos/${REPOSITORY}/pulls?state=open&base=main&head=${REPO_OWNER}:dev&limit=50")"
+          # The PR was created seconds earlier by the preceding step; Forgejo's
+          # list endpoint can lag the create, and reading it once turned a
+          # successful create into "no open PR exists" (the hop then failed and
+          # the promotion was closed as a duplicate). Retry before concluding.
+          open_json=""
+          keep=""
           promotion_filter='[.[] | select(.base.ref == "main" and .head.ref == "dev")
             | select((.title // "") | startswith("[Dev promotion]"))]'
-          keep="$(jq -r --argjson _ 0 "${promotion_filter} | sort_by(.number) | .[0].number // empty" <<< "$open_json")"
+          for attempt in 1 2 3 4 5; do
+            open_json="$(curl -fsSL "${auth[@]}" \
+              "${api}/repos/${REPOSITORY}/pulls?state=open&base=main&head=${REPO_OWNER}:dev&limit=50")" || open_json="[]"
+            keep="$(jq -r --argjson _ 0 "${promotion_filter} | sort_by(.number) | .[0].number // empty" <<< "$open_json" 2>/dev/null || true)"
+            [ -n "$keep" ] && break
+            sleep 5
+          done
           if [ -z "$keep" ]; then
             echo "::error::dev is ${ahead_by} commit(s) ahead of main but no open [Dev promotion] PR exists: the dev -> main hop produced no PR and no preview deployment. Re-drive it with callback_action=dev_promotion_hop (ci#1367)."
             exit 1
