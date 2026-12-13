@@ -175,6 +175,27 @@ func canonicalIntegrationOverviewRedirect(requestPath string, integrationFronten
 	return requestPath + "/", true
 }
 
+// canonicalIntegrationOverviewHandler runs the canonical redirect *before* the
+// route's auth and file-server handler. The dynamic `/integrations/{name}`
+// route is registered on the mux, so a check only in the SPA fallback is never
+// reached: the auth middleware would redirect an anonymous text/html request to
+// /login, and the file server would answer `*/*` with its own relative
+// directory redirect. Wrapping the registered handler keeps one absolute 301
+// for every Accept.
+func canonicalIntegrationOverviewHandler(next http.Handler, integrationFrontendRoutes map[string]struct{}) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if canonicalPath, ok := canonicalIntegrationOverviewRedirect(r.URL.Path, integrationFrontendRoutes); ok {
+			target := canonicalPath
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // ci#1150: account creation is not a core page. The `/sign-up` route is
 // contributed as a frontend page by the account_management integration, so on a
 // server without that integration nothing registers it and the request used to
@@ -854,7 +875,8 @@ func BackendRouting(
 
 		for _, route := range routes {
 			logging.Debugf("Serving route: %s", route)
-			mux.Handle(route, commonMiddlewares(FrontendAuthMiddleware(http.HandlerFunc(ServeFrontendRoute(route, "/index.html")))))
+			handler := commonMiddlewares(FrontendAuthMiddleware(http.HandlerFunc(ServeFrontendRoute(route, "/index.html"))))
+			mux.Handle(route, canonicalIntegrationOverviewHandler(handler, integrationFrontendRoutes))
 		}
 		mux.Handle("/", commonMiddlewares(FrontendAuthMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/" {
