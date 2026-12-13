@@ -160,13 +160,6 @@ concurrency:
         || format('pr-ci-{0}-{1}', github.event.pull_request.number, github.run_id) }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-  pull-requests: write
-  issues: write
-  actions: write
-  packages: write
-
 env:
   CI_REPOSITORY_DEFAULT: msgmate-io/open-chat-go-ci
   CI_REF: ${{ vars.CI_REF || 'main' }}
@@ -5396,6 +5389,15 @@ jobs:
     # `dev` refreshes this PR in place (never delete/recreate: closing it would
     # cancel its labelled CI run) and attaches the automatic label set.
     #
+    # The hop is also re-opened by the `push: main` arm that the promotion merge
+    # itself produces (ci#1386): merging the promotion PR closes it, and a
+    # closed promotion PR means no hop PR, no scheduled full suite and no PR for
+    # the next commit to ride. Whenever `dev` is still ahead of `main` at that
+    # moment this job opens the next `[Dev promotion]` PR in the same run as the
+    # deploy, so the PR exists closed only for the duration of the merge; with
+    # `dev` exactly at `main` it opens nothing (no empty PR) and the
+    # `push: dev` arm opens one on the very next commit to `dev`.
+    #
     # ci#1367: the job-level `if` is event-only. Forgejo does not evaluate
     # `needs.*` reliably at job level (it re-evaluates after the job starts and
     # cancels it, ci#1207) and a job that is rejected during setup never even
@@ -5408,7 +5410,8 @@ jobs:
        github.event.action == 'closed' &&
        github.event.pull_request.merged == true &&
        github.event.pull_request.base.ref == 'dev') ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+      (github.event_name == 'push' &&
+       (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) ||
       (github.event_name == 'workflow_dispatch' &&
        github.event.inputs.callback_action == 'dev_promotion_hop')
     env:
@@ -5475,8 +5478,8 @@ jobs:
             echo "::error::The dev -> main hop ran without a resolved merge target, so it cannot decide whether to promote. Failing loudly on purpose: a silently skipped hop means no [Dev promotion] PR and no ci.msgmate.io deployment (ci#1367)."
             exit 1
           fi
-          if [ "${MERGE_TARGET}" != "dev" ]; then
-            echo "Not a dev merge; skipping the dev -> main promotion PR."
+          if [ "${MERGE_TARGET}" != "dev" ] && [ "${MERGE_TARGET}" != "main" ]; then
+            echo "Not a dev merge or a promotion merge; skipping the dev -> main promotion PR."
             exit 0
           fi
           # ci#1067 follow-up: a nested expression template inside a
@@ -5501,7 +5504,11 @@ jobs:
             "${api}/repos/${REPOSITORY}/compare/main...dev")"
           ahead_by="$(jq -r '(.ahead_by // .total_commits // 0)' <<< "$compare_json")"
           if [ "$ahead_by" = "0" ]; then
-            echo "dev is not ahead of main; skipping the dev to main promotion PR."
+            if [ "${MERGE_TARGET}" = "main" ]; then
+              echo "dev is not ahead of main after the promotion merge; not opening an empty [Dev promotion] PR (the next commit to dev opens it)."
+            else
+              echo "dev is not ahead of main; skipping the dev to main promotion PR."
+            fi
             exit 0
           fi
 
@@ -5554,7 +5561,13 @@ jobs:
           # ci#1080: a push-triggered refresh has no merged pull request in its
           # payload, so the trigger rows are built from whatever the trigger
           # actually provides - never as empty table cells.
-          if [ -n "${MERGED_PR_NUMBER:-}" ]; then
+          if [ "${MERGE_TARGET}" = "main" ]; then
+            # ci#1386: the reopen is driven by the push to `main` a promotion
+            # merge produces, which carries no merged pull request in its
+            # payload, so the trigger row is rendered from the pushed commit.
+            trigger_lines="$(printf '| Promotion merged into `main` | `%s` (the next hop PR is opened in the same run, ci#1386) |' \
+              "${TRIGGER_SHA:-}")"
+          elif [ -n "${MERGED_PR_NUMBER:-}" ]; then
             trigger_lines="$(printf '| Latest dev merge | [#%s](%s) - %s |\n| Latest dev merge commit | `%s` |' \
               "$MERGED_PR_NUMBER" "$MERGED_PR_URL" "$MERGED_PR_TITLE" "${DEV_HEAD_SHA:-}")"
           else
@@ -5692,16 +5705,20 @@ jobs:
       # and push arms of the hop can still arrive concurrently, so this sweep
       # has the last word: it keeps exactly one open `[Dev promotion]` PR,
       # closes any duplicate and repairs the four labels that make the hop
-      # deploy. If `dev` is ahead of `main` and no promotion PR exists it fails
-      # loudly - the hop is the only deployment path to ci.msgmate.io, and a
-      # silent success here strands `dev` ahead of `main` with no preview.
+      # deploy. It runs for a merge into `dev` AND for the promotion merge into
+      # `main` (ci#1386), so the PR that was opened seconds earlier is confirmed
+      # present (the list endpoint lags a create - hence the retry) and never
+      # closed as a duplicate by this very run. If `dev` is ahead of `main` and
+      # no promotion PR exists it fails loudly - the hop is the only deployment
+      # path to ci.msgmate.io, and a silent success here strands `dev` ahead of
+      # `main` with no preview.
       - name: Converge on exactly one dev to main promotion PR
         env:
           MERGE_TARGET: ${{ needs.resolve-merged-deployment.outputs.merge_target }}
         run: |
           set -euo pipefail
-          if [ "${MERGE_TARGET}" != "dev" ]; then
-            echo "Not a dev merge; nothing to converge."
+          if [ "${MERGE_TARGET}" != "dev" ] && [ "${MERGE_TARGET}" != "main" ]; then
+            echo "Not a dev merge or a promotion merge; nothing to converge."
             exit 0
           fi
           # ci#1067: never nest an expression template inside a
@@ -5765,11 +5782,12 @@ jobs:
   # `pull_request: closed` run at all, so no `[Dev promotion]` PR was ever
   # opened, `dev` sat 14 commits ahead of `main` and nothing reported it. This
   # job is the tripwire: whenever the hop is supposed to happen (a merge into
-  # `dev`, or a push to `dev` - which is now also a trigger), it asserts that a
-  # divergence actually has an open, correctly-labelled promotion PR behind it.
-  # It is deliberately scoped to the hop: `merge_target == 'dev'` can only be
-  # set by a `dev` merge or a `dev` push, so a feature PR never runs (and never
-  # blocks on) this check.
+  # `dev`, a push to `dev`, or the merge of the promotion PR into `main` - which
+  # must be followed by a fresh hop PR, ci#1386), it asserts that a divergence
+  # actually has an open, correctly-labelled promotion PR behind it.
+  # It is deliberately scoped to the hop: `merge_target` is `dev` or `main` only
+  # on those triggers, so a feature PR never runs (and never blocks on) this
+  # check.
   dev-promotion-divergence-guard:
     name: Dev Promotion Divergence Guard
     runs-on: ubuntu-latest
@@ -5786,7 +5804,8 @@ jobs:
          github.event.action == 'closed' &&
          github.event.pull_request.merged == true &&
          github.event.pull_request.base.ref == 'dev') ||
-        (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+        (github.event_name == 'push' &&
+         (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) ||
         (github.event_name == 'workflow_dispatch' &&
          github.event.inputs.callback_action == 'dev_promotion_hop')
       )
@@ -5844,10 +5863,13 @@ jobs:
             if [ "${EVENT_REF_NAME:-}" = "dev" ] || [ "${EVENT_BASE_REF:-}" = "dev" ]; then
               merge_target="dev"
               echo "The resolved merge target is missing; falling back to the event (dev hop)."
+            elif [ "${EVENT_REF_NAME:-}" = "main" ] || [ "${EVENT_BASE_REF:-}" = "main" ]; then
+              merge_target="main"
+              echo "The resolved merge target is missing; falling back to the event (promotion merge into main)."
             fi
           fi
-          if [ "$merge_target" != "dev" ]; then
-            echo "Not a dev merge; skipping the divergence guard."
+          if [ "$merge_target" != "dev" ] && [ "$merge_target" != "main" ]; then
+            echo "Not a dev merge or a promotion merge; skipping the divergence guard."
             exit 0
           fi
           # ci#1067 follow-up: a nested expression template inside a

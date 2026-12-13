@@ -125,12 +125,6 @@ on:
         type: string
         default: ""
 
-permissions:
-  contents: read
-  pull-requests: write
-  issues: write
-  packages: write
-
 jobs:
   discover:
     name: Discover Sandbox Tests
