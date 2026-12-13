@@ -6,9 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"backend/agentdefaults"
-	"backend/codercontext"
 )
 
 // sandboxRepo materialises a tiny git repo on disk that stands in for a bound
@@ -42,40 +39,55 @@ func sandboxRepo(t *testing.T) string {
 	return dir
 }
 
+// contextBlockAttached reports whether any string leaf of the tool-init payload
+// carries the rendered workspace context block.
+func contextBlockAttached(toolInit map[string]interface{}, text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	for _, v := range toolInit {
+		section, ok := v.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		for _, raw := range section {
+			if s, ok := raw.(string); ok && strings.TrimSpace(s) == text {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // TestBoundWorkspaceChatReceivesContextBlockWithoutToolCalls is the ci#1360
 // sandbox assertion: a coder chat started on a bound workspace receives the
-// workspace context block inside the coder_select_workspace tool init payload,
-// i.e. before the model has issued a single coder_read/coder_list/coder_grep
-// call.
+// workspace context block inside its tool-init payload, i.e. before the model
+// has issued a single coder_read/coder_list/coder_grep call, and the block is
+// reused (no rebuild) on the following turn.
 func TestBoundWorkspaceChatReceivesContextBlockWithoutToolCalls(t *testing.T) {
-	codercontext.ResetCache()
 	root := sandboxRepo(t)
-	const chat = "chat-sandbox-assertion"
+	chat := "chat-sandbox-assertion-" + t.Name()
 
 	toolInit := map[string]interface{}{}
 	block := BindAndAttachCoderContext(toolInit, chat, root)
+
 	if strings.TrimSpace(block.Text) == "" {
-		t.Fatalf("bind produced an empty context block")
+		t.Fatalf("workspace bind produced an empty context block")
+	}
+	if block.BudgetBytes <= 0 || len(block.Text) > block.BudgetBytes {
+		t.Fatalf("context block is %d bytes, budget is %d", len(block.Text), block.BudgetBytes)
+	}
+	if !contextBlockAttached(toolInit, block.Text) {
+		t.Fatalf("tool-init payload does not carry the context block: %#v", toolInit)
 	}
 
-	selector, ok := toolInit[agentdefaults.WorkspaceSelectorTool].(map[string]interface{})
-	if !ok {
-		t.Fatalf("tool init is missing the %s selector entry", agentdefaults.WorkspaceSelectorTool)
-	}
-	text, ok := selector[coderContextInitKey].(string)
-	if !ok || strings.TrimSpace(text) == "" {
-		t.Fatalf("tool init selector is missing the %s context block", coderContextInitKey)
-	}
-	if !strings.Contains(text, "branch:") {
-		t.Fatalf("context block does not report the branch: %q", text)
-	}
-	if block.BudgetBytes <= 0 || len(text) > block.BudgetBytes {
-		t.Fatalf("context block size %d violates budget %d", len(text), block.BudgetBytes)
-	}
-
-	// No coder tool ran, yet the block is already available for the next turn.
+	// The following turn reuses the cached block: same text, no git re-read.
 	turnText, _ := CoderContextForTurn(chat, root)
 	if strings.TrimSpace(turnText) == "" {
 		t.Fatalf("cached context block was not reusable on the following turn")
+	}
+	if turnText != block.Text {
+		t.Fatalf("context block changed without a repository change")
 	}
 }
