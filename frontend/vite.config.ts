@@ -5,6 +5,7 @@ import vike from "vike/plugin";
 import path from "path";
 import { fileURLToPath } from "node:url";
 import remarkGfm from "remark-gfm";
+import { rehypeDocsHeadingIds } from "./lib/docs-slug";
 
 // `__dirname` is unavailable to Vite's native config loader; derive the config
 // directory from the module URL instead so the config stays loader-agnostic.
@@ -70,6 +71,8 @@ export default defineConfig({
     mdxFrontmatter(),
     mdx({
       remarkPlugins: [remarkGfm],
+      // Stamp every heading with a slug id so the in-page index links resolve.
+      rehypePlugins: [rehypeDocsHeadingIds],
     }),
     vike(),
     react({}),

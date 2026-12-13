@@ -3,6 +3,8 @@ import { Button, Text, TextTypes } from "@open-chat-go/ui";
 import { ExternalLink } from "lucide-react";
 import { DocsLayout } from "@/components/docs/DocsLayout";
 import { ConfigExample } from "@/components/docs/ConfigExample";
+import { ConfigExampleSelector } from "@/components/docs/ConfigExampleSelector";
+import { DocsIndex } from "@/components/docs/DocsIndex";
 import { DocsAccessNotice } from "@/components/docs/DocsAccessNotice";
 import { getDocGateReason, useDocsAccess } from "@/components/docs/useDocsAccess";
 import { docs } from "./docs";
@@ -31,17 +33,24 @@ export default function Page() {
   // for visitors with a session and the matching integration access.
   const gateReason = activeDoc ? getDocGateReason(activeDoc, docsAccess) : "none";
 
-  const selectDoc = useCallback((path: string) => {
+  const selectDoc = useCallback((target: string) => {
+    // A target may carry a `?query` (e.g. the examples page's `?example=...`)
+    // so a guide can deep-link to one example; the document key is the part
+    // before the `?`.
+    const [path, ...queryParts] = target.split("?");
+    const query = queryParts.join("?");
     setActiveDocPath(path);
     if (typeof window !== "undefined") {
-      window.location.hash = path;
+      window.location.hash = query ? `${path}?${query}` : path;
     }
   }, []);
 
   useEffect(() => {
     const syncFromHash = () => {
       const hashDocPath = window.location.hash.replace("#", "").split("?")[0];
-      const nextDoc = visibleDocs.find((doc) => doc.path === hashDocPath) ?? visibleDocs[0];
+      const nextDoc = visibleDocs.find((doc) => doc.path === hashDocPath);
+      // A hash that is not a document path is an in-page anchor; leave the
+      // article alone instead of falling back to the first document.
       if (nextDoc) {
         setActiveDocPath(nextDoc.path);
       }
@@ -84,11 +93,23 @@ export default function Page() {
       }
       const docPath = hashAndQuery.split("?")[0];
       if (!docPath || !visibleDocs.some((doc) => doc.path === docPath)) {
+        // Pure in-page anchor (`#the-document-schema`): scroll without touching
+        // the doc-path hash, otherwise the hash no longer names a document and
+        // a reload loses the page.
+        if (!pathPart) {
+          const element = document.getElementById(docPath);
+          if (element) {
+            event.preventDefault();
+            event.stopPropagation();
+            element.scrollIntoView({ behavior: "smooth", block: "start" });
+          }
+        }
         return;
       }
+      const query = hashAndQuery.includes("?") ? hashAndQuery.slice(hashAndQuery.indexOf("?") + 1) : "";
       event.preventDefault();
       event.stopPropagation();
-      selectDoc(docPath);
+      selectDoc(query ? `${docPath}?${query}` : docPath);
     };
 
     document.addEventListener("click", onClick, true);
@@ -125,6 +146,8 @@ export default function Page() {
       // Configuration snippets render YAML and JSON from one data source; see
       // components/docs/configExamples.ts and the Core Concepts config guide.
       ConfigExample,
+      ConfigExampleSelector,
+      DocsIndex,
     }),
     [],
   );
