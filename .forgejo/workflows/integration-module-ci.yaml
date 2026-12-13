@@ -95,9 +95,6 @@ concurrency:
   group: integration-module-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-
 jobs:
   validate:
     name: validate the integration module CI

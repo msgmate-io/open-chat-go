@@ -10,11 +10,6 @@ concurrency:
   group: cleanup-pr-deployments-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-  issues: write
-  actions: read
-
 env:
   CI_REPOSITORY_DEFAULT: msgmate-io/open-chat-go-ci
   CI_REF: ${{ vars.CI_REF || 'main' }}
