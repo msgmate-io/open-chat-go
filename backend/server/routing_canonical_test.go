@@ -1,6 +1,10 @@
 package server
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func TestCanonicalIntegrationOverviewRedirect(t *testing.T) {
 	tests := []struct {
@@ -47,5 +51,38 @@ func TestCanonicalIntegrationOverviewRedirect(t *testing.T) {
 					tc.requestPath, gotPath, gotOK, tc.wantPath, tc.wantOK)
 			}
 		})
+	}
+}
+
+func TestCanonicalIntegrationOverviewHandlerRunsBeforeNext(t *testing.T) {
+	nextCalled := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nextCalled = true
+		w.WriteHeader(http.StatusOK)
+	})
+	handler := canonicalIntegrationOverviewHandler(next, map[string]struct{}{})
+
+	req := httptest.NewRequest(http.MethodGet, "/integrations/product_landing_pages?tab=pages", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if nextCalled {
+		t.Fatal("the wrapped handler ran instead of the canonical redirect")
+	}
+	if rec.Code != http.StatusMovedPermanently {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusMovedPermanently)
+	}
+	if got, want := rec.Header().Get("Location"), "/integrations/product_landing_pages/?tab=pages"; got != want {
+		t.Fatalf("Location = %q, want %q", got, want)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/integrations/company_workspace", nil)
+	rec = httptest.NewRecorder()
+	canonicalIntegrationOverviewHandler(next, map[string]struct{}{"/integrations/company_workspace": {}}).ServeHTTP(rec, req)
+	if !nextCalled {
+		t.Fatal("an exact integration-owned page must reach the route handler")
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 	}
 }
