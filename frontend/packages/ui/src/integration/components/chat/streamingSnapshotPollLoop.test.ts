@@ -6,7 +6,7 @@ describe("startStreamingSnapshotPoll (ci#1272 item 3)", () => {
     it("polls every 3 s while the interaction is active", () => {
         expect(STREAMING_SNAPSHOT_POLL_MS).toBe(3000);
 
-        const setTimer = vi.fn(() => "handle");
+        const setTimer = vi.fn((_fn: () => void, _ms: number) => "handle");
         const fetchSnapshot = vi.fn(async () => null);
         startStreamingSnapshotPoll({
             isActive: () => true,
@@ -106,7 +106,7 @@ describe("startStreamingSnapshotPoll (ci#1272 item 3)", () => {
     });
 
     it("never applies a null snapshot and tolerates a slow double tick", async () => {
-        let resolve: ((value: { seq: number } | null) => void) | null = null;
+        let resolve: (value: { seq: number } | null) => void = () => {};
         const fetchSnapshot = vi.fn(
             () =>
                 new Promise<{ seq: number } | null>(r => {
