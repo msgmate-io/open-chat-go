@@ -288,7 +288,7 @@ jobs:
   no_labels_guidance:
     name: Label Guidance
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.action != 'closed' && !contains(github.event.pull_request.labels.*.name, 'deploy') && !contains(github.event.pull_request.labels.*.name, 'test') && !contains(github.event.pull_request.labels.*.name, 'build') && !contains(github.event.pull_request.labels.*.name, 'ai-test-mock') && !contains(github.event.pull_request.labels.*.name, 'ai-test-real') && !contains(github.event.pull_request.labels.*.name, 'test-core-only') && !contains(github.event.pull_request.labels.*.name, 'release-android') && !contains(github.event.pull_request.labels.*.name, 'test-e2e') && !contains(github.event.pull_request.labels.*.name, 'e2e') && !contains(github.event.pull_request.labels.*.name, 'sandbox-test') && !contains(join(github.event.pull_request.labels.*.name, ','), 'sandbox-test') && !contains(github.event.pull_request.labels.*.name, 'slow-android-build-test')
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && !contains(github.event.pull_request.labels.*.name, 'deploy') && !contains(github.event.pull_request.labels.*.name, 'test') && !contains(github.event.pull_request.labels.*.name, 'build') && !contains(github.event.pull_request.labels.*.name, 'ai-test-mock') && !contains(github.event.pull_request.labels.*.name, 'ai-test-real') && !contains(github.event.pull_request.labels.*.name, 'test-core-only') && !contains(github.event.pull_request.labels.*.name, 'release-android') && !contains(github.event.pull_request.labels.*.name, 'test-e2e') && !contains(github.event.pull_request.labels.*.name, 'e2e') && !contains(github.event.pull_request.labels.*.name, 'sandbox-test') && !contains(join(github.event.pull_request.labels.*.name, ','), 'sandbox-test') && !contains(github.event.pull_request.labels.*.name, 'sandbox-record') && !contains(github.event.pull_request.labels.*.name, 'slow-android-build-test')
     steps:
       - name: Install CI prerequisites
         run: |
@@ -418,6 +418,7 @@ jobs:
       should_e2e_test: ${{ steps.context.outputs.should_e2e_test }}
       should_sandbox_test: ${{ steps.context.outputs.should_sandbox_test }}
       should_sandbox_tags: ${{ steps.context.outputs.should_sandbox_tags }}
+      should_sandbox_record: ${{ steps.context.outputs.should_sandbox_record }}
       should_build: ${{ steps.context.outputs.should_build }}
       should_release_android: ${{ steps.context.outputs.should_release_android }}
       should_ai_test_mock: ${{ steps.context.outputs.should_ai_test_mock }}
@@ -576,6 +577,12 @@ jobs:
             # (multiple labels are unioned). Any matching label triggers the
             # suite.
             SHOULD_SANDBOX_TEST="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -E -x 'sandbox-test(:.*)?' | head -n1 || true)"
+            SHOULD_SANDBOX_RECORD="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'sandbox-record' | head -n1 || true)"
+            if [ -n "$SHOULD_SANDBOX_RECORD" ] && [ -z "$SHOULD_SANDBOX_TEST" ]; then
+              # The recording label is a superset of sandbox-test: it must
+              # dispatch the suite even when the base label is absent.
+              SHOULD_SANDBOX_TEST="sandbox-record"
+            fi
             SHOULD_SANDBOX_TAGS="$(cat "${RUNNER_TEMP}/pr-labels.txt" \
               | sed -n 's/^sandbox-test://p' \
               | tr '\n' ',' | sed 's/,\+/,/g; s/^,//; s/,$//' || true)"
@@ -607,6 +614,7 @@ jobs:
               SHOULD_E2E_TEST="e2e"
               SHOULD_SANDBOX_TEST="sandbox-test"
               SHOULD_SANDBOX_TAGS=""
+              SHOULD_SANDBOX_RECORD=""
               SHOULD_BUILD="build"
               # `release-android` is NOT part of the forced suite: it dispatches
               # `release-apk.yml` in msgmate-io/open-chat-go-mobile, which is a
@@ -654,6 +662,7 @@ jobs:
             SHOULD_E2E_TEST=""
             SHOULD_SANDBOX_TEST=""
             SHOULD_SANDBOX_TAGS=""
+            SHOULD_SANDBOX_RECORD=""
             SHOULD_BUILD=""
             SHOULD_RELEASE_ANDROID=""
             SHOULD_AI_TEST_MOCK=""
@@ -746,6 +755,7 @@ jobs:
           echo "should_e2e_test=$SHOULD_E2E_TEST" >> "$GITHUB_OUTPUT"
           echo "should_sandbox_test=$SHOULD_SANDBOX_TEST" >> "$GITHUB_OUTPUT"
           echo "should_sandbox_tags=$SHOULD_SANDBOX_TAGS" >> "$GITHUB_OUTPUT"
+          echo "should_sandbox_record=$SHOULD_SANDBOX_RECORD" >> "$GITHUB_OUTPUT"
           echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
           echo "should_release_android=$SHOULD_RELEASE_ANDROID" >> "$GITHUB_OUTPUT"
           echo "should_ai_test_mock=$SHOULD_AI_TEST_MOCK" >> "$GITHUB_OUTPUT"
@@ -2695,6 +2705,7 @@ jobs:
           # private workflow discovers every test when no tags are given.
           # PRIVATE_SANDBOX_TAGS stays the explicit override for forks.
           LABEL_TAGS: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_tags }}
+          RECORD_INPUT: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_record }}
           PRIVATE_SANDBOX_TAGS: ${{ vars.PRIVATE_SANDBOX_TAGS }}
           LW_REF_INPUT: ${{ vars.LITTLE_WORLD_REF }}
           SHOULD_SANDBOX: ${{ needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test }}
@@ -2776,6 +2787,7 @@ jobs:
               --arg botUser "$BOT_USER" \
               --arg lwRef "$LW_REF" \
               --arg sandbox "$SANDBOX_ENABLED" \
+              --arg record "${RECORD_INPUT:+true}" \
               '{
                 ref: $ref,
                 inputs: {
@@ -2787,7 +2799,8 @@ jobs:
                   source_sha: $sourceSha,
                   bot_user: $botUser,
                   lw_ref: $lwRef,
-                  sandbox_enabled: $sandbox
+                  sandbox_enabled: $sandbox,
+                  record: $record
                 }
               }'
           )"
