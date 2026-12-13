@@ -813,3 +813,33 @@ Every run publishes the observed ratio as a one-line JSON report
 (`prompt_cache_verdict_json`) next to the pass/fail verdict, including the
 truncated diff of the two rendered request prefixes when they differ - which is
 the failure message a cache regression gets.
+
+## Coder token-efficiency report and gate (umbrella ci#1357)
+
+`backend/coderperf` composes the measuring leaves into one report per coder chat
+and evaluates the umbrella baseline/target table, so a regression in *any*
+tracked metric fails a single gate instead of being noticed anecdotally:
+
+| metric | report field | target |
+| --- | --- | --- |
+| prompt tokens per completed task | `baseline.prompt_tokens_per_task` | `targets.prompt_tokens_reduction` (−40%) |
+| `cached_tokens / prompt_tokens` | `baseline.cache_hit_ratio` | `targets.cache_hit_ratio_floor` (≥ 0.60) |
+| `coder_read` calls per task | `baseline.coder_read_calls_per_task` | `targets.coder_read_reduction` (−50%) |
+| tool-call context bytes per turn | `baseline.tool_context_bytes_per_turn` | `targets.tool_context_bytes_reduction` (−60%) |
+
+The input format is the per-chat JSON the sandbox matrix writes
+(`completed_tasks`, `turns[]` with `prompt_tokens` / `cached_tokens` /
+`completion_tokens` / `reasoning_tokens` / `tool_call_tokens` /
+`coder_read_calls` / `tool_context_bytes`, plus `baseline` and `targets`). A
+metric whose baseline is zero is skipped, so a partially filled baseline never
+produces a bogus verdict:
+
+    go run ./backend/cmd/coderefficiencycheck -report coder-efficiency.json
+
+Exit codes: `0` all targets met, `1` a metric regressed, `2` the report could
+not be read. Add `-strict` to also fail when the report carries no comparable
+metric at all (useful in CI, where a mis-wired report must not pass silently).
+This complements, and does not replace, the per-task prompt-cache gate above:
+the shell gate proves the *prefix* is stable within one sandbox test, the
+`coderperf` gate checks the aggregate hit ratio and volume metrics across a
+whole coder chat.
