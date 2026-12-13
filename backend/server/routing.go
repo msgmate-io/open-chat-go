@@ -833,6 +833,17 @@ func BackendRouting(
 		}
 		mux.Handle("/", commonMiddlewares(FrontendAuthMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/" {
+				// A deployment that opts into the product landing at the root
+				// gets the active landing's prerendered document here, for
+				// anonymous visitors only (signed-in visitors keep the app
+				// entry). The document comes from the generic public
+				// ServerExtension route an integration contributes; if no
+				// integration provides one, the app entry is served.
+				if _, ok := registeredPublicIntegrationRoutes[rootLandingDocumentRoute]; ok &&
+					shouldServeRootLanding(r, DB, true) {
+					serveRootLandingDocument(w, r, integrationRootAPIs)
+					return
+				}
 				ServeFrontendRoute("/", "index.html")(w, r)
 			} else if tryServeFrontendPageContext(routes, w, r) {
 				return
