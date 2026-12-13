@@ -576,7 +576,7 @@ jobs:
             # `sandbox-test:<tag>` labels run only tests carrying that tag
             # (multiple labels are unioned). Any matching label triggers the
             # suite.
-            SHOULD_SANDBOX_TEST="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -E -x 'sandbox-test(:.*)?' | head -n1 || true)"
+            SHOULD_SANDBOX_TEST="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -E -x '(sandbox-test(:.*)?|sandbox-record)' | head -n1 || true)"
             SHOULD_SANDBOX_RECORD="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'sandbox-record' | head -n1 || true)"
             if [ -n "$SHOULD_SANDBOX_RECORD" ] && [ -z "$SHOULD_SANDBOX_TEST" ]; then
               # The recording label is a superset of sandbox-test: it must
@@ -2511,7 +2511,7 @@ jobs:
               -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
               "${{ github.server_url }}/api/v1/repos/${REPOSITORY}/issues/${PR_NUMBER}/labels?per_page=100" \
               | jq -r '.[].name')"
-            sandbox_label="$(printf '%s\n' "$labels" | grep -E -x 'sandbox-test(:.*)?' | head -n1 || true)"
+            sandbox_label="$(printf '%s\n' "$labels" | grep -E -x '(sandbox-test(:.*)?|sandbox-record)' | head -n1 || true)"
             if [ -n "$sandbox_label" ]; then
               enabled=true
               tags="$(printf '%s\n' "$labels" \
@@ -3581,7 +3581,7 @@ jobs:
           # Production promotion PRs run the full suite without relying on
           # labels (burst label-adds race with the event payload snapshot).
           if [ "${{ github.event.pull_request.base.ref }}" != "production" ] &&
-             ! cat "${RUNNER_TEMP}/pr-labels.txt" | grep -E -qx '(test|test-e2e|e2e|sandbox-test(:.*)?)'; then
+             ! cat "${RUNNER_TEMP}/pr-labels.txt" | grep -E -qx '(test|test-e2e|e2e|(sandbox-test(:.*)?|sandbox-record))'; then
             echo "::error::PR is missing the required test label."
             exit 1
           fi
@@ -3661,7 +3661,7 @@ jobs:
           case "${{ needs.run-pr-ci-sandbox-tests-after-deploy.result }}" in
             success) ;;
             skipped)
-              if cat "${RUNNER_TEMP}/pr-labels.txt" | grep -E -qx 'sandbox-test(:.*)?'; then
+              if cat "${RUNNER_TEMP}/pr-labels.txt" | grep -E -qx '(sandbox-test(:.*)?|sandbox-record)'; then
                 echo "::error::PR CI sandbox tests did not run for this commit."
                 exit 1
               fi
