@@ -218,6 +218,10 @@ func logPromptCacheAccounting(digest string, usage *TokenUsage) {
 	if usage == nil {
 		return
 	}
-	logging.Debugf("[prompt_cache] digest=%s prompt_tokens=%d cached_tokens=%d ratio=%.3f",
+	// Info level, deliberately not debug: the deployed backend runs with the
+	// default LOG_LEVEL=info, so the cached_tokens/ratio evidence that ci#1359
+	// acceptance (and the umbrella ci#1357 ratio) is read from must not be
+	// filtered out of the sandbox logs. One line per completion.
+	logging.Infof("[prompt_cache] digest=%s prompt_tokens=%d cached_tokens=%d ratio=%.3f",
 		digest, usage.PromptTokens, usage.CachedTokens(), usage.CacheHitRatio())
 }
