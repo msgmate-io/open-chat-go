@@ -4146,6 +4146,9 @@ jobs:
           bash -n development/scripts/prompt_cache_gate.sh
           bash -n development/scripts/tests/test_prompt_cache_gate.sh
           bash development/scripts/tests/test_prompt_cache_gate.sh
+          bash -n development/scripts/prompt_cache_pair.sh
+          bash -n development/scripts/tests/test_prompt_cache_pair.sh
+          bash development/scripts/tests/test_prompt_cache_pair.sh
 
       # ci#1322: E2E shard 3/4 of consolidation run r112 (open-chat-go#85) died
       # in stack bring-up - "failed to bind host port 0.0.0.0:6380 for TCP: port

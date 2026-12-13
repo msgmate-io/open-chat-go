@@ -16,6 +16,7 @@ Current fragments:
 | fragment | private test | purpose |
 | --- | --- | --- |
 | `prompt_cache_gate.sh` (in `../`) | `msgmate_coder_prompt_cache` (tags `msgmate_coder,coder,private`) | fails when two identical coder runs stop hitting the provider prompt cache (ci#1365) |
+| `prompt_cache_pair.sh` (in `../`) | `msgmate_coder_prompt_cache` (same tags) | runs the same coder task twice, writes the `run1/run2` reply + rendered-prefix artefacts the gate and the report need, publishes the observed `cached_tokens / prompt_tokens` ratio and names the likely cause with the prefix diff on failure (ci#1365) |
 
 Adding a fragment: put the logic in `development/scripts/<name>.sh`, pin it with
 `development/scripts/tests/test_<name>.sh`, then have the private `verify.sh`
