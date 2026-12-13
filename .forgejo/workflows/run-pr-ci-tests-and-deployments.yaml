@@ -5875,8 +5875,14 @@ jobs:
           promotion_filter='[.[] | select(.base.ref == "main" and .head.ref == "dev")
             | select((.title // "") | startswith("[Dev promotion]"))]'
           for attempt in 1 2 3 4 5; do
+            # Forgejo ignores the GitHub `head=<owner>:<branch>` filter: the
+            # request answers HTTP 200 with an EMPTY list, so `curl -f` does not
+            # even fail and the sweep concluded "no open promotion PR exists" on
+            # every dev push while the PR it had just refreshed sat open (run
+            # 16312, job 86485 reddened the hop with #293 open). List the open
+            # PRs and filter client-side, exactly like the divergence guard.
             open_json="$(curl -fsSL "${auth[@]}" \
-              "${api}/repos/${REPOSITORY}/pulls?state=open&base=main&head=${REPO_OWNER}:dev&limit=50")" || open_json="[]"
+              "${api}/repos/${REPOSITORY}/pulls?state=open&per_page=50")" || open_json="[]"
             keep="$(jq -r --argjson _ 0 "${promotion_filter} | sort_by(.number) | .[0].number // empty" <<< "$open_json" 2>/dev/null || true)"
             [ -n "$keep" ] && break
             sleep 5
