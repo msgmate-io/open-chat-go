@@ -141,6 +141,12 @@ jobs:
     if: ${{ inputs.enabled }}
     outputs:
       tests: ${{ steps.discover.outputs.tests }}
+      # Always a non-empty JSON array. The per-test matrix is
+      # `fromJson(needs.discover.outputs.matrix)` (a plain, supported form);
+      # an inline conditional inside the matrix expression is not evaluated
+      # reliably by Forgejo and made the whole run-tests job fail at planning,
+      # which surfaced as "Sandbox Benchmark (after deploy) Failing after 0s".
+      matrix: ${{ steps.discover.outputs.matrix }}
     steps:
       - name: Install CI prerequisites
         run: |
@@ -241,6 +247,14 @@ jobs:
             echo "::warning::No public (core-profile) sandbox tests match tags '${REQUESTED_TAGS:-<all>}'; the full-profile suite runs in the private CI repository."
           fi
           echo "tests=$tests_json" >> "$GITHUB_OUTPUT"
+          # A sentinel keeps the matrix a valid, non-empty array when nothing
+          # matched; the run-tests job skips every step for it.
+          if [ "$tests_json" = "[]" ]; then
+            matrix_json='["__no_public_tests__"]'
+          else
+            matrix_json="$tests_json"
+          fi
+          echo "matrix=$matrix_json" >> "$GITHUB_OUTPUT"
           echo "Discovered sandbox tests: $tests_json (requested tags: '${REQUESTED_TAGS:-<all>}')"
 
   backend-image:
@@ -494,7 +508,7 @@ jobs:
         # (PR Test Merge Requirement, Full Suite Gate, progress comments) with
         # no error. Seed a sentinel so the matrix still expands; the guard below
         # turns it into a no-op instead of running a test.
-        test: ${{ fromJson(needs.discover.outputs.tests == '[]' && '["__no_public_tests__"]' || needs.discover.outputs.tests) }}
+        test: ${{ fromJson(needs.discover.outputs.matrix) }}
     env:
       BACKEND_IMAGE: ${{ needs.backend-image.outputs.image_url }}
       # Prebuilt sandbox image (only rebuilt when the sandbox Dockerfile dir
@@ -640,6 +654,30 @@ jobs:
               sandbox_provider_failure_class "${SANDBOX_RESULTS_DIR:-}"
             fi
           }
+          # ci#1293: `timeout --foreground` only signals run_test.sh itself. A
+          # grandchild it spawned (docker exec / docker compose up / a dev
+          # backend socket that accepts but never answers) survived the KILL,
+          # kept the step's log pipe open, and the pipe copy blocked for good:
+          # lw_rest_api_email_pin sat for 48m37s past its 1800s budget with no
+          # stage named. sandbox_stage_run redirects the attempt into a private
+          # file (so no descendant can hold the log pipe) and reaps the whole
+          # process tree when the budget is exhausted, reporting the stage.
+          stage_runner="${GITHUB_WORKSPACE}/development/scripts/sandbox_stage_timeout.sh"
+          if [ -f "$stage_runner" ]; then
+            # shellcheck source=development/scripts/sandbox_stage_timeout.sh
+            source "$stage_runner"
+          else
+            echo "::warning::bounded stage runner ${stage_runner} is missing; falling back to a plain timeout (a hook that leaves a grandchild behind can still hang the step, ci#1293)."
+          fi
+          run_attempt_bounded() {
+            local stage="$1" budget="$2"
+            shift 2
+            if declare -F sandbox_stage_run >/dev/null; then
+              sandbox_stage_run "$stage" "$budget" -- "$@"
+            else
+              timeout --foreground --kill-after=30 "$budget" "$@"
+            fi
+          }
           turn_stall_class() {
             if declare -F sandbox_turn_stall_class >/dev/null; then
               sandbox_turn_stall_class "${SANDBOX_RESULTS_DIR:-}"
@@ -657,12 +695,15 @@ jobs:
             [ "$attempt_timeout" -gt 1020 ] && attempt_timeout=1020
             echo "::group::sandbox test ${{ matrix.test }} - attempt ${attempt}/${max_attempts} (budget ${attempt_timeout}s of ${remaining}s remaining)"
             rc=0
-            if timeout --foreground --kill-after=30 "$attempt_timeout" \
+            if run_attempt_bounded "${{ matrix.test }}" "$attempt_timeout" \
                  bash development/ci/sandbox_tests/lib/run_test.sh "${{ matrix.test }}"; then
               echo "::endgroup::"
               exit 0
             else
               rc=$?
+            fi
+            if [ "$rc" -eq 124 ]; then
+              echo "::error::sandbox test '${{ matrix.test }}' did not finish within its ${attempt_timeout}s attempt budget and its process tree was reaped (ci#1293); see the [stage: ...] line above for where it stopped"
             fi
             echo "::endgroup::"
             failure_class="$(provider_failure_class)"
@@ -743,6 +784,60 @@ jobs:
             attempt=$(( attempt + 1 ))
           done
 
+      - name: Collect token usage
+        # ci#1364: the private harness only tallies tokens for the opencode
+        # runtime, so every native-coder row showed `-`. Fold whatever usage
+        # artefacts the run left behind (any runtime) into one envelope, write it
+        # next to the TSV as `<test>.usage.json`, and fill the report's token
+        # column when the harness left it empty. The optional per-test budget
+        # (`<test>/budget.json`) is enforced here.
+        if: always() && steps.guard.outputs.should_run == 'true'
+        run: |
+          set -euo pipefail
+          results_dir="${SANDBOX_RESULTS_DIR:-$PWD}"
+          helper="${GITHUB_WORKSPACE}/development/scripts/sandbox_token_usage.py"
+          test="${{ matrix.test }}"
+          if [ ! -f "$helper" ]; then
+            echo "::warning::token-usage helper ${helper} is missing; rows keep whatever the harness reported."
+            exit 0
+          fi
+          # Per-test expectation files live with the sandbox tests, which the CI
+          # syncs into development/ci (public checkout) or ships as sandbox_tests.
+          budget_dir=""
+          for candidate in "${GITHUB_WORKSPACE}/development/ci/sandbox_tests" "${GITHUB_WORKSPACE}/sandbox_tests"; do
+            if [ -d "$candidate" ]; then budget_dir="$candidate"; break; fi
+          done
+          usage_file="$results_dir/${test}.usage.json"
+          rc=0
+          cell="$(python3 "$helper" --results-dir "$results_dir" --test "$test" \
+            --budget-dir "$budget_dir" --write "$usage_file")" || rc=$?
+          echo "[token-usage] ${test}: ${cell}"
+          tsv="$results_dir/${test}.tsv"
+          if [ -f "$tsv" ]; then
+            # Column 6 is the report's token cell. Only fill it when the harness
+            # left it empty, so an opencode run keeps its own (ci#479) bytes.
+            current="$(cut -f6 "$tsv" | tr -d '\t\r\n')"
+            if [ -z "$current" ] || [ "$current" = "-" ] || [ "$current" = "null" ]; then
+              if [ "$cell" != "-" ] && [ -n "$cell" ]; then
+                awk -F '\t' -v OFS='\t' -v cell="$cell" \
+                  'NR==1 { while (NF < 6) { $(NF+1) = "" } $6 = cell } { print }' \
+                  "$tsv" > "$tsv.tmp" && mv "$tsv.tmp" "$tsv"
+              fi
+            fi
+          fi
+          if [ "$rc" -eq 3 ]; then
+            # Budget mode `fail`: the test produced more tokens than its
+            # expectation file allows. Mark the row and fail the step with the
+            # violation the helper printed on stderr.
+            if [ -f "$tsv" ]; then
+              awk -F '\t' -v OFS='\t' \
+                'NR==1 { while (NF < 4) { $(NF+1) = "" } $2 = "failed"; $3 = "token budget exceeded" } { print }' \
+                "$tsv" > "$tsv.tmp" && mv "$tsv.tmp" "$tsv"
+            fi
+            echo "::error title=Token budget exceeded::sandbox test '${test}' exceeded the token budget declared in its expectation file; see ${usage_file} for the per-field comparison."
+            exit 3
+          fi
+
       - name: Upload sandbox test result
         if: always() && steps.guard.outputs.should_run == 'true' && inputs.upload_artifacts
         uses: actions/upload-artifact@v3
@@ -750,6 +845,7 @@ jobs:
           name: sandbox-result-${{ matrix.test }}
           path: |
             ${{ github.workspace }}/sandbox-results/${{ matrix.test }}.tsv
+            ${{ github.workspace }}/sandbox-results/${{ matrix.test }}.usage.json
             ${{ github.workspace }}/sandbox-results/${{ matrix.test }}.out
             ${{ github.workspace }}/sandbox-results/*.last_bot.json
             ${{ github.workspace }}/sandbox-results/*.provider_account_failure
@@ -850,11 +946,24 @@ jobs:
             fi
             tokens="$(cut -f6 "$f" | tr -d '\t\r\n')"
             if [ -n "$tokens" ] && [ "$tokens" != "-" ] && [ "$tokens" != "null" ]; then
-              tokens_cell="$(printf '%s' "$tokens" | sed -E 's/^in:([0-9]+) out:([0-9]+)$/in: \1 · out: \2/')"
-              if [ -n "$tokens_cell" ] && [ "$tokens_cell" != "$tokens" ]; then
-                runtime="${runtime}<br/>${tokens_cell}"
+              # Token-usage cell (ci#1364). Render the legacy "in:N out:M" pair
+              # byte-identically (the ci#479 regression guard diffes the report)
+              # and lay out the full ci#1364 envelope
+              # "in:N cached:C (R%) out:M think:K total:T calls:X tools:Y" as
+              # multi-line cells; unknown shapes stay untouched with a warning.
+              legacy_cell="$(printf '%s' "$tokens" | sed -E 's/^in:([0-9]+) out:([0-9]+)$/in: \1 · out: \2/')"
+              if [ "$legacy_cell" != "$tokens" ]; then
+                runtime="${runtime}<br/>${legacy_cell}"
               else
-                echo "::warning::unexpected token usage format in $f: '$tokens'"
+                tokens_cell="$(printf '%s' "$tokens" | sed -E \
+                  -e 's/ in:/<br\/>in:/' -e 's/ cached:/<br\/>cached:/' \
+                  -e 's/ out:/<br\/>out:/' -e 's/ think:/<br\/>think:/' \
+                  -e 's/ total:/<br\/>total:/' -e 's/ calls:/<br\/>calls:/' \
+                  -e 's/ tools:/<br\/>tools:/')"
+                case "$tokens_cell" in
+                  in:*|*"<br/>"*) runtime="${runtime}<br/>${tokens_cell}" ;;
+                  *) echo "::warning::unexpected token usage format in $f: '$tokens'" ;;
+                esac
               fi
             fi
             model="$(cut -f5 "$f" | tr -d '\t\r\n')"

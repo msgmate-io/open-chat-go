@@ -75,6 +75,13 @@ cd "$REPO_ROOT"
 . "$REPO_ROOT/development/scripts/integration_workspace_path.sh"
 # shellcheck source=development/scripts/integration_module_path_guard.sh disable=SC1091
 . "$REPO_ROOT/development/scripts/integration_module_path_guard.sh"
+# ci#1317: name a module that only resolves inside backend/go.work (bare go.mod,
+# no interface `replace`, no go.sum entry) instead of letting Go report it as a
+# `missing go.sum entry` against the consuming checkout.
+# shellcheck source=development/scripts/integration_module_go_sum_guard.sh disable=SC1091
+. "$REPO_ROOT/development/scripts/integration_module_go_sum_guard.sh"
+# shellcheck source=development/scripts/integration_module_metadata_guard.sh disable=SC1091
+. "$REPO_ROOT/development/scripts/integration_module_metadata_guard.sh"
 INTEGRATION_SRC="$(cd "$(dirname "${INTEGRATION_SRC:?INTEGRATION_SRC must point at the integration checkout}")" && pwd)/$(basename "${INTEGRATION_SRC}")"
 WORKSPACE_PATH="$(integration_workspace_path "$REPO_ROOT" "${WORKSPACE_PATH:?WORKSPACE_PATH must be the workspace-relative build path}")"
 INTEGRATION_PROFILE="${INTEGRATION_PROFILE:-core-only}"
@@ -149,6 +156,47 @@ else
   echo "all relative replace targets resolve at $WORKSPACE_PATH"
 fi
 
+# ci#1317: a module that is `require`d without a sibling `replace` (or go.sum
+# entry) only resolves while backend/go.work is in effect. Standalone builds -
+# this job, a GOWORK=off compile, the deploy image walk - then fail with
+# `missing go.sum entry for module providing package ...`, which points at the
+# consumer checkout instead of at the private repository missing its metadata.
+# Report-only and offline (no Go toolchain): it can never turn a passing module
+# red, it just names the repository and the fix.
+step "Module metadata preflight: standalone-resolvable requires (ci#1317)"
+GO_SUM_REPORT="$(integration_module_go_sum_report "$WORKSPACE_PATH")"
+if [ -n "$GO_SUM_REPORT" ]; then
+  echo "::warning::the module's requirements only resolve inside backend/go.work (ci#1317)"
+  printf '%s\n' "$GO_SUM_REPORT"
+else
+  echo "every requirement resolves standalone at $WORKSPACE_PATH"
+fi
+
+# ci#1317: the same module may require a private sibling module without a
+# `replace` and without a go.sum entry, so it only resolves inside
+# backend/go.work. `GOWORK=off` then fails with
+# `missing go.sum entry for module providing package ... to add: go get <this
+# module>`, blaming this checkout instead of the integration repository that
+# shipped the bare go.mod. Name the repository to fix before the compile, and
+# repair the materialized (generated) checkout when it is the deploy path.
+step "Module metadata preflight: standalone go.mod resolution (ci#1317)"
+UNRESOLVED_REQUIRES="$(integration_module_metadata_unresolved "$WORKSPACE_PATH")"
+if [ -n "$UNRESOLVED_REQUIRES" ]; then
+  if [ "${OPENCHAT_INTEGRATION_METADATA_REPAIR:-1}" = "0" ]; then
+    echo "skipped repair (OPENCHAT_INTEGRATION_METADATA_REPAIR=0)"
+  elif integration_module_metadata_repair "$WORKSPACE_PATH"; then
+    UNRESOLVED_REQUIRES="$(integration_module_metadata_unresolved "$WORKSPACE_PATH")"
+  fi
+  if [ -n "$UNRESOLVED_REQUIRES" ]; then
+    echo "::warning::$WORKSPACE_PATH does not resolve outside backend/go.work (ci#1317)"
+    printf 'unresolved requirement: %s\n' "$UNRESOLVED_REQUIRES"
+  else
+    echo "standalone resolution restored by the sibling replace repair"
+  fi
+else
+  echo "the module resolves standalone (no workspace-only requirement)"
+fi
+
 if [ "$DECOUPLED" = "true" ]; then
   # ci#423: fail fast and with a clear message when a module that still replaces
   # or imports backend/... is pushed down the decoupled path; otherwise the
@@ -197,6 +245,14 @@ if ! go list -deps -test ./... >/dev/null 2>&1; then
     echo "::error::relative replace targets do not resolve at $WORKSPACE_PATH (ci#1075)" >&2
     printf 'unresolved: %s\n' "$MISSING_REPLACES" >&2
     integration_module_layout_hint "$WORKSPACE_PATH" >&2
+  fi
+  # ci#1317: `missing go.sum entry ... to add: go get <consumer>` names the
+  # consuming checkout instead of the private repository that ships incomplete
+  # metadata; restate it against the module that is actually missing the entry.
+  GO_SUM_REPORT="$(integration_module_go_sum_report "$WORKSPACE_PATH")"
+  if [ -n "$GO_SUM_REPORT" ]; then
+    echo "::error::the module's requirements do not resolve standalone (ci#1317)" >&2
+    printf '%s\n' "$GO_SUM_REPORT" >&2
   fi
   exit 1
 fi

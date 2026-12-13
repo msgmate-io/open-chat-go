@@ -1,29 +1,29 @@
 {
-    "version": 1,
-    "integrations": {
-        "community_coder": {
-            "repo": "https://git.msgmate.io/open-chat/open-chat-go-community-coder-integration",
-            "ref": "main",
-            "commit": "19568235a1f7b1f6180555552df38a0459bd1a28",
-            "source": "git"
-        },
-        "go_client": {
-            "repo": "https://git.msgmate.io/open-chat/open-chat-go-golang-client",
-            "ref": "main",
-            "commit": "f55617bd1fa2ef156aec93895ea96a40fda4d416",
-            "source": "git"
-        },
-        "mcp": {
-            "repo": "https://git.msgmate.io/open-chat/open-chat-go-mcp-integration",
-            "ref": "main",
-            "commit": "f92ce4269ee09795898f753c3f2118a1dc5f4465",
-            "source": "git"
-        },
-        "rest_api_tool": {
-            "repo": "https://git.msgmate.io/open-chat/open-chat-go-rest-api-tool-integration",
-            "ref": "main",
-            "commit": "59fadaad6a731ffb05c70ad801547347b55f15a1",
-            "source": "git"
-        }
+  "version": 1,
+  "integrations": {
+    "community_coder": {
+      "repo": "https://git.msgmate.io/open-chat/open-chat-go-community-coder-integration",
+      "ref": "main",
+      "commit": "19568235a1f7b1f6180555552df38a0459bd1a28",
+      "source": "git"
+    },
+    "go_client": {
+      "repo": "https://git.msgmate.io/open-chat/open-chat-go-golang-client",
+      "ref": "main",
+      "commit": "f55617bd1fa2ef156aec93895ea96a40fda4d416",
+      "source": "git"
+    },
+    "mcp": {
+      "repo": "https://git.msgmate.io/open-chat/open-chat-go-mcp-integration",
+      "ref": "main",
+      "commit": "f92ce4269ee09795898f753c3f2118a1dc5f4465",
+      "source": "git"
+    },
+    "rest_api_tool": {
+      "repo": "https://git.msgmate.io/open-chat/open-chat-go-rest-api-tool-integration",
+      "ref": "main",
+      "commit": "59fadaad6a731ffb05c70ad801547347b55f15a1",
+      "source": "git"
     }
+  }
 }

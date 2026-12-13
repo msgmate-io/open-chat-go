@@ -119,8 +119,8 @@ func TestDefaultMessageRetentionPolicyMatchesServerConfig(t *testing.T) {
 	if policy.Window != MessageRetentionWindow() {
 		t.Fatalf("policy window = %s, want %s", policy.Window, MessageRetentionWindow())
 	}
-	if policy.HotFloorPerChat != HotMessageFloorPerChat {
-		t.Fatalf("policy floor = %d, want %d", policy.HotFloorPerChat, HotMessageFloorPerChat)
+	if policy.HotFloorPerChat != MessageHotFloorPerChat() {
+		t.Fatalf("policy floor = %d, want %d", policy.HotFloorPerChat, MessageHotFloorPerChat())
 	}
 	if policy.BatchSize != MessagePruneBatchSize() {
 		t.Fatalf("policy batch size = %d, want %d", policy.BatchSize, MessagePruneBatchSize())
@@ -179,6 +179,24 @@ func TestMessageRetentionEnvKnobs(t *testing.T) {
 			t.Setenv(MessagePruneBatchSizeEnv, raw)
 			if got := MessagePruneBatchSize(); got != DefaultMessagePruneBatchSize {
 				t.Fatalf("batch size %q = %d, want the default %d", raw, got, DefaultMessagePruneBatchSize)
+			}
+		}
+	})
+
+	t.Run("hot floor", func(t *testing.T) {
+		if got := MessageHotFloorPerChat(); got != HotMessageFloorPerChat {
+			t.Fatalf("unset hot floor = %d, want the default %d", got, HotMessageFloorPerChat)
+		}
+		t.Setenv(MessageHotFloorEnv, "40")
+		if got := MessageHotFloorPerChat(); got != 40 {
+			t.Fatalf("hot floor = %d, want 40", got)
+		}
+		// A floor that would prune a chat down to nothing is rejected the same
+		// way withDefaults rejects it (ci#1284).
+		for _, raw := range []string{"0", "-5", "many"} {
+			t.Setenv(MessageHotFloorEnv, raw)
+			if got := MessageHotFloorPerChat(); got != HotMessageFloorPerChat {
+				t.Fatalf("hot floor %q = %d, want the default %d", raw, got, HotMessageFloorPerChat)
 			}
 		}
 	})

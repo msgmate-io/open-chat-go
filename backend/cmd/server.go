@@ -427,6 +427,21 @@ func findAdminBootstrapUser(specs []string) (*userBootstrapConfig, error) {
 	return nil, nil
 }
 
+// advertisedHost returns the host to publish in the backend's own base URL.
+//
+// ci#1234: an empty --host (HOST) is a valid *bind* address (all interfaces), but
+// using it as an advertised host produces "http://:<port>" — a URL with no
+// authority, which no client can dial. In-pod callers (the queue worker, the
+// integration tool bridge) must reach this backend over loopback, so an empty
+// bind address advertises 127.0.0.1 — the same value
+// workqueue.DefaultBackendHost uses as its fallback.
+func advertisedHost(host string) string {
+	if trimmed := strings.TrimSpace(host); trimmed != "" {
+		return trimmed
+	}
+	return "127.0.0.1"
+}
+
 func normalizeSessionCookieDomain(host string) string {
 	host = strings.TrimSpace(host)
 	host = strings.Trim(host, "[]")
@@ -583,6 +598,36 @@ func flagDuplicateAdminAccounts(DB *gorm.DB) {
 	}
 	fmt.Printf("WARNING: %d admin accounts exist for the same deployment: %s; accounts are NOT merged, link them to one identity manually if they are the same person\n",
 		len(duplicates), strings.Join(descriptions, ", "))
+}
+
+// bootstrapPasswordWillBeStored reports whether the bootstrap password declared
+// for this account is going to be persisted. A running deployment keeps its
+// existing hash, so a legacy (pre-policy) password must not be re-validated
+// just because an unrelated config change re-ran the seed.
+func bootstrapPasswordWillBeStored(DB *gorm.DB, username string, singletonAdmin bool) (bool, error) {
+	if singletonAdmin {
+		var admin database.User
+		err := DB.First(&admin, "is_admin = ?", true).Error
+		switch {
+		case err == nil:
+			// Only an unusable hash is restored from the declared password.
+			return unusablePasswordHash(admin.PasswordHash), nil
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			return true, nil
+		default:
+			return false, err
+		}
+	}
+	var existing database.User
+	err := DB.First(&existing, "email = ? OR username = ?", username, username).Error
+	switch {
+	case err == nil:
+		return false, nil
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return true, nil
+	default:
+		return false, err
+	}
 }
 
 func ensureSingletonAdminUser(DB *gorm.DB, password string, isAutomated bool) (*database.User, error) {
@@ -797,7 +842,24 @@ func ensureBootstrapUser(DB *gorm.DB, spec bootstrapUserSpec) (*database.User, e
 		return nil, err
 	}
 
-	password, err := resolveBootstrapPassword(rawPassword, spec.ValidateStrength, spec.Label, spec.SuppressGeneratedPasswordLog)
+	// The declared plaintext password is only persisted when the account is
+	// created (or, for the singleton admin, when its stored hash is unusable):
+	// CreateUser and ensureSingletonAdminUser never overwrite a usable password.
+	// Enforcing the strength policy on a declaration that will be discarded
+	// would let a legacy account whose password predates the policy crash the
+	// boot seed on the next config change - the seed re-runs for a changed
+	// payload, so every declared user is re-checked even though nothing is
+	// written. Validate only the password that is actually going to be stored.
+	validateStrength := spec.ValidateStrength
+	if validateStrength {
+		applies, err := bootstrapPasswordWillBeStored(DB, username, spec.SingletonAdmin)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", spec.Label, err)
+		}
+		validateStrength = applies
+	}
+
+	password, err := resolveBootstrapPassword(rawPassword, validateStrength, spec.Label, spec.SuppressGeneratedPasswordLog)
 	if err != nil {
 		return nil, err
 	}
@@ -909,7 +971,7 @@ func runServer(ctx context.Context, c *cli.Command) error {
 		"DEBUG":                   {Value: fmt.Sprintf("%t", c.Bool("debug")), Sensitive: false},
 		"SETUP_TEST_USERS":        {Value: fmt.Sprintf("%t", c.Bool("setup-test-users")), Sensitive: false},
 		"RESET_DB":                {Value: fmt.Sprintf("%t", c.Bool("reset-db")), Sensitive: false},
-		"HOST":                    {Value: c.String("host"), Sensitive: false},
+		"HOST":                    {Value: advertisedHost(c.String("host")), Sensitive: false},
 		"PORT":                    {Value: fmt.Sprintf("%d", c.Uint16("port")), Sensitive: false},
 		"ROOT_CREDENTIALS":        {Value: c.String("root-credentials"), Sensitive: true},
 		"DEFAULT_BOT_CREDENTIALS": {Value: c.String("default-bot"), Sensitive: true},
@@ -1138,7 +1200,25 @@ func runServer(ctx context.Context, c *cli.Command) error {
 		database.SetupTestUsers(DB)
 	}
 
-	fullHost := fmt.Sprintf("http://%s:%d", c.String("host"), c.Uint16("port"))
+	// ci#1234: the base URL below is what the queue worker dials for every async
+	// bot turn and what integrations compose the tool-bridge URL from. Deriving it
+	// from an empty bind address used to yield the legal-but-undialable
+	// "http://:1984": the server listened fine on ":1984" while every tool call
+	// (typed GitHub tools included) died in the integration bridge as a deadline
+	// exceeded. The bind address staying empty is legitimate (bind all
+	// interfaces), the *advertised* address never may be.
+	fullHost := fmt.Sprintf("http://%s:%d", advertisedHost(c.String("host")), c.Uint16("port"))
+	if err := workqueue.ValidateAdvertisedBaseURL(fullHost); err != nil {
+		return err
+	}
+	if c.String("host") == "" {
+		logging.Warnf("server: --host (HOST) is empty, binding all interfaces; advertising %s as the internal backend base URL. Set --host (HOST) or --public-base-url (PUBLIC_BASE_URL) explicitly to avoid an empty tool-bridge host (ci#1234)", fullHost)
+	}
+	if public := runtimecfg.PublicBaseURL(); public != "" {
+		if err := workqueue.ValidateAdvertisedBaseURL(public); err != nil {
+			return err
+		}
+	}
 	sessionCookieDomain := normalizeSessionCookieDomain(c.String("host"))
 
 	// Initialize HTTP server and websocket handler.

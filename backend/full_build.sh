@@ -125,6 +125,28 @@ else
   "$BUILD_TOOLS" prepare ${INTEGRATION_PROFILE:+--profile "$INTEGRATION_PROFILE"}
 fi
 
+# ci#1317: a materialized integration may ship a go.mod that only resolves
+# inside backend/go.work (a private `require` with no sibling `replace` and no
+# go.sum entry). The workspace build papered over it; the first standalone
+# compile of that module failed with `missing go.sum entry for module providing
+# package ...`, which blames this checkout instead of the private repository.
+# Append the missing sibling replacement to the materialized (generated,
+# gitignored) checkouts so the deploy can finish, and name whatever still does
+# not resolve. Best-effort: this must never turn a green build red.
+METADATA_GUARD="$REPO_ROOT/development/scripts/integration_module_metadata_guard.sh"
+if [ -f "$METADATA_GUARD" ] && [ "${OPENCHAT_INTEGRATION_METADATA_REPAIR:-1}" != "0" ]; then
+  # shellcheck source=development/scripts/integration_module_metadata_guard.sh disable=SC1091
+  . "$METADATA_GUARD"
+  integration_module_metadata_repair_all "$REPO_ROOT" || true
+fi
+if [ -f "$METADATA_GUARD" ]; then
+  if ! declare -f integration_module_metadata_report_all >/dev/null 2>&1; then
+    # shellcheck source=development/scripts/integration_module_metadata_guard.sh disable=SC1091
+    . "$METADATA_GUARD"
+  fi
+  integration_module_metadata_report_all "$REPO_ROOT" || true
+fi
+
 # Compile the integration source-repository registry from the lockfiles so the
 # /integrations overview can deep-link models and API routes back to their
 # implementation. Best-effort: a failure only drops the source links.

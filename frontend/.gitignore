@@ -168,3 +168,6 @@ styled-system-studio
 /pages/framework
 /pages/evaluations_and_benchmarks
 /pages/faq_page
+# Public marketing routes owned by the product_landing_pages integration (ci#1314).
+/pages/compare
+/pages/team

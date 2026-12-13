@@ -1,0 +1,432 @@
+#!/usr/bin/env bash
+# Regression tests for the `dev` -> `main` promotion hop (ci#1367).
+#
+# The hop - job `open-dev-to-main-promotion-pr` in
+# `.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml` - is the ONLY
+# deployment path to ci.msgmate.io: it opens/refreshes the single
+# `[Dev promotion]` PR and the merge of that PR is what deploys. On the r118
+# consolidation it died at "Set up job" in ~1s on three consecutive runs
+# (14117/14120/14121: the dev push plus two `callback_action=dev_promotion_hop`
+# re-drives), so there was no PR, no preview deployment, and nothing but a red
+# job said so.
+#
+# Two failure classes are pinned here:
+#   1. the job must stay *runnable*: no job-level `concurrency:` (a runner-side
+#      "Set up job" rejection on Forgejo) and a job-level `if:` that is purely
+#      event-based (Forgejo does not evaluate `needs.*` at job level reliably);
+#   2. a hop that produces nothing must be *visible*: the divergence guard runs
+#      `always()` and fails loudly, it always knows the merge target (event
+#      fallback) instead of silently skipping, and the hop itself fails loudly
+#      when its merge target is missing.
+#
+# The shipped step shells are extracted by anchor and executed against a stub
+# `curl`, so the duplicate-closing / label-repair / error behaviour is tested as
+# it ships rather than as a copy of it.
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd "${script_dir}/../../.." && pwd)"
+workflow="${repo_root}/.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+failures=0
+case_no=0
+
+pass() { case_no=$(( case_no + 1 )); printf 'ok %d - %s\n' "$case_no" "$1"; }
+fail() {
+  case_no=$(( case_no + 1 ))
+  printf 'not ok %d - %s\n' "$case_no" "$1"
+  failures=$(( failures + 1 ))
+}
+
+assert_eq() { # <expected> <actual> <description>
+  if [ "$1" = "$2" ]; then pass "$3"; else fail "$3 (expected=$1 actual=$2)"; fi
+}
+
+assert_contains() { # <haystack> <needle> <description>
+  case "$1" in
+    *"$2"*) pass "$3" ;;
+    *) fail "$3 (missing: $2)" ;;
+  esac
+}
+
+assert_missing() { # <haystack> <needle> <description>
+  case "$1" in
+    *"$2"*) fail "$3 (found: $2)" ;;
+    *) pass "$3" ;;
+  esac
+}
+
+# --- extract the shipped step shells ----------------------------------------
+# Anchored on the step name, then on its `run: |` block. Step bodies are
+# indented by 10 spaces; the block scalar strips exactly that indentation, so
+# the extraction does too (a heredoc terminator has to end up at column 0). A
+# moved anchor yields an empty extraction, which fails loudly below instead of
+# passing on nothing.
+extract_raw() { # <step name>
+  awk -v anchor="- name: $1" '
+    $0 == "      " anchor { step = 1; next }
+    step && !run && /^        run: \|/ { run = 1; next }
+    run {
+      if ($0 ~ /^[[:space:]]*$/) { print ""; next }
+      match($0, /^ */)
+      if (RLENGTH < 10) { exit }
+      line = $0
+      sub(/^ {10}/, "", line)
+      print line
+    }
+  ' "$workflow"
+}
+
+# `${{ ... }}` templates become a literal token: the shell text is not rendered
+# here (ci#1207 - a template inside a `${VAR:-fallback}` expansion is not even
+# valid bash) and every value the tests need arrives through the environment.
+templated() { printf '%s\n' "$1" | sed 's/\${{[^}]*}}/ci1367-template/g'; }
+
+open_raw="$(extract_raw 'Open or refresh dev to main promotion PR')"
+converge_raw="$(extract_raw 'Converge on exactly one dev to main promotion PR')"
+guard_raw="$(extract_raw 'Assert a dev/main divergence has an open promotion PR')"
+
+open_block="$(templated "$open_raw")"
+converge_block="$(templated "$converge_raw")"
+guard_block="$(templated "$guard_raw")"
+
+for pair in "open:${open_block}" "converge:${converge_block}" "guard:${guard_block}"; do
+  name="${pair%%:*}"
+  body="${pair#*:}"
+  if [ -n "$body" ]; then
+    pass "${name} step shell extracted from the workflow"
+  else
+    fail "${name} step shell extracted from the workflow (anchor moved?)"
+  fi
+done
+
+# --- job shape: the job must not be rejected during "Set up job" ------------
+job_block="$(
+  awk '
+    /^  open-dev-to-main-promotion-pr:/ { job = 1; print; next }
+    job && /^  [A-Za-z0-9_-]+:$/ { exit }
+    job { print }
+  ' "$workflow"
+)"
+if [ -n "$job_block" ]; then
+  pass "promotion job block extracted from the workflow"
+else
+  fail "promotion job block extracted from the workflow (anchor moved?)"
+fi
+
+# ci#1367: the job-level `concurrency` block is what made the runner reject this
+# job at "Set up job" on three consecutive dev pushes. Serialisation belongs to
+# the `Converge on exactly one dev to main promotion PR` step; an `environment:`
+# is the same class of setup-time gate.
+assert_missing "$job_block" "    concurrency:" \
+  "promotion job carries no job-level concurrency block (ci#1367)"
+assert_missing "$job_block" "    environment:" \
+  "promotion job carries no job-level environment block (ci#1367)"
+assert_contains "$job_block" "Converge on exactly one dev to main promotion PR" \
+  "in-step serialisation replaces the job-level lock"
+# ci#1367: the hop only talks to the Forgejo API. It must not pay for (and be
+# taken down by) a docker/buildx/compose download prologue on the way in.
+assert_contains "$job_block" "Verify hop prerequisites" \
+  "hop verifies jq/curl instead of installing a toolchain"
+assert_missing "$job_block" "download.docker.com" \
+  "hop does not download a docker release (ci#1367)"
+assert_missing "$job_block" "apt-get install" \
+  "hop does not install packages from apt (ci#1367)"
+
+job_if="$(
+  printf '%s\n' "$job_block" | awk '
+    /^    if: \|/ { cond = 1; next }
+    cond && /^    [A-Za-z_-]+:/ { exit }
+    cond { print }
+  '
+)"
+if [ -n "$job_if" ]; then
+  pass "promotion job-level if block extracted"
+else
+  fail "promotion job-level if block extracted (anchor moved?)"
+fi
+
+# Forgejo re-evaluates `needs.*` after a job starts and then cancels it, so the
+# job gate must be event-only; the merge target is decided inside the step.
+assert_missing "$job_if" "needs." \
+  "promotion job-level if is event-only, no needs.* (ci#1367)"
+assert_contains "$job_if" "base.ref == 'dev'" "job-level if covers a merge into dev"
+assert_contains "$job_if" "refs/heads/dev" "job-level if covers a push to dev"
+assert_contains "$job_if" "callback_action == 'dev_promotion_hop'" \
+  "job-level if covers the dev_promotion_hop re-drive"
+assert_contains "$job_block" "needs: [resolve-merged-deployment]" \
+  "promotion job still depends on resolve-merged-deployment"
+
+# ci#1207: a `needs.*.outputs` template interpolated into the `run:` body is
+# substituted into the shell text; the merge target must arrive via `env:`.
+assert_contains "$job_block" \
+  'MERGE_TARGET: ${{ needs.resolve-merged-deployment.outputs.merge_target }}' \
+  "promotion step receives merge_target through env"
+assert_missing "$open_raw" '${{ needs.' \
+  "open step shell text carries no needs.* interpolation (ci#1207)"
+assert_missing "$guard_raw" '${{ needs.' \
+  "guard step shell text carries no needs.* interpolation (ci#1207)"
+assert_contains "$open_block" '::error::' \
+  "a missing merge target reports ::error:: instead of skipping"
+assert_contains "$open_block" 'exit 1' \
+  "a missing merge target fails the hop step"
+
+# --- guard shape: a dead hop must be visible --------------------------------
+guard_job="$(
+  awk '
+    /^  dev-promotion-divergence-guard:/ { job = 1; print; next }
+    job && /^  [A-Za-z0-9_-]+:$/ { exit }
+    job { print }
+  ' "$workflow"
+)"
+if [ -n "$guard_job" ]; then
+  pass "divergence guard job block extracted from the workflow"
+else
+  fail "divergence guard job block extracted from the workflow (anchor moved?)"
+fi
+guard_if="$(
+  printf '%s\n' "$guard_job" | awk '
+    /^    if: \|/ { cond = 1; next }
+    cond && /^    [A-Za-z_-]+:/ { exit }
+    cond { print }
+  '
+)"
+if [ -n "$guard_if" ]; then
+  pass "guard job-level if block extracted"
+else
+  fail "guard job-level if block extracted (anchor moved?)"
+fi
+assert_contains "$guard_if" "always()" \
+  "guard runs always(), even when the hop job was rejected at setup"
+assert_missing "$guard_if" "needs." \
+  "guard job-level if is event-only, no needs.* (ci#1367)"
+assert_contains "$guard_if" "base.ref == 'dev'" \
+  "guard is scoped to a merge into dev"
+assert_contains "$guard_if" "refs/heads/dev" "guard is scoped to a push to dev"
+assert_contains "$guard_if" "callback_action == 'dev_promotion_hop'" \
+  "guard is scoped to the dev_promotion_hop re-drive"
+assert_contains "$guard_job" "needs: [resolve-merged-deployment, open-dev-to-main-promotion-pr]" \
+  "guard depends on the hop job it watches"
+assert_contains "$guard_job" \
+  'PROMOTION_JOB_RESULT: ${{ needs.open-dev-to-main-promotion-pr.result }}' \
+  "guard learns the hop job result through env, not shell interpolation"
+assert_contains "$guard_block" '::error::Dead dev -> main hop' \
+  "guard fails loudly on a dead hop"
+assert_contains "$guard_block" 'callback_action=dev_promotion_hop' \
+  "guard names the supported re-drive"
+
+# --- workflow hygiene: no literal dotted template marker --------------------
+# ci#1367 root cause: Forgejo scans every `run:` body of the file for a template
+# marker and parses what follows as an expression. A placeholder that starts
+# with a dot - previously written out inside two explanatory comments - lexes as
+# a variable access beginning with '.', so the run step fails with
+# "unexpected token '.'" and the runner marks the whole JOB "not usable". That
+# is the "Set up job" abort in ~1s on run 14117/14120/14121, and it is why the
+# hop produced no PR and no preview deployment. It must never come back, in any
+# job of any workflow: keep the markers out of `run:` bodies entirely (write
+# "expression template" instead) and decide from `env:`.
+dotted_markers="$(grep -rn '\${{[[:space:]]*\.' \
+  "$repo_root/.forgejo/workflows/" || true)"
+assert_eq "" "$dotted_markers" \
+  "no workflow carries a literal dotted template marker (ci#1367)"
+
+# --- dynamic: run the shipped shells against a stub API ---------------------
+mkdir -p "$work/bin" "$work/fixture"
+
+cat >"$work/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+method=GET
+url=""
+want_method=0
+for arg in "$@"; do
+  if [ "$want_method" = "1" ]; then method="$arg"; want_method=0; continue; fi
+  case "$arg" in
+    -X) want_method=1 ;;
+    http://*|https://*) url="$arg" ;;
+  esac
+done
+printf '%s %s\n' "$method" "$url" >>"${CI1367_CURL_LOG:?}"
+fixture="${CI1367_FIXTURE:?}"
+target="${url%%\?*}"
+case "$target" in
+  */compare/main...dev) cat "$fixture/compare.json" ;;
+  */git/ref/heads/dev) cat "$fixture/ref.json" ;;
+  */pulls)
+    # Accept both fixture shapes: a list of open PRs, or the single PR written
+    # by `promotion_pr`. Forgejo answers with a list; normalise here so a case
+    # writes the shape it cares about.
+    if [ "$method" = "POST" ]; then
+      echo '{"number":99}'
+    else
+      jq -s 'if length == 1 and (.[0] | type) != "array" then . else .[0] end' \
+        "$fixture/pulls.json"
+    fi
+    ;;
+  */labels) echo '{"labels":[]}' ;;
+  *)
+    if [[ "$target" =~ /pulls/[0-9]+$ ]]; then cat "$fixture/pr.json"; else echo '{}'; fi
+    ;;
+esac
+STUB
+chmod +x "$work/bin/curl"
+
+export PATH="$work/bin:$PATH"
+export GITHUB_API_URL="https://ci.invalid/api/v1"
+export GITHUB_SERVER_URL="https://ci.invalid"
+export CI1367_CURL_LOG="$work/curl.log"
+export CI1367_FIXTURE="$work/fixture"
+export PR_TOKEN="ci1367-token"
+export REPOSITORY="open-chat/open-chat-go"
+export REPO_OWNER="open-chat"
+export SERVER_URL="git.msgmate.io"
+
+out=""
+rc=0
+run_step() { # <shell file>
+  : >"$CI1367_CURL_LOG"
+  set +e
+  out="$(bash "$1" 2>&1)"
+  rc=$?
+  set -e
+}
+
+fixture_compare() { # <ahead_by>
+  jq -n --argjson ahead "$1" \
+    '{ahead_by: $ahead, total_commits: $ahead,
+      commits: [{sha: "1111111111111111111111111111111111111111",
+                 commit: {message: "chore: consolidate ci#1367"}}]}' \
+    >"$CI1367_FIXTURE/compare.json"
+  jq -n '{object: {sha: "1111111111111111111111111111111111111111"}}' \
+    >"$CI1367_FIXTURE/ref.json"
+}
+promotion_pr() { # <number> [label...]
+  local number="$1"; shift
+  local labels='[]'
+  local label
+  for label in "$@"; do
+    labels="$(jq -c --arg l "$label" '. + [{name: $l}]' <<<"$labels")"
+  done
+  jq -n --argjson number "$number" --argjson labels "$labels" \
+    '{number: $number, state: "open", title: "[Dev promotion] dev -> main",
+      head: {ref: "dev", sha: "1111111111111111111111111111111111111111"},
+      base: {ref: "main"}, labels: $labels}'
+}
+
+printf '%s\n' "$guard_block" >"$work/guard.sh"
+printf '%s\n' "$converge_block" >"$work/converge.sh"
+
+export MERGE_TARGET="dev"
+export EVENT_BASE_REF=""
+export EVENT_REF_NAME="dev"
+export PROMOTION_JOB_RESULT="skipped"
+
+# 1. dev ahead of main, no promotion PR: the guard goes red instead of silent.
+fixture_compare 2
+echo '[]' >"$CI1367_FIXTURE/pulls.json"
+run_step "$work/guard.sh"
+assert_eq 1 "$rc" "guard fails when dev is ahead of main with no promotion PR"
+assert_contains "$out" "::error::Dead dev -> main hop" "guard names the dead hop"
+assert_contains "$out" "callback_action=dev_promotion_hop" \
+  "guard names the supported re-drive"
+
+# 2. one open, correctly labelled promotion PR: green.
+fixture_compare 2
+promotion_pr 7 test e2e deploy sandbox-test >"$CI1367_FIXTURE/pulls.json"
+run_step "$work/guard.sh"
+assert_eq 0 "$rc" "guard passes on a live hop"
+assert_contains "$out" "hop is alive" "guard reports the live hop"
+
+# 3. the promotion PR lost a deploy label: red (that PR would not deploy).
+promotion_pr 7 test e2e >"$CI1367_FIXTURE/pulls.json"
+run_step "$work/guard.sh"
+assert_eq 1 "$rc" "guard fails when the promotion PR lost deploy/sandbox-test"
+assert_contains "$out" "missing the automated label(s) deploy sandbox-test" \
+  "guard names the labels the promotion PR is missing"
+
+# 4. dev not ahead of main: nothing to promote, nothing to complain about.
+fixture_compare 0
+echo '[]' >"$CI1367_FIXTURE/pulls.json"
+run_step "$work/guard.sh"
+assert_eq 0 "$rc" "guard passes when dev is not ahead of main"
+
+# 5. ci#1367: no resolved merge target (the hop's upstream job failed or was
+#    rejected at "Set up job") but the event itself is a dev push. The guard
+#    must still check instead of skipping - this is exactly the r118 state.
+fixture_compare 4
+echo '[]' >"$CI1367_FIXTURE/pulls.json"
+MERGE_TARGET="" EVENT_BASE_REF="" EVENT_REF_NAME="dev" run_step "$work/guard.sh"
+assert_eq 1 "$rc" "guard checks the hop when the merge target is missing but the event is a dev push"
+assert_contains "$out" "::error::Dead dev -> main hop" \
+  "guard reports the dead hop from the event fallback"
+
+# 6. no merge target and no dev event: genuinely not ours, skip quietly.
+fixture_compare 4
+echo '[]' >"$CI1367_FIXTURE/pulls.json"
+MERGE_TARGET="" EVENT_BASE_REF="feat/some-feature" EVENT_REF_NAME="feat/some-feature" \
+  run_step "$work/guard.sh"
+assert_eq 0 "$rc" "guard skips a run that is not a dev hop"
+
+# 7. converge: dev ahead, no PR. Fails loudly - the state the r118 run left.
+fixture_compare 3
+echo '[]' >"$CI1367_FIXTURE/pulls.json"
+run_step "$work/converge.sh"
+assert_eq 1 "$rc" "converge fails when dev is ahead of main with no promotion PR"
+assert_contains "$out" "::error::dev is 3 commit(s) ahead of main but no open [Dev promotion] PR" \
+  "converge names the missing PR and the divergence"
+
+# 8. converge: two promotion PRs (the open-chat-go#92/#93 duplicate). Keep the
+#   oldest, close the other, never leave two deployment paths open.
+fixture_compare 3
+{
+  promotion_pr 5 test e2e deploy sandbox-test
+  promotion_pr 9 test e2e deploy sandbox-test
+} | jq -s '.' >"$CI1367_FIXTURE/pulls.json"
+promotion_pr 5 test e2e deploy sandbox-test >"$CI1367_FIXTURE/pr.json"
+run_step "$work/converge.sh"
+assert_eq 0 "$rc" "converge succeeds on a duplicated hop"
+log="$(cat "$CI1367_CURL_LOG")"
+assert_contains "$log" "PATCH https://ci.invalid/api/v1/repos/open-chat/open-chat-go/pulls/9" \
+  "converge closes the duplicate promotion PR"
+assert_contains "$log" "GET https://ci.invalid/api/v1/repos/open-chat/open-chat-go/pulls/5" \
+  "converge keeps (and re-reads) the oldest promotion PR"
+assert_contains "$out" "Promotion PR #5" "converge reports the surviving promotion PR"
+assert_contains "$out" "::warning::Closed duplicate promotion PR #9" \
+  "converge warns about the duplicate it closed"
+
+# 9. converge: the surviving PR lost labels. Repair only what is missing so that
+#    no label_updated storm is raised (ci#1078).
+fixture_compare 3
+promotion_pr 5 test | jq -s '.' >"$CI1367_FIXTURE/pulls.json"
+jq '.[0]' "$CI1367_FIXTURE/pulls.json" >"$CI1367_FIXTURE/pr.json"
+run_step "$work/converge.sh"
+assert_eq 0 "$rc" "converge succeeds when the promotion PR lost labels"
+log="$(cat "$CI1367_CURL_LOG")"
+assert_contains "$log" \
+  "POST https://ci.invalid/api/v1/repos/open-chat/open-chat-go/issues/5/labels" \
+  "converge repairs the missing labels on the surviving PR"
+assert_contains "$out" "Adding missing label deploy to promotion PR #5" \
+  "converge names the labels it repaired"
+
+# 10. converge: dev not ahead of main - nothing to do, no PR expected.
+fixture_compare 0
+echo '[]' >"$CI1367_FIXTURE/pulls.json"
+run_step "$work/converge.sh"
+assert_eq 0 "$rc" "converge is a no-op when dev is not ahead of main"
+
+# 11. converge: a non-dev merge must not touch the hop.
+fixture_compare 3
+echo '[]' >"$CI1367_FIXTURE/pulls.json"
+MERGE_TARGET="feat/some-feature" run_step "$work/converge.sh"
+assert_eq 0 "$rc" "converge skips a non-dev merge"
+assert_contains "$out" "nothing to converge" "converge explains the skip"
+
+# --- verdict ----------------------------------------------------------------
+if [ "$failures" -gt 0 ]; then
+  printf 'test_dev_promotion_hop: FAILED (%d/%d)\n' "$failures" "$case_no" >&2
+  exit 1
+fi
+printf 'test_dev_promotion_hop: OK (%d checks)\n' "$case_no"

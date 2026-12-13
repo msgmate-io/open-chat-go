@@ -113,3 +113,117 @@ describe("splitSettledAndLive (ci#1279)", () => {
         expect(live.trim()).toBe("Body 39 with **bold** text.");
     });
 });
+
+describe("streaming parse budget (ci#1279 acceptance)", () => {
+    /**
+     * The acceptance criterion is "markdown parses per delta = 0" for a 200 KB
+     * stream. `MessageMarkdown` is memoised by its text and only ever receives
+     * the settled prefix, so the number of markdown parses equals the number of
+     * *distinct* settled strings. This drives the real buffering + splitting
+     * code over a delta burst and counts those distinct strings, which is the
+     * parse counter without needing a DOM renderer.
+     */
+    function runBurst(options: {
+        totalChars: number;
+        deltaChars: number;
+        commitsPerSecond: number;
+        deltasPerCommit: number;
+    }) {
+        const { totalChars, deltaChars, commitsPerSecond, deltasPerCommit } = options;
+        const commitIntervalMs = 1000 / commitsPerSecond;
+
+        // Build a realistic markdown answer that is at least as long as the
+        // stream we want to feed.
+        const blocks: string[] = [];
+        let built = "";
+        for (let index = 0; built.length < totalChars; index += 1) {
+            blocks.push(
+                `## Step ${index}\n\nSome **bold** prose for step ${index} with a list:\n\n- item a\n- item b`,
+            );
+            built = `${blocks.join("\n\n")}\n\n`;
+        }
+        const stream = built.slice(0, totalChars);
+
+        let buffer = "";
+        let streamed = 0;
+        let elapsedMs = 0;
+        let commits = 0;
+        const parseKeys = new Set<string>();
+        let maxBufferChars = 0;
+
+        while (streamed < stream.length) {
+            const next = stream.slice(streamed, streamed + deltaChars);
+            streamed += next.length;
+            // Every delta re-caps the live buffer, exactly like appendPartialMessage.
+            buffer = capLiveText(buffer + next);
+
+            if ((streamed / deltaChars) % deltasPerCommit === 0 || streamed >= stream.length) {
+                // One throttled commit.
+                elapsedMs += commitIntervalMs;
+                commits += 1;
+                // Only the settled prefix reaches the markdown renderer; the
+                // memo means a repeated string does not re-parse.
+                parseKeys.add(splitSettledAndLive(buffer).settled);
+                maxBufferChars = Math.max(maxBufferChars, buffer.length);
+            }
+        }
+
+        return { commits, parses: parseKeys.size, maxBufferChars, streamed, elapsedMs };
+    }
+
+    it("does not re-parse markdown per delta over a 200KB stream", () => {
+        const result = runBurst({
+            totalChars: 200 * 1024,
+            deltaChars: 256,
+            commitsPerSecond: 4,
+            deltasPerCommit: 4,
+        });
+
+        expect(result.streamed).toBe(200 * 1024);
+        expect(result.commits).toBeGreaterThan(100);
+        // A parse can only happen on a throttled commit, never per delta: the
+        // old code parsed once per delta (a 60fps stream = ~800 parses here).
+        expect(result.parses).toBeLessThanOrEqual(result.commits);
+        expect(result.parses).toBeLessThan(200 * 1024 / 4);
+        // ...and the commit rate itself is capped at 4/s.
+        const seconds = result.elapsedMs / 1000;
+        expect(result.parses).toBeLessThanOrEqual(Math.ceil(seconds * 4) + 1);
+        // The live buffer never exceeds its cap, so the renderer's working set
+        // stays flat over a 10-minute simulated stream.
+        expect(result.maxBufferChars).toBeLessThanOrEqual(
+            LIVE_TEXT_LIMIT_CHARS + LIVE_TRUNCATION_MARKER.length,
+        );
+    });
+
+    it("keeps a flat buffer over a 10-minute simulated stream", () => {
+        let buffer = "";
+        const chunk = "x".repeat(512);
+        let peak = 0;
+        for (let tick = 0; tick < 4 * 60 * 10; tick += 1) {
+            buffer = capLiveText(buffer + chunk);
+            peak = Math.max(peak, buffer.length);
+        }
+        expect(peak).toBeLessThanOrEqual(LIVE_TEXT_LIMIT_CHARS + LIVE_TRUNCATION_MARKER.length);
+    });
+
+    it("renders the growing tail as plain text, not markdown", () => {
+        const { settled, live } = splitSettledAndLive(
+            "Intro paragraph that settled.\n\nstill writing\n\nstill writing more",
+        );
+        expect(settled).toBe("Intro paragraph that settled.\n\n");
+        expect(settled + live).toBe(
+            "Intro paragraph that settled.\n\nstill writing\n\nstill writing more",
+        );
+        // Everything after the last settled boundary stays in the plain-text
+        // live region, so no markdown/Prism work happens for the growing tail.
+        expect(live.startsWith("still writing")).toBe(true);
+    });
+
+    it("keeps markup equivalence for a finished message", () => {
+        // Once the turn finished, the bubble renders the full text (no live
+        // split), so settled + live must reconstruct the original byte for byte.
+        const text = "## Title\n\nBody with `code`.\n\n```ts\nconst a = 1;\n```\n\ntail";
+        const { settled, live } = splitSettledAndLive(text);
+        expect(settled + live).toBe(text);
+    });
+});

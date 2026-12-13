@@ -71,37 +71,59 @@ jobs:
           echo "namespace=open-chat-pr-${PR_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "helm_release=backend-pr-${PR_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "ci_repository=${CI_REPOSITORY_DEFAULT}" >> "$GITHUB_OUTPUT"
+          # Both preview variants (core + full) exist since the full preview
+          # landed; tear both down. The whole list is emitted as JSON so the
+          # dispatch step can loop without re-deriving the names.
+          jq -n \
+            --arg slug "$PR_SLUG" \
+            --arg suffix "$UNIQUE_SUFFIX" \
+            --arg pr "$PR_NUMBER" \
+            '[
+               {variant: "core", host: "\($slug)-\($suffix).pr-env.msgmate.io",
+                namespace: "open-chat-\($suffix)", release: "backend-\($suffix)"},
+               {variant: "full", host: "\($slug)-\($suffix)-full.pr-env.msgmate.io",
+                namespace: "open-chat-\($suffix)-full", release: "backend-\($suffix)-full"}
+             ]' > "${RUNNER_TEMP}/preview-targets.json"
+          echo "targets<<EOF" >> "$GITHUB_OUTPUT"
+          cat "${RUNNER_TEMP}/preview-targets.json" >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
 
       - name: Dispatch cleanup workflow in CI repository
+        env:
+          TARGETS: ${{ steps.context.outputs.targets }}
         run: |
           set -euo pipefail
           source development/scripts/forgejo-api.sh
-          payload="$(
-            jq -n \
-              --arg ref "$CI_REF" \
-              --arg deploymentName "$DEPLOYMENT_NAME" \
-              --arg namespace "${{ steps.context.outputs.namespace }}" \
-              --arg helmRelease "${{ steps.context.outputs.helm_release }}" \
-              --arg deployHost "${{ steps.context.outputs.deploy_host }}" \
-              --arg sourceRepository "${{ github.repository }}" \
-              --arg sourcePrNumber "${{ github.event.pull_request.number }}" \
-              --arg botUser "$BOT_USER" \
-              --arg dispatchRunId "$DISPATCH_RUN_ID" \
-              '{
-                ref: $ref,
-                inputs: {
-                  DEPLOYMENT_NAME: $deploymentName,
-                  NAMESPACE: $namespace,
-                  HELM_RELEASE: $helmRelease,
-                  DEPLOY_HOST: $deployHost,
-                  SOURCE_REPOSITORY: $sourceRepository,
-                  SOURCE_PR_NUMBER: $sourcePrNumber,
-                  BOT_USER: $botUser,
-                  DISPATCH_RUN_ID: $dispatchRunId
-                }
-              }'
-          )"
-          forgejo_dispatch_payload "${{ steps.context.outputs.ci_repository }}" "cleanup-pr-deployment.yaml" "$payload"
+          while IFS= read -r target; do
+            variant="$(jq -r '.variant' <<< "$target")"
+            payload="$(
+              jq -n \
+                --arg ref "$CI_REF" \
+                --arg deploymentName "$DEPLOYMENT_NAME" \
+                --arg namespace "$(jq -r '.namespace' <<< "$target")" \
+                --arg helmRelease "$(jq -r '.release' <<< "$target")" \
+                --arg deployHost "$(jq -r '.host' <<< "$target")" \
+                --arg sourceRepository "${{ github.repository }}" \
+                --arg sourcePrNumber "${{ github.event.pull_request.number }}" \
+                --arg botUser "$BOT_USER" \
+                --arg dispatchRunId "$DISPATCH_RUN_ID-${variant}" \
+                '{
+                  ref: $ref,
+                  inputs: {
+                    DEPLOYMENT_NAME: $deploymentName,
+                    NAMESPACE: $namespace,
+                    HELM_RELEASE: $helmRelease,
+                    DEPLOY_HOST: $deployHost,
+                    SOURCE_REPOSITORY: $sourceRepository,
+                    SOURCE_PR_NUMBER: $sourcePrNumber,
+                    BOT_USER: $botUser,
+                    DISPATCH_RUN_ID: $dispatchRunId
+                  }
+                }'
+            )"
+            echo "Dispatching ${variant} preview cleanup ($(jq -r '.namespace' <<< "$target"))."
+            forgejo_dispatch_payload "${{ steps.context.outputs.ci_repository }}" "cleanup-pr-deployment.yaml" "$payload"
+          done < <(jq -c '.[]' <<< "$TARGETS")
 
       - name: Wait for dispatched CI cleanup workflow
         timeout-minutes: 6

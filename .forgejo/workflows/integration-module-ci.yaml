@@ -26,6 +26,18 @@ on:
       # `replace` target as the depth problem it is.
       - development/scripts/integration_module_path_guard.sh
       - development/scripts/tests/test_integration_module_path_guard.sh
+      # ci#1317: the standalone-resolution guard that restates a
+      # `missing go.sum entry` failure as the private repository's missing
+      # module metadata (bare go.mod, no interface `replace`, no go.sum).
+      - development/scripts/integration_module_go_sum_guard.sh
+      - development/scripts/tests/test_integration_module_go_sum_guard.sh
+      # ci#1317: a go.mod that only resolves inside backend/go.work (a private
+      # `require` with no sibling `replace` and no go.sum entry) fails the first
+      # standalone build with `missing go.sum entry for module providing
+      # package ...`, blaming the consuming checkout. The metadata guard repairs
+      # the materialized checkout and names the repository to fix.
+      - development/scripts/integration_module_metadata_guard.sh
+      - development/scripts/tests/test_integration_module_metadata_guard.sh
       - development/scripts/check_integration_decoupling.py
       - development/scripts/tests/test_integration_decoupling.sh
       - development/scripts/tests/test_integration_module_ci_defaults.sh
@@ -101,6 +113,10 @@ jobs:
           # ci#1075: the structure-preserving workspace-path resolver (+ its test).
           bash -n development/scripts/integration_workspace_path.sh
           bash -n development/scripts/tests/test_integration_workspace_path.sh
+          # ci#1317: the standalone-resolution (go.sum/replace) guard + its test.
+          bash -n development/scripts/integration_module_path_guard.sh
+          bash -n development/scripts/integration_module_go_sum_guard.sh
+          bash -n development/scripts/tests/test_integration_module_go_sum_guard.sh
 
       - name: shellcheck
         run: |
@@ -113,6 +129,9 @@ jobs:
           shellcheck development/scripts/integration_module_ci.sh
           shellcheck development/scripts/integration_workspace_path.sh
           shellcheck development/scripts/tests/test_integration_workspace_path.sh
+          shellcheck development/scripts/integration_module_path_guard.sh
+          shellcheck development/scripts/integration_module_go_sum_guard.sh
+          shellcheck development/scripts/tests/test_integration_module_go_sum_guard.sh
 
       - name: workflow yaml parses
         run: |
@@ -163,6 +182,24 @@ jobs:
       - name: module layout guard self-test (ci#1075)
         run: bash development/scripts/tests/test_integration_module_path_guard.sh
 
+      # ci#1317: `missing go.sum entry for module providing package ...` inside
+      # a materialized integration is a metadata defect of the *private*
+      # repository, not of this checkout: the module ships a bare go.mod with a
+      # `require` on the interface but no sibling `replace` and no go.sum entry,
+      # so it only resolves while backend/go.work is in effect. The guard names
+      # the repository and the fix; pinned hermetically (no Go toolchain, no
+      # network, no materialization).
+      - name: integration module metadata guard self-test (ci#1317)
+        run: bash development/scripts/tests/test_integration_module_go_sum_guard.sh
+      # ci#1317: a materialized integration that ships a bare go.mod (a private
+      # `require` with no sibling `replace` and no go.sum entry) used to pass the
+      # workspace build and then fail its first standalone compile with a
+      # message blaming this checkout. The metadata guard repairs the generated
+      # checkout and names the repository to fix; pinned hermetically (no Go
+      # toolchain, no network, no materialization).
+      - name: module metadata guard self-test (ci#1317)
+        run: bash development/scripts/tests/test_integration_module_metadata_guard.sh
+
       # ci#423 step 4: the dependency-surface delta (baseline) reporting decides
       # whether an integration regressed, so its outcomes are pinned
       # hermetically as well.
@@ -181,6 +218,15 @@ jobs:
         run: |
           python3 backend/scripts/integration_dep_surface.py \
               --check-baseline integrations.dep-surface.json
+
+      # ci#1364: the sandbox matrix must report the full token-usage envelope
+      # (prompt/cached/completion/reasoning/total, model+tool calls) for every
+      # runtime, degrade to `-` when a run reports nothing, and enforce an
+      # optional per-test token budget. Pinned here hermetically (no Go, no
+      # sandbox).
+      - name: sandbox token-usage envelope self-test (no Go)
+        run: |
+          python3 development/scripts/tests/test_sandbox_token_usage.py
 
       # ci#423: committed-file invariants are pinned WITHOUT a Go toolchain by
       # the fixture self-test (module discovery over clients/integrations and

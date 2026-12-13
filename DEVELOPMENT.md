@@ -54,15 +54,41 @@ Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
 #### Who verifies packages the core build cannot compile
 
-The core-only CI (`pr-ci.yaml`) has no credential for the private integration
-repositories, so a package that (transitively) imports a private
-`github.com/msgmate-io/*` module cannot be compiled there. The authoritative
-verifier for those packages is the forge `run-pr-ci-go-tests` job in
-`.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml` (integration profile
-`full`), which runs on the promotion PR and its re-runs. A core-only pass
-carries **no verdict** for such a package - neither green nor red - so read a
-core-only green as "the private-free subset compiled", not as coverage of the
-whole tree.
+The public PR pipeline
+(`.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml`) has no credential
+for the private integration repositories, so a package that (transitively)
+imports a private `github.com/msgmate-io/*` module cannot be compiled there: its
+`run-pr-ci-go-tests` job materializes integration profile `core-only`
+(`sync --frozen --profile core-only`) and compiles the private-free subset of
+`backend/` only. That is the whole of the "19 packages" gap of ci#1223.
+
+The authoritative verifier for those packages is the **private full-profile Go
+suite**, which the public pipeline hands off to in its
+`dispatch-private-sandbox-tests` job. It runs from the CI repository on the two
+integration gates only - a `chore/consolidate-*` branch and the automatic
+`dev` -> `main` promotion PR - and builds the full-profile image itself, so it is
+the only job with both the credential and the materialized module set needed to
+compile them.
+
+A public core-only pass therefore carries **no verdict** for such a package -
+neither green nor red - and a public PR green means "the private-free subset
+compiled", not coverage of the whole tree. Do not wait on a feature/bugfix PR for
+a verdict it can never produce: the promotion PR is where those packages are
+verified, and its re-runs are what refresh that verdict.
+
+`development/scripts/tests/test_authoritative_verifier_doc.sh` keeps this
+section honest - it fails if the doc stops naming the private full-profile suite
+as the verifier, or if the `run-pr-ci-go-tests` job stops being the core-only job
+described here.
+
+The run itself says so too. `run-pr-ci-go-tests` measures the packages it could
+not load (`go list -e`: everything flagged `Error`/`Incomplete`) and pipes them
+through `development/scripts/pr-ci-go-coverage-note.sh`, which emits a
+`::warning` annotation and a `GITHUB_STEP_SUMMARY` block naming the private
+full-profile suite as the authoritative verifier and listing every
+touched-but-unverified `backend/<pkg>`. An empty list prints nothing - full
+coverage needs no note. `development/scripts/tests/test_pr_ci_go_coverage_note.sh`
+pins that behaviour and the job wiring, hermetically.
 
 ### The promotion hop is agent-closable, and verifying it is the price
 
@@ -236,6 +262,42 @@ Agent coordination and operational runbooks are maintained outside this
 repository. Do not add agent runbooks, private integration documentation or
 deployment secrets to this repository.
 
+### The chat performance definition of done (ci#1275)
+
+The chat streaming/transcript/reload umbrella is only done when all of its
+children have landed, and each child ships its own acceptance test. One command
+checks that instead of five:
+
+```bash
+development/scripts/verify_chat_perf_dod.sh          # human table, exit 1 on a regression
+development/scripts/verify_chat_perf_dod.sh --json   # machine-readable verdict
+```
+
+It prints one row per DoD item (`a`..`e`) and classifies every child check as:
+
+| Verdict | Meaning | Affects the exit code |
+| --- | --- | --- |
+| `ok` | the child's acceptance test is present and green | no |
+| `PENDING` | the child has not landed yet (no acceptance test in the tree) | no |
+| `SKIP` | the toolchain for that leg is absent (e.g. no `go` on `PATH`, or `--no-js`) | no |
+| `FAIL` | the child landed but its acceptance test is red | yes, exit 1 |
+
+`PENDING`/`SKIP` keep the umbrella `incomplete`, never `complete`, and never
+fail the run - the umbrella is simply not done yet. The legs are ordinary
+targeted suites (`go test` per package, `vitest --project unit run <file>`), so
+the harness is cheap; the frontend legs use `--passWithNoTests` because vitest
+exits non-zero when a filter matches nothing, which would otherwise turn a
+pending child into a false `FAIL`. `FORCE_JS=1` runs the frontend legs even when
+the UI dependencies look uninstalled (CI), `--no-js` skips them entirely.
+
+The harness is itself gated: `PR Test Merge Requirement` runs
+`development/scripts/tests/test_chat_perf_dod_harness.sh`, which is hermetic
+(both toolchains are stubbed) and pins the verdict logic - a pending child stays
+pending and green, a landed-but-red child fails, and a skipped leg can never
+report the umbrella as complete. The harness itself is cheap enough to run by
+hand or from a child PR while iterating; it is not wired into PR CI as a
+blocking step, because the legs it runs are the child PRs' own suites.
+
 ## Clone the repository
 
 The core frontend is tracked in-tree under `frontend/`. Only the public
@@ -286,6 +348,28 @@ python3 -m venv .venv
   set `OPENCHAT_INTEGRATION_<ID>_PATH=/path/to/checkout`.
 - The generated Go workspace lives at `backend/go.work` (gitignored). All
   modules resolve through it; `backend/go.mod` does not hardcode integrations.
+- A private integration module must also resolve **outside** that workspace (its
+  own module CI, a `GOWORK=off` compile, the deploy image walk): ship the sibling
+  `replace` directives (e.g.
+  `replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface`)
+  and commit the regenerated `go.sum`. A module that only resolves through
+  `backend/go.work` fails standalone with `missing go.sum entry for module
+  providing package ...`; integration module CI reports it as a metadata defect
+  of the private repository via `development/scripts/integration_module_go_sum_guard.sh`
+  (ci#1317).
+  A materialized integration can therefore ship a `go.mod` that only resolves
+  *because* of the workspace (a private `require` with no sibling `replace` and
+  no `go.sum` entry, ci#1317). The workspace build hides it; the first
+  standalone `GOWORK=off` build of that module fails with
+  `missing go.sum entry for module providing package ...`, which blames the
+  consuming checkout instead of the integration repository. `./full_build.sh`
+  and `development/scripts/integration_module_ci.sh` run
+  [`integration_module_metadata_guard.sh`](development/scripts/integration_module_metadata_guard.sh)
+  right after materialization: it appends the missing sibling `replace` to the
+  generated checkout (idempotent, gitignored, opt out with
+  `OPENCHAT_INTEGRATION_METADATA_REPAIR=0`) and names any module that still
+  does not resolve. Fix such a module upstream by adding the `replace` and
+  regenerating its `go.sum` `require`.
 - `docker compose up` runs an `integration-sync` init service that performs
   `prepare` before the backend starts.
 - Private checkouts need credentials. The manager can discover host git
@@ -551,3 +635,107 @@ Diagnostics checklist for a recurrence:
   Broken pipe`, so `sandbox_turn_stall_class` correctly stays empty for it. That is
   a SIGPIPE/`pipefail` bug in the harness helper, which lives in
   `open-chat-go-ci` - do not chase it here as a model regression.
+
+## Deploy-approval dispatch tickets (`[Deploy approval] ...`)
+
+An issue titled `[Deploy approval] <trigger> <repo>@<ref>` (e.g. ci#1316) is a
+record of a deploy dispatch in the CI repository, not a code task:
+`deploy-trigger.yaml` files it, dispatches `test-api-deploy.yaml` for the target
+profile and then closes the issue itself **only when every target deployed**.
+A failed target leaves the issue **open** with a `failed` verdict comment, so an
+open approval ticket is the record of a red deploy, not of a missing close.
+Do not open a speculative code PR for one; triage it with the points below.
+
+- The body starts with `<!-- open-chat-deploy-approval dispatch:<id> -->`, and
+  `<id>` tells you who dispatched: `<run_id>-<run_attempt>` (PR preview),
+  `merged-<run_id>-<run_attempt>` (deploy after a merge to `main`),
+  `ci-merged-<sha12>` (CI deploy after a push to `main`; keyed on the deployed
+  commit so both merge arms converge on one ticket, ci#1305), or
+  `manual-...`/`retry-...` for a hand-typed `workflow_dispatch` (ci#1316:
+  `manual-company-workspace`). The trigger appends `-<deployment>` to the id it
+  hands to the per-target deploy run, so the tickets read
+  `ci-merged-<sha12>-msgmate-io-ci` etc. The id decides only whether the
+  *dispatching* run can find its own trigger run afterwards (its waiter matches
+  `inputs.DISPATCH_RUN_ID` exactly; a mismatch ends as "No deploy trigger run
+  ... appeared"). It does **not** decide the ticket's state - that is the deploy
+  result alone, per the bullet above, and a manual dispatch simply has no waiter
+  to correlate with. A red manual dispatch followed by a green automated
+  dispatch of the same target means the target recovered: report that on the
+  ticket and leave closing it to the assignee.
+- The per-dispatch verdict is readable without run logs: the trigger always
+  comments `Deploy trigger \`ci\` finished: **deployed**` or
+  `... finished: **failed**`, plus one `- <target>: success|failure (run <n>)`
+  line per target. Query for **both** states - a failed verdict keeps the issue
+  open, so a `state=closed` search silently hides exactly the red dispatches:
+  `curl -G .../issues --data-urlencode state=all --data-urlencode q="Deploy approval"`.
+  That run number is the authoritative "did this target deploy" answer.
+- `TARGET_REF` may be a branch name (`main`) or a commit SHA; both resolve via
+  `/git/commits/{ref}`. Forgejo 404s the GitHub-shaped `/commits/{sha}` path.
+- `ci` and `staging` are bound to `main` by "Assert the deploy target tracks the
+  dispatched revision" (ci#890): a revision not contained in its tracked branch
+  is refused rather than deployed. So a `ci` failure is *not* a ref-mismatch
+  story unless that assertion says so - compare `origin/main` with the `@<ref>`
+  in the title first and drop the hypothesis if they agree.
+- A live `ci.msgmate.io/api/version` one patch **above** `origin/main`'s
+  `backend/api/metrics/handler.go` `VERSION` is expected, not drift: release
+  images are compiled with an inline `x.y.(z+1)` bump and the post-rollout
+  assertion accepts exactly that one-step bump. Version-provenance drift looks
+  like a version that exists only on an unmerged branch (ci#890), not like
+  `main + 1`. Measure both sides instead of quoting an old observation:
+  `git show origin/main:backend/api/metrics/handler.go` against
+  `curl -fsS https://ci.msgmate.io/api/version` - with `main` at `0.0.861` the
+  endpoint answered `{"version":"0.0.862"}`, i.e. the revision the ci#1316 title
+  names really was served.
+- Forgejo exposes no jobs/steps/logs endpoint (`actions/runs/{n}/jobs` and
+  `.../logs` -> 404, the run page is not fetchable with a bot credential), so
+  the failing step of a red deploy cannot be read from a sandbox. Use the
+  approval issue verdict above, and otherwise ask for the log lines or
+  re-dispatch - never guess at a root cause. Run *metadata* is still readable,
+  which is enough to attribute a red dispatch but not to explain it: the runs
+  list and `/actions/runs/<n>` return `id`, `title`/`display_title`
+  (`Deploy Trigger`, `Deploy Staging`), `status`
+  (`success`/`failure`/`cancelled`), `workflow_id` and - the useful one - the
+  dispatch `inputs`, which is how an inner run is paired with the
+  `<id>-<deployment>` its trigger waited for.
+- Reading the tracker from a sandbox: `openchat-pr view <n>` 404s because
+  `OPENCHAT_FORGEJO_ISSUES_REPO` is unset, so the helper resolves the tracker
+  from `git remote get-url origin` (the public code repo, where these numbers do
+  not exist). Pass the repo explicitly -
+  `OPENCHAT_FORGEJO_ISSUES_REPO=msgmate-io/open-chat-go-ci openchat-pr view 1316`
+  (the equivalent `OPENCHAT_PR_REPO=...` also overrides it) - or use the
+  credential the helper itself reads:
+  `curl -H "Authorization: token $(cat ~/.config/openchat/git-token)"`.
+  `$FORGEJO_TOKEN` is unset in the sandbox and the repo is private, so a
+  missing/wrong credential and a wrong repo path both look like a plain 404 -
+  only the token-file call returning 200 disambiguates.
+  `openchat-pr comments <n> | tail -2` is the cheapest read-back that a comment
+  actually landed.
+
+## Prompt-cache efficiency gate (ci#1365)
+
+Prompt caching only pays off while the *prefix* of the rendered request stays
+identical: model id, tool schema list (in order) and system prompt. A silent
+regression there - a timestamp interpolated into the system prompt, tools
+emitted from a map, a reworded system prompt - keeps every functional test green
+while every request pays full prompt price.
+
+The private sandbox test `msgmate_coder_prompt_cache` runs one small coder task
+twice against the same workspace/chat context and asserts
+`cached_tokens / prompt_tokens` on the **second** run. Its logic lives in
+`development/scripts/prompt_cache_gate.sh` and is unit tested in
+`development/scripts/tests/test_prompt_cache_gate.sh` (runs in the public
+script-test step, no provider calls):
+
+    bash development/scripts/tests/test_prompt_cache_gate.sh
+
+The threshold is a repository variable so it can be tightened as the
+prefix-optimisation work (umbrella ci#1357) lands:
+
+| variable | default | notes |
+| --- | --- | --- |
+| `PROMPT_CACHE_MIN_HIT_RATIO` | `0.30` | decimal ratio in `[0,1]`; an invalid value warns and falls back to the default so a typo cannot silently disable the gate |
+
+Every run publishes the observed ratio as a one-line JSON report
+(`prompt_cache_verdict_json`) next to the pass/fail verdict, including the
+truncated diff of the two rendered request prefixes when they differ - which is
+the failure message a cache regression gets.

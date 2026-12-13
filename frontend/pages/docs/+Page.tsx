@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Text, TextTypes } from "@open-chat-go/ui";
 import { ExternalLink } from "lucide-react";
 import { DocsLayout } from "@/components/docs/DocsLayout";
+import { ConfigExample } from "@/components/docs/ConfigExample";
 import { DocsAccessNotice } from "@/components/docs/DocsAccessNotice";
 import { getDocGateReason, useDocsAccess } from "@/components/docs/useDocsAccess";
 import { docs } from "./docs";
@@ -121,6 +122,9 @@ export default function Page() {
         <blockquote className="docs-blockquote" {...props} />
       ),
       hr: (props: React.ComponentProps<"hr">) => <hr className="docs-hr" {...props} />,
+      // Configuration snippets render YAML and JSON from one data source; see
+      // components/docs/configExamples.ts and the Core Concepts config guide.
+      ConfigExample,
     }),
     [],
   );
