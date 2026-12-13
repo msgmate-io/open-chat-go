@@ -518,6 +518,37 @@ contract and the generic integrations overview page.
 5. Embed `frontend_assets` in the integration Go code and register the pages in
    `integrationinterface.Definition.FrontendPages`.
 
+### Serving a landing page at the site root
+
+The site root (`/`) is the app entry. A deployment can instead serve the
+**active product landing page** there, and it is server-rendered: anonymous
+`GET /` gets the active landing variant's prerendered markup in the response
+body, with the URL staying `/` (no 30x, no client-side `navigate()`).
+
+The seam is deliberately generic - core names the setting and the *route
+contract*, never the integration:
+
+- `OCI_PRODUCT_LANDING_PAGES_SERVE_AT_ROOT` (default **false**) is the toggle.
+  It is declared by the private `product_landing_pages` integration as a
+  `RuntimeEnvVar` (alias `integrations.product_landing_pages.serve_at_root`).
+- An integration opts into supplying the document by contributing the public
+  `ServerExtension` route `GET /public/landing-root`, which returns the active
+  variant's prerendered `text/html`. When the toggle is on and
+  `backend/server` resolves the request as anonymous (the same session rule
+  `FrontendAuthMiddleware` uses to mark a visitor anonymous), `/` dispatches to
+  that route in place. A signed-in visitor, a build without the route, or a
+  request whose session cannot be resolved keeps the app entry.
+- `/home` renders the same app-entry component as `/`, so every landing page
+  can link an app entry even when `/` is the landing. `/home` is in
+  `server.PublicRoutes`.
+
+The document for `/` is prerendered at build time (one literal Vike page per
+landing variant, e.g. `frontend/pages/landing/modern/overview`) and exported
+into the integration's embedded assets; the *selection* is what happens per
+request. A pre-rendered document rather than a Node SSR server is deliberate:
+production serves the built frontend from the Go binary, so there is no Node
+process to render per request.
+
 ### Hot reload
 
 - Re-run `openchat-integrations frontend --profile <profile>` whenever a page
