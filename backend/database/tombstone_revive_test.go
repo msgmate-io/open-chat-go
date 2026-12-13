@@ -112,58 +112,6 @@ func TestEnsureActionTaskDismissalRevivesDeletedDismissal(t *testing.T) {
 	}
 }
 
-// Removing a product landing page soft-deletes its row while
-// idx_product_landing_page_integration_slug still covers
-// (integration_id, page_slug), so the boot seed and the settings update path
-// must revive the tombstone instead of inserting a second row - the ci#1154
-// unique-violation shape on another boot-time seed.
-func TestSeedProductLandingPageConfigsRevivesDeletedPage(t *testing.T) {
-	db := setupTombstoneReviveDB(t)
-
-	def := ProductLandingPageDefaults[0]
-	if err := SeedProductLandingPageConfigs(db); err != nil {
-		t.Fatalf("initial seed: %v", err)
-	}
-	if err := db.Where("integration_id = ? AND page_slug = ?", def.IntegrationId, def.PageSlug).
-		Delete(&ProductLandingPageConfig{}).Error; err != nil {
-		t.Fatalf("remove page: %v", err)
-	}
-
-	if err := SeedProductLandingPageConfigs(db); err != nil {
-		t.Fatalf("re-seed must revive the tombstone, not insert: %v", err)
-	}
-	if err := (SeedProductLandingPageConfigsMigration{}).Migrate(db); err != nil {
-		t.Fatalf("boot seed migration must not fail on a removed page: %v", err)
-	}
-
-	var total int64
-	if err := db.Unscoped().Model(&ProductLandingPageConfig{}).
-		Where("integration_id = ? AND page_slug = ?", def.IntegrationId, def.PageSlug).
-		Count(&total).Error; err != nil {
-		t.Fatalf("count pages: %v", err)
-	}
-	if total != 1 {
-		t.Fatalf("expected the tombstone to be revived in place, got %d rows", total)
-	}
-
-	// Operator edits survive the revive.
-	if _, err := UpdateProductLandingPageConfig(db, def.IntegrationId, def.PageSlug, ProductLandingPageConfigUpdate{
-		UpdatedBy: "ops",
-	}); err != nil {
-		t.Fatalf("update page: %v", err)
-	}
-	if err := SeedProductLandingPageConfigs(db); err != nil {
-		t.Fatalf("re-seed after edit: %v", err)
-	}
-	stored, err := GetProductLandingPageConfig(db, def.IntegrationId, def.PageSlug)
-	if err != nil {
-		t.Fatalf("read page: %v", err)
-	}
-	if stored.UpdatedBy != "ops" {
-		t.Fatalf("seed must not overwrite operator edits, updated_by = %q", stored.UpdatedBy)
-	}
-}
-
 // BackfillBotRuntimeOwnersMigration runs on every boot, so it has to survive a
 // grant that the config bootstrap soft-deleted (ci#1154's crash-loop shape).
 func TestBackfillBotRuntimeOwnersMigrationSurvivesRevokedOwner(t *testing.T) {

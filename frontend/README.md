@@ -1,6 +1,6 @@
 # Open-Chat frontend
 
-The React/Vike frontend for [Open-Chat](https://github.com/msgmate-io/open-chat-go).
+The React/Vike frontend for [Open-Chat](https://git.msgmate.io/open-chat/open-chat-go).
 This directory is the **in-tree core frontend** of the open-chat-go monorepo:
 it owns the shared component contract ([`@open-chat-go/ui`](./packages/ui)), the
 generic app pages and the build that prerenders and serves them.
@@ -13,7 +13,7 @@ integration code never lands in the public monorepo.
 ## Integration page linking
 
 The `openchat-integrations` manager (from
-[`open-chat-go-build-tools`](https://github.com/msgmate-io/open-chat-go-build-tools))
+[`open-chat-go-build-tools`](https://git.msgmate.io/msgmate-io/open-chat-go-build-tools))
 drives the whole flow:
 
 ```bash

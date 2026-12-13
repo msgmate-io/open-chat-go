@@ -90,6 +90,25 @@ touched-but-unverified `backend/<pkg>`. An empty list prints nothing - full
 coverage needs no note. `development/scripts/tests/test_pr_ci_go_coverage_note.sh`
 pins that behaviour and the job wiring, hermetically.
 
+**The rule a new package import has to satisfy.** "Make it compile in PR CI" is
+not an achievable requirement for a package that imports a private
+`github.com/msgmate-io/*` module, and committing or vendoring private module
+contents into this tree is forbidden. So a package that takes such a dependency
+must instead:
+
+- keep the core-only PR profile loadable - importing a private module may
+  remove *that* package from `run-pr-ci-go-tests`, never break the load of
+  unrelated `backend/` packages;
+- take its verdict from the private full-profile suite, not from a public PR
+  green; and
+- show up as touched-but-unverified in `pr-ci-go-coverage-note.sh` output on
+  every PR that touches it, so the unverified surface is named in the PR rather
+  than silently assumed covered.
+
+Adding a private-module dependency to a **public** package is the case to
+avoid: it silently withdraws an already-verified package from PR verification,
+which is a regression in coverage even though every gate stays green.
+
 ### The promotion hop is agent-closable, and verifying it is the price
 
 Merging the `[Dev promotion]` pull request is what deploys ci.msgmate.io, so
@@ -346,6 +365,30 @@ python3 -m venv .venv
 - Local integration development:
   `.venv/bin/openchat-integrations dev --integration git --path ../my-fork`, or
   set `OPENCHAT_INTEGRATION_<ID>_PATH=/path/to/checkout`.
+- A development workspace includes **every** private integration, materialized by
+  one idempotent step:
+
+  ```bash
+  development/scripts/setup_workspace.sh            # integration profile `full`
+  ```
+
+  It updates `development/ci` from the private CI repository (shallow, with
+  `OPEN_CHAT_FORGEJO_POST_TOKEN` — a missing credential is a hard error, never a
+  silent skip), keeps `build_tools.sh setup --profile full-ci`, then runs
+  `sync --profile full --frozen` so every integration in the private lock
+  (`openchat/integrations.private.lock.json`) is checked out at its pinned commit
+  under `clients/integrations/`, and `resolve --profile full` so
+  `go build ./...` resolves the whole workspace. It prints one
+  `present <name> <sha>` / `missing <name>` / `wrong-sha ...` line per locked
+  integration and exits non-zero if any is absent or at another commit. Every
+  path it writes is gitignored, so re-running it is a no-op and no tracked file
+  changes.
+
+  The ci deployment runs the same step before the agent's first turn through the
+  bot's `coder_sandbox_setup_commands` (the native-coder per-chat sandbox) and
+  the `open-chat-go-dev` git workspace's `setup_commands`. An agent that finds
+  `clients/integrations/` empty must run the script; it must not re-implement a
+  private integration in `backend/` (see `AGENTS.md`).
 - The generated Go workspace lives at `backend/go.work` (gitignored). All
   modules resolve through it; `backend/go.mod` does not hardcode integrations.
 - A private integration module must also resolve **outside** that workspace (its
@@ -498,6 +541,37 @@ contract and the generic integrations overview page.
    build and export the pages with `openchat-integrations export`.
 5. Embed `frontend_assets` in the integration Go code and register the pages in
    `integrationinterface.Definition.FrontendPages`.
+
+### Serving a landing page at the site root
+
+The site root (`/`) is the app entry. A deployment can instead serve the
+**active product landing page** there, and it is server-rendered: anonymous
+`GET /` gets the active landing variant's prerendered markup in the response
+body, with the URL staying `/` (no 30x, no client-side `navigate()`).
+
+The seam is deliberately generic - core names the setting and the *route
+contract*, never the integration:
+
+- `OCI_PRODUCT_LANDING_PAGES_SERVE_AT_ROOT` (default **false**) is the toggle.
+  It is declared by the private `product_landing_pages` integration as a
+  `RuntimeEnvVar` (alias `integrations.product_landing_pages.serve_at_root`).
+- An integration opts into supplying the document by contributing the public
+  `ServerExtension` route `GET /public/landing-root`, which returns the active
+  variant's prerendered `text/html`. When the toggle is on and
+  `backend/server` resolves the request as anonymous (the same session rule
+  `FrontendAuthMiddleware` uses to mark a visitor anonymous), `/` dispatches to
+  that route in place. A signed-in visitor, a build without the route, or a
+  request whose session cannot be resolved keeps the app entry.
+- `/home` renders the same app-entry component as `/`, so every landing page
+  can link an app entry even when `/` is the landing. `/home` is in
+  `server.PublicRoutes`.
+
+The document for `/` is prerendered at build time (one literal Vike page per
+landing variant, e.g. `frontend/pages/landing/modern/overview`) and exported
+into the integration's embedded assets; the *selection* is what happens per
+request. A pre-rendered document rather than a Node SSR server is deliberate:
+production serves the built frontend from the Go binary, so there is no Node
+process to render per request.
 
 ### Hot reload
 
@@ -739,3 +813,33 @@ Every run publishes the observed ratio as a one-line JSON report
 (`prompt_cache_verdict_json`) next to the pass/fail verdict, including the
 truncated diff of the two rendered request prefixes when they differ - which is
 the failure message a cache regression gets.
+
+## Coder token-efficiency report and gate (umbrella ci#1357)
+
+`backend/coderperf` composes the measuring leaves into one report per coder chat
+and evaluates the umbrella baseline/target table, so a regression in *any*
+tracked metric fails a single gate instead of being noticed anecdotally:
+
+| metric | report field | target |
+| --- | --- | --- |
+| prompt tokens per completed task | `baseline.prompt_tokens_per_task` | `targets.prompt_tokens_reduction` (−40%) |
+| `cached_tokens / prompt_tokens` | `baseline.cache_hit_ratio` | `targets.cache_hit_ratio_floor` (≥ 0.60) |
+| `coder_read` calls per task | `baseline.coder_read_calls_per_task` | `targets.coder_read_reduction` (−50%) |
+| tool-call context bytes per turn | `baseline.tool_context_bytes_per_turn` | `targets.tool_context_bytes_reduction` (−60%) |
+
+The input format is the per-chat JSON the sandbox matrix writes
+(`completed_tasks`, `turns[]` with `prompt_tokens` / `cached_tokens` /
+`completion_tokens` / `reasoning_tokens` / `tool_call_tokens` /
+`coder_read_calls` / `tool_context_bytes`, plus `baseline` and `targets`). A
+metric whose baseline is zero is skipped, so a partially filled baseline never
+produces a bogus verdict:
+
+    go run ./backend/cmd/coderefficiencycheck -report coder-efficiency.json
+
+Exit codes: `0` all targets met, `1` a metric regressed, `2` the report could
+not be read. Add `-strict` to also fail when the report carries no comparable
+metric at all (useful in CI, where a mis-wired report must not pass silently).
+This complements, and does not replace, the per-task prompt-cache gate above:
+the shell gate proves the *prefix* is stable within one sandbox test, the
+`coderperf` gate checks the aggregate hit ratio and volume metrics across a
+whole coder chat.

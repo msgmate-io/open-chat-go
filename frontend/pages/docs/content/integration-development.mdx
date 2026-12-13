@@ -49,8 +49,8 @@ without access.
 
 | Interface | Repository | Purpose |
 | --- | --- | --- |
-| Integration | [`go_integration_interface`](https://github.com/msgmate-io/open-chat-go-integration-interface) | Register routes, frontend pages, migrations, bootstrap data and tools. |
-| Tool | [`go_tool_interface`](https://github.com/msgmate-io/open-chat-go-tool-interface) | Define callable tools (models invoke these). |
+| Integration | [`go_integration_interface`](https://git.msgmate.io/msgmate-io/open-chat-go-integration-interface) | Register routes, frontend pages, migrations, bootstrap data and tools. |
+| Tool | [`go_tool_interface`](https://git.msgmate.io/msgmate-io/open-chat-go-tool-interface) | Define callable tools (models invoke these). |
 
 An integration registers itself once, from an `init()` function:
 
@@ -88,7 +88,7 @@ inputs to the monorepo and drags every backend dependency into the integration's
 own build, which is what blocks per-integration prebuilds (ci#345 design,
 ci#410 footprint, ci#423). Everything an integration needs from the core is
 reached through the versioned Host interface in
-[`go_integration_interface`](https://github.com/msgmate-io/open-chat-go-integration-interface)
+[`go_integration_interface`](https://git.msgmate.io/msgmate-io/open-chat-go-integration-interface)
 (`integrationinterface.RequireHost()`); the backend implements it in
 `backend/integrationhost`. The Host surface deliberately exposes *capabilities*,
 never `fs.FS`, `http.ServeMux` or `*gorm.DB`.
@@ -206,10 +206,10 @@ explicit user confirmation before they run (`requires_confirmation`).
 ## Manifest and profiles
 
 Integrations are declared in
-[`integrations.yaml`](https://github.com/msgmate-io/open-chat-go/blob/main/integrations.yaml)
+[`integrations.yaml`](https://git.msgmate.io/open-chat/open-chat-go/blob/main/integrations.yaml)
 at the repository root and fetched on demand by the `openchat-integrations`
 manager from
-[`open-chat-go-build-tools`](https://github.com/msgmate-io/open-chat-go-build-tools)
+[`open-chat-go-build-tools`](https://git.msgmate.io/msgmate-io/open-chat-go-build-tools)
 (vendored at `development/build-tools`). No integration is a git submodule.
 
 A **profile** selects which integrations are compiled and served:
@@ -234,7 +234,7 @@ python3 -m venv .venv
 `prepare` is the high-level path: it fetches checkouts, generates the Go
 workspace (`backend/go.work`) and the side-effect import file, and links
 integration frontend pages. See the
-[build tools README](https://github.com/msgmate-io/open-chat-go-build-tools)
+[build tools README](https://git.msgmate.io/msgmate-io/open-chat-go-build-tools)
 for the full CLI.
 
 ## Frontend pages owned by an integration
@@ -370,7 +370,7 @@ Labels: []string{"media"},
        module: github.com/msgmate-io/my-integration
        import: github.com/msgmate-io/my-integration
        source: git
-       repo: https://github.com/msgmate-io/open-chat-go-my-integration
+       repo: https://git.msgmate.io/msgmate-io/open-chat-go-my-integration
        ref: main
        path: clients/integrations/my_integration
        private: false

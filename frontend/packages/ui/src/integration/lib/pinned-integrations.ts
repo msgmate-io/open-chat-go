@@ -317,7 +317,9 @@ export function resolveIntegrationLandingPath(
     return fallback;
   }
   const name = typeof integration === "string" ? integration.trim() : "";
-  return name ? `${INTEGRATIONS_ROOT}/${name}` : INTEGRATIONS_ROOT;
+  // The canonical integration overview is the trailing-slash URL; the no-slash
+  // form 301s there, so always navigate directly to it.
+  return name ? `${INTEGRATIONS_ROOT}/${name}/` : INTEGRATIONS_ROOT;
 }
 
 export type IntegrationNavRow = {

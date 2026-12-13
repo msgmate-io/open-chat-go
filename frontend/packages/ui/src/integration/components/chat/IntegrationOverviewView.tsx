@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import useSWR from "swr";
-import Markdown from "react-markdown";
 import {
   ArrowLeft,
   BookOpen,
@@ -29,6 +28,7 @@ import {
   cn,
 } from "@open-chat-go/ui";
 import { fetcher } from "../../lib/utils";
+import { IntegrationMarkdown } from "../IntegrationMarkdown";
 import { trimTrailingSlashes } from "../../lib/pinned-integrations";
 
 type IntegrationModelFieldOverview = {
@@ -584,9 +584,7 @@ export function IntegrationOverviewView({
           {readmeMarkdown ? (
             <Card className="border-border/70 bg-card/90">
               <CardContent className="min-w-0 overflow-hidden p-4">
-                <div className="chat-markdown break-words">
-                  <Markdown>{readmeMarkdown}</Markdown>
-                </div>
+                <IntegrationMarkdown>{readmeMarkdown}</IntegrationMarkdown>
               </CardContent>
             </Card>
           ) : (

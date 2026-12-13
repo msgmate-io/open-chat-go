@@ -164,7 +164,7 @@ describe("resolveIntegrationLandingPath", () => {
     expect(resolveIntegrationLandingPath("other", pages, "/integrations/other/setup")).toBe(
       "/integrations/other/setup",
     )
-    expect(resolveIntegrationLandingPath("other", pages, "/chat")).toBe("/integrations/other")
+    expect(resolveIntegrationLandingPath("other", pages, "/chat")).toBe("/integrations/other/")
     expect(resolveIntegrationLandingPath("", pages)).toBe("/integrations")
   })
 })

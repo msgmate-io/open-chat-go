@@ -1,0 +1,28 @@
+---
+title: Open-Chat Configuration Examples
+path: open-chat-config-examples
+description: Complete, runnable open-chat.yaml / open-chat.json documents for each use case - a minimal deployment, seeded users, a preconfigured bot, anchors and file references, integration settings, MCP servers and a custom provider.
+order: 12
+section: Core Concepts
+---
+
+Every example on this page is a **complete document**: it satisfies the config
+schema on its own and boots a usable deployment for its use case. Pick an
+example below, then use the **YAML / JSON** toggle on the document to switch
+representations - both are rendered from the same data, so they cannot drift
+apart. Copy the document, save it as `open-chat.yaml` (or `open-chat.json`) and
+point `OPEN_CHAT_CONFIG` at it; the
+[Open-Chat Configuration](/docs#open-chat-config) guide explains every block.
+
+Structured values (MCP server lists, bootstrap specs, ...) are written as real
+nested YAML/JSON here. The loader JSON-encodes them for the integration's
+runtime environment variable, so you never need a JSON string inside YAML.
+
+<ConfigExampleSelector />
+
+---
+
+Looking for the field-by-field walkthrough? Read the
+[Open-Chat Configuration](/docs#open-chat-config) guide: environment variables,
+the document schema, artifact distribution, anchors and `$file` references,
+integration settings, and validation/troubleshooting.

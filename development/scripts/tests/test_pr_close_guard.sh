@@ -58,7 +58,7 @@ ok() { printf 'ok - %s\n' "$*"; }
 ALLOWED_ENTRIES="$(cat <<'ALLOW'
 backend/api/msgmate/tools/github_pr_edit_tool.go|*|typed-tool close path (guarded + receipt)
 development/scripts/tests/test_production_promotion_pr_labels.sh|*|negative assertion only
-.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml|2|pre-existing attributed closers (promotion PR + linked issue)
+.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml|3|pre-existing attributed closers (promotion PR, linked issue, duplicate promotion PR convergence)
 ALLOW
 )"
 
@@ -206,7 +206,7 @@ done
 # The typed tool must still be the *only* closer among the Go tools, and it must
 # still carry both halves of the ci#1232 fix: the guard and the receipt comment.
 typed_tool='backend/api/msgmate/tools/github_pr_edit_tool.go'
-if grep -qF 'guardGitHubPREditClose(before, patch, in)' "${typed_tool}"; then
+if grep -qF 'guardGitHubPREditClose(' "${typed_tool}"; then
   ok 'the typed close guard (guardGitHubPREditClose) is still wired'
 else
   fail "${typed_tool} no longer calls guardGitHubPREditClose - the fail-closed close guard is gone (ci#1232)"

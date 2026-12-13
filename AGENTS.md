@@ -5,6 +5,28 @@ details live in `DEVELOPMENT.md`; this file records the routes an agent must not
 hand-roll and the pull request conventions a change has to satisfy to be
 mergeable.
 
+## Private integrations live in their own repositories
+
+This repository is the *host*. Integrations are separate repositories, and the
+private ones are materialised into `clients/integrations/` (gitignored) by the
+workspace setup. A feature that already lives in a private integration must be
+**extended there**, never re-implemented in `open-chat-go`: PR #201 added
+`backend/hiveretrieval` although hive retrieval already lives in the private
+`hive_mind` integration, which is checked out at
+`clients/integrations/hive_mind_integration` (ci#1429).
+
+- Before adding code to `backend/` for a capability, check `integrations.yaml`,
+  the checkouts in `clients/integrations/` and the merged private manifest in
+  `.integrations/private/integrations.private.yaml`. If an integration owns the
+  capability, change that repository and pin it, do not add a core fallback.
+- An empty `clients/integrations/` means the workspace was not provisioned.
+  Run `development/scripts/setup_workspace.sh` (it checks out every integration
+  at its locked commit) instead of writing a local substitute.
+- Details: `DEVELOPMENT.md` ("Integrations") and
+  `development/build-tools/README.md`.
+- Pull requests that change a private integration belong in that integration's
+  repository, not in a PR against this one.
+
 ## Merge/update-refs bots may never push `main` (ci#1138)
 
 `git_repo_merge_update_bot` (role `merge_update`) and

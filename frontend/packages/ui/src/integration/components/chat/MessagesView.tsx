@@ -1,5 +1,6 @@
 import useSWR, { mutate } from "swr"
 import { MessageItem } from "./MessageItem"
+import { startStreamingSnapshotPoll } from "./streamingSnapshotPollLoop"
 import React, { useEffect, useState, useRef, forwardRef, useCallback, type ReactNode } from 'react';
 import { CollapseIndicator } from "../CollapseIndicator";
 import { usePartialMessageStore } from "./PartialMessages";
@@ -179,9 +180,35 @@ export function MessagesScroll({
         }
     }, [chatUUID, addPartialMessage]);
 
+    // ci#1272 acceptance 3: if the socket is down (or never connected) when
+    // the page loads, no deltas arrive and the rehydrated bubble would freeze.
+    // While a partial bubble for this chat is still in flight, poll the
+    // persisted snapshot every 3 s and refresh the transcript with it, then
+    // stop as soon as the bubble is gone (final message landed) or the tick
+    // budget (~5 min) is used up. Re-hydrating is idempotent:
+    // `shouldApplyStreamingSnapshot` drops snapshots that are not newer, so
+    // live text is never rolled back.
     useEffect(() => {
-        void hydrateStreamingSnapshot();
-    }, [hydrateStreamingSnapshot]);
+        if (!chatUUID) return undefined;
+        const MAX_POLL_TICKS = 100;
+        let ticks = 0;
+        const loop = startStreamingSnapshotPoll<null>({
+            isActive: () =>
+                ticks < MAX_POLL_TICKS &&
+                Boolean(
+                    usePartialMessageStore.getState().partialMessages[chatUUID],
+                ),
+            fetchSnapshot: async () => {
+                ticks += 1;
+                await hydrateStreamingSnapshot();
+                // Pick up the final persisted message without a manual reload.
+                void mutateMessages?.();
+                return null;
+            },
+            applySnapshot: () => undefined,
+        });
+        return () => loop.stop();
+    }, [chatUUID, hydrateStreamingSnapshot, mutateMessages]);
 
     // ci#1105: a reconnected socket cannot replay frames emitted while it was
     // down. Re-fetch the streaming snapshot and the transcript so a tab that

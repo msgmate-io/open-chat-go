@@ -534,7 +534,21 @@ func OptionalAuthMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-var PublicRoutes = []string{"/", "/docs", "/models", "/tools", "/compare", "/team", "/interaction", "/interaction_renderer", "/callback", "/signup-request-send", "/sign-up", "/email-verification", "/mobile"}
+// PublicRoutes are the frontend routes an anonymous visitor may load. "/home"
+// is the stable app entry (the landing can own "/"), so it has to stay public:
+// the app entry itself is what offers the login/sign-up tabs.
+var PublicRoutes = []string{
+	"/", "/home", "/docs", "/models", "/tools", "/compare", "/team",
+	"/interaction", "/interaction_renderer", "/callback", "/signup-request-send",
+	"/sign-up", "/email-verification", "/mobile",
+	// Public landing pages contributed by the product_landing_pages
+	// integration: an anonymous visitor must be able to open (and share) any
+	// landing route or variant preview, not be bounced to /login by the
+	// frontend auth middleware. The pages themselves are public by definition.
+	"/overview", "/framework", "/evaluations_and_benchmarks",
+	"/company_ai_integration", "/faq_page", "/landing", "/integrations",
+	"/product_landing_pages",
+}
 
 func isPublicFrontendRoute(path string) bool {
 	for _, route := range PublicRoutes {

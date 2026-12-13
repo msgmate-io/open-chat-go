@@ -359,7 +359,7 @@ export function IntegrationsNav({
         }
         onSelect={() =>
           navigateTo(
-            `/integrations/${encodeURIComponent(integrationName as string)}`,
+            `/integrations/${encodeURIComponent(integrationName as string)}/`,
           )
         }
       />

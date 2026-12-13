@@ -518,7 +518,55 @@ func RegisterRoutes(v1Private *http.ServeMux, root *http.ServeMux) {
 		if def.RouteRegistrar != nil {
 			def.RouteRegistrar(v1Private, root)
 		}
+		if def.ServerExtension == nil {
+			continue
+		}
+		for _, route := range def.ServerExtension.Routes {
+			pattern := strings.TrimSpace(route.Pattern)
+			if pattern == "" || route.Handler == nil {
+				continue
+			}
+			target := v1Private
+			if route.Public {
+				target = root
+			}
+			if target == nil {
+				continue
+			}
+			target.HandleFunc(pattern, route.Handler)
+		}
 	}
+}
+
+// PublicRoutes returns the patterns of the public ServerExtension routes,
+// sorted and de-duplicated. The router mounts each on the root mux without
+// authentication; a build without such an integration returns an empty slice
+// and mounts nothing, so core never names an integration.
+func PublicRoutes() []string {
+	EnsureLoaded()
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+
+	seen := map[string]struct{}{}
+	for _, def := range registry {
+		if def.ServerExtension == nil {
+			continue
+		}
+		for _, route := range def.ServerExtension.Routes {
+			pattern := strings.TrimSpace(route.Pattern)
+			if pattern == "" || route.Handler == nil || !route.Public {
+				continue
+			}
+			seen[pattern] = struct{}{}
+		}
+	}
+
+	out := make([]string, 0, len(seen))
+	for pattern := range seen {
+		out = append(out, pattern)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func RegisterFrontendRoutes(root *http.ServeMux, wrapper func(http.Handler, bool) http.Handler) error {
@@ -617,6 +665,14 @@ func AdditionalModels() []interface{} {
 			}
 			models = append(models, provider()...)
 		}
+		if def.ServerExtension != nil {
+			for _, model := range def.ServerExtension.Models {
+				if model == nil {
+					continue
+				}
+				models = append(models, model)
+			}
+		}
 	}
 	return models
 }
@@ -630,6 +686,14 @@ func AdditionalMigrations() []extiface.Migration {
 				continue
 			}
 			migrations = append(migrations, migration)
+		}
+		if def.ServerExtension != nil {
+			for _, migration := range def.ServerExtension.Migrations {
+				if migration.Run == nil {
+					continue
+				}
+				migrations = append(migrations, migration)
+			}
 		}
 	}
 	return migrations

@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Button, Text, TextTypes } from "@open-chat-go/ui";
-import { ExternalLink } from "lucide-react";
+import { DocsHeadingAnchor, reactNodeText, Text, TextTypes } from "@open-chat-go/ui";
 import { DocsLayout } from "@/components/docs/DocsLayout";
 import { ConfigExample } from "@/components/docs/ConfigExample";
+import { ConfigExampleSelector } from "@/components/docs/ConfigExampleSelector";
+import { DocsIndex } from "@/components/docs/DocsIndex";
 import { DocsAccessNotice } from "@/components/docs/DocsAccessNotice";
 import { getDocGateReason, useDocsAccess } from "@/components/docs/useDocsAccess";
 import { docs } from "./docs";
@@ -11,6 +12,12 @@ import { useCurrentUser } from "@open-chat-go/ui";
 const getInitialDocPath = () => {
   if (typeof window === "undefined") {
     return docs[0]?.path ?? "";
+  }
+  // Copied heading links carry `?doc=<path>#<heading>` so the document is
+  // restored before the browser scrolls to the heading.
+  const queryDocPath = new URLSearchParams(window.location.search).get("doc");
+  if (queryDocPath && docs.some((doc) => doc.path === queryDocPath)) {
+    return queryDocPath;
   }
   const hashDocPath = window.location.hash.replace("#", "").split("?")[0];
   return docs.find((doc) => doc.path === hashDocPath)?.path ?? docs[0]?.path ?? "";
@@ -31,17 +38,29 @@ export default function Page() {
   // for visitors with a session and the matching integration access.
   const gateReason = activeDoc ? getDocGateReason(activeDoc, docsAccess) : "none";
 
-  const selectDoc = useCallback((path: string) => {
+  const selectDoc = useCallback((target: string) => {
+    // A target may carry a `?query` (e.g. the examples page's `?example=...`)
+    // so a guide can deep-link to one example; the document key is the part
+    // before the `?`.
+    const [path, ...queryParts] = target.split("?");
+    const query = queryParts.join("?");
     setActiveDocPath(path);
     if (typeof window !== "undefined") {
-      window.location.hash = path;
+      // Drop a stale `?doc=` from a copied heading link; the hash is the
+      // canonical document selector once the visitor starts navigating.
+      const url = new URL(window.location.href);
+      url.searchParams.delete("doc");
+      url.hash = query ? `${path}?${query}` : path;
+      window.history.replaceState(window.history.state, "", url);
     }
   }, []);
 
   useEffect(() => {
     const syncFromHash = () => {
       const hashDocPath = window.location.hash.replace("#", "").split("?")[0];
-      const nextDoc = visibleDocs.find((doc) => doc.path === hashDocPath) ?? visibleDocs[0];
+      const nextDoc = visibleDocs.find((doc) => doc.path === hashDocPath);
+      // A hash that is not a document path is an in-page anchor; leave the
+      // article alone instead of falling back to the first document.
       if (nextDoc) {
         setActiveDocPath(nextDoc.path);
       }
@@ -84,27 +103,62 @@ export default function Page() {
       }
       const docPath = hashAndQuery.split("?")[0];
       if (!docPath || !visibleDocs.some((doc) => doc.path === docPath)) {
+        // Pure in-page anchor (`#the-document-schema`): scroll, expose the
+        // heading hash and keep the document in `?doc=` so a reload restores it.
+        if (!pathPart) {
+          const element = document.getElementById(docPath);
+          if (element) {
+            event.preventDefault();
+            const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+            element.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+            // Keep the document in the URL while exposing the heading hash, so
+            // the address bar is the same shareable link the copy control writes.
+            const url = new URL(window.location.href);
+            url.searchParams.set("doc", activeDocPath);
+            url.hash = docPath;
+            window.history.replaceState(window.history.state, "", url);
+          }
+        }
         return;
       }
+      const query = hashAndQuery.includes("?") ? hashAndQuery.slice(hashAndQuery.indexOf("?") + 1) : "";
       event.preventDefault();
       event.stopPropagation();
-      selectDoc(docPath);
+      selectDoc(query ? `${docPath}?${query}` : docPath);
     };
 
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
-  }, [visibleDocs, selectDoc]);
+  }, [activeDocPath, visibleDocs, selectDoc]);
 
   const mdxComponents = useMemo(
     () => ({
       h1: ({ color: _color, ...props }: React.ComponentProps<"h1">) => (
         <Text type={TextTypes.Heading4} tag="h1" className="docs-h1" {...props} />
       ),
-      h2: ({ color: _color, ...props }: React.ComponentProps<"h2">) => (
-        <Text type={TextTypes.Heading5} tag="h2" className="docs-h2" bold {...props} />
+      h2: ({ color: _color, id, children, ...props }: React.ComponentProps<"h2">) => (
+        <Text type={TextTypes.Heading5} tag="h2" className="docs-h2 docs-heading" bold id={id} {...props}>
+          {id ? (
+            <DocsHeadingAnchor id={id} label={reactNodeText(children)} docsPath={activeDocPath} />
+          ) : null}
+          {children}
+        </Text>
       ),
-      h3: ({ color: _color, ...props }: React.ComponentProps<"h3">) => (
-        <Text type={TextTypes.Heading6} tag="h3" className="docs-h3" bold {...props} />
+      h3: ({ color: _color, id, children, ...props }: React.ComponentProps<"h3">) => (
+        <Text type={TextTypes.Heading6} tag="h3" className="docs-h3 docs-heading" bold id={id} {...props}>
+          {id ? (
+            <DocsHeadingAnchor id={id} label={reactNodeText(children)} docsPath={activeDocPath} />
+          ) : null}
+          {children}
+        </Text>
+      ),
+      h4: ({ color: _color, id, children, ...props }: React.ComponentProps<"h4">) => (
+        <Text type={TextTypes.Body4} tag="h4" className="docs-h4 docs-heading" bold id={id} {...props}>
+          {id ? (
+            <DocsHeadingAnchor id={id} label={reactNodeText(children)} docsPath={activeDocPath} />
+          ) : null}
+          {children}
+        </Text>
       ),
       p: ({ color: _color, ...props }: React.ComponentProps<"p">) => (
         <Text type={TextTypes.Body5} tag="p" color="muted" className="docs-p" {...props} />
@@ -117,7 +171,11 @@ export default function Page() {
       a: (props: React.ComponentProps<"a">) => <a className="docs-a" {...props} />,
       code: (props: React.ComponentProps<"code">) => <code className="docs-code" {...props} />,
       pre: (props: React.ComponentProps<"pre">) => <pre className="docs-pre" {...props} />,
-      table: (props: React.ComponentProps<"table">) => <table className="docs-table" {...props} />,
+      table: (props: React.ComponentProps<"table">) => (
+        <div className="docs-table-wrap">
+          <table className="docs-table" {...props} />
+        </div>
+      ),
       blockquote: (props: React.ComponentProps<"blockquote">) => (
         <blockquote className="docs-blockquote" {...props} />
       ),
@@ -125,8 +183,10 @@ export default function Page() {
       // Configuration snippets render YAML and JSON from one data source; see
       // components/docs/configExamples.ts and the Core Concepts config guide.
       ConfigExample,
+      ConfigExampleSelector,
+      DocsIndex,
     }),
-    [],
+    [activeDocPath],
   );
 
   return (
@@ -137,6 +197,10 @@ export default function Page() {
             <header className="docs-article-header">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
+                  <div className="mb-2 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#36a9e0]">
+                    <span aria-hidden="true" className="h-1.5 w-6 rounded-full bg-gradient-to-r from-[#22c55e] to-[#36a9e0]" />
+                    Documentation
+                  </div>
                   <Text type={TextTypes.Heading4} tag="h1" className="docs-h1">
                     {activeDoc.title}
                   </Text>
@@ -146,14 +210,6 @@ export default function Page() {
                     </Text>
                   ) : null}
                 </div>
-                {activeDoc.sourceUrl ? (
-                  <Button asChild variant="outline" size="sm">
-                    <a href={activeDoc.sourceUrl} target="_blank" rel="noreferrer">
-                      <ExternalLink className="mr-2 size-4" />
-                      MDX Source
-                    </a>
-                  </Button>
-                ) : null}
               </div>
             </header>
           ) : null}
