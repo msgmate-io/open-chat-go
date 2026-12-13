@@ -27,11 +27,16 @@ repos:
       - openchat
 
   # Full private CI tooling (bot templates, e2e, sandbox and AI process tests).
+  # This alias must always materialize a COMPLETE `development/ci` checkout:
+  # CI jobs (e.g. the pin-freshness gate) execute `development/ci/scripts/...`
+  # directly. `fragment: true` belongs on `ci_fragment` only - carrying it here
+  # made `full-ci` resolve to a fragment-only tree, so every gate that shells
+  # out into `development/ci/scripts` failed with "did not leave a tree
+  # carrying scripts/" (ci#1244).
   ci:
     repo: https://git.msgmate.io/msgmate-io/open-chat-go-ci
     path: development/ci
     ref: main
-    fragment: true
 
   # Deployment Helm chart.
   helm:
@@ -74,7 +79,9 @@ profiles:
       - gomobile
 
   # CI/deployment tooling: full integrations plus the private CI and Helm
-  # checkouts. Includes the sparse fragment indirectly through `ci`.
+  # checkouts. `ci` here is the COMPLETE private tree (scripts, ci-flows, e2e,
+  # sandbox and AI process tests), not the sparse `ci_fragment` alias: jobs in
+  # this profile execute `development/ci/scripts/...` directly.
   full-ci:
     repos:
       - ci
