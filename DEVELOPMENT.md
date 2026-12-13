@@ -365,6 +365,30 @@ python3 -m venv .venv
 - Local integration development:
   `.venv/bin/openchat-integrations dev --integration git --path ../my-fork`, or
   set `OPENCHAT_INTEGRATION_<ID>_PATH=/path/to/checkout`.
+- A development workspace includes **every** private integration, materialized by
+  one idempotent step:
+
+  ```bash
+  development/scripts/setup_workspace.sh            # integration profile `full`
+  ```
+
+  It updates `development/ci` from the private CI repository (shallow, with
+  `OPEN_CHAT_FORGEJO_POST_TOKEN` — a missing credential is a hard error, never a
+  silent skip), keeps `build_tools.sh setup --profile full-ci`, then runs
+  `sync --profile full --frozen` so every integration in the private lock
+  (`openchat/integrations.private.lock.json`) is checked out at its pinned commit
+  under `clients/integrations/`, and `resolve --profile full` so
+  `go build ./...` resolves the whole workspace. It prints one
+  `present <name> <sha>` / `missing <name>` / `wrong-sha ...` line per locked
+  integration and exits non-zero if any is absent or at another commit. Every
+  path it writes is gitignored, so re-running it is a no-op and no tracked file
+  changes.
+
+  The ci deployment runs the same step before the agent's first turn through the
+  bot's `coder_sandbox_setup_commands` (the native-coder per-chat sandbox) and
+  the `open-chat-go-dev` git workspace's `setup_commands`. An agent that finds
+  `clients/integrations/` empty must run the script; it must not re-implement a
+  private integration in `backend/` (see `AGENTS.md`).
 - The generated Go workspace lives at `backend/go.work` (gitignored). All
   modules resolve through it; `backend/go.mod` does not hardcode integrations.
 - A private integration module must also resolve **outside** that workspace (its

@@ -129,12 +129,14 @@ assert_contains "$job_block" "Converge on exactly one dev to main promotion PR" 
   "in-step serialisation replaces the job-level lock"
 # ci#1367: the hop only talks to the Forgejo API. It must not pay for (and be
 # taken down by) a docker/buildx/compose download prologue on the way in.
-assert_contains "$job_block" "Verify hop prerequisites" \
+assert_contains "$job_block" "Ensure hop prerequisites" \
   "hop verifies jq/curl instead of installing a toolchain"
 assert_missing "$job_block" "download.docker.com" \
   "hop does not download a docker release (ci#1367)"
-assert_missing "$job_block" "apt-get install" \
-  "hop does not install packages from apt (ci#1367)"
+assert_contains "$job_block" "apt-get install -y -qq jq" \
+  "hop provisions jq when the runner image lacks it (ci#1367)"
+assert_missing "$job_block" "apt-get install -y -qq docker" \
+  "hop still does not boot a CI toolchain it does not use (ci#1367)"
 
 job_if="$(
   printf '%s\n' "$job_block" | awk '
