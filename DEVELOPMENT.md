@@ -709,80 +709,36 @@ Diagnostics checklist for a recurrence:
   a SIGPIPE/`pipefail` bug in the harness helper, which lives in
   `open-chat-go-ci` - do not chase it here as a model regression.
 
-## Deploy-approval dispatch tickets (`[Deploy approval] ...`)
+## Deploy process: one human gate
 
-An issue titled `[Deploy approval] <trigger> <repo>@<ref>` (e.g. ci#1316) is a
-record of a deploy dispatch in the CI repository, not a code task:
-`deploy-trigger.yaml` files it, dispatches `test-api-deploy.yaml` for the target
-profile and then closes the issue itself **only when every target deployed**.
-A failed target leaves the issue **open** with a `failed` verdict comment, so an
-open approval ticket is the record of a red deploy, not of a missing close.
-Do not open a speculative code PR for one; triage it with the points below.
+The deploy chain has exactly **one** human approval gate: merging the
+`production <- main` pull request. Everything else deploys automatically once
+its own gate passes, and no deploy approval tickets are created any more.
 
-- The body starts with `<!-- open-chat-deploy-approval dispatch:<id> -->`, and
-  `<id>` tells you who dispatched: `<run_id>-<run_attempt>` (PR preview),
-  `merged-<run_id>-<run_attempt>` (deploy after a merge to `main`),
-  `ci-merged-<sha12>` (CI deploy after a push to `main`; keyed on the deployed
-  commit so both merge arms converge on one ticket, ci#1305), or
-  `manual-...`/`retry-...` for a hand-typed `workflow_dispatch` (ci#1316:
-  `manual-company-workspace`). The trigger appends `-<deployment>` to the id it
-  hands to the per-target deploy run, so the tickets read
-  `ci-merged-<sha12>-msgmate-io-ci` etc. The id decides only whether the
-  *dispatching* run can find its own trigger run afterwards (its waiter matches
-  `inputs.DISPATCH_RUN_ID` exactly; a mismatch ends as "No deploy trigger run
-  ... appeared"). It does **not** decide the ticket's state - that is the deploy
-  result alone, per the bullet above, and a manual dispatch simply has no waiter
-  to correlate with. A red manual dispatch followed by a green automated
-  dispatch of the same target means the target recovered: report that on the
-  ticket and leave closing it to the assignee.
-- The per-dispatch verdict is readable without run logs: the trigger always
-  comments `Deploy trigger \`ci\` finished: **deployed**` or
-  `... finished: **failed**`, plus one `- <target>: success|failure (run <n>)`
-  line per target. Query for **both** states - a failed verdict keeps the issue
-  open, so a `state=closed` search silently hides exactly the red dispatches:
-  `curl -G .../issues --data-urlencode state=all --data-urlencode q="Deploy approval"`.
-  That run number is the authoritative "did this target deploy" answer.
-- `TARGET_REF` may be a branch name (`main`) or a commit SHA; both resolve via
-  `/git/commits/{ref}`. Forgejo 404s the GitHub-shaped `/commits/{sha}` path.
-- `ci` and `staging` are bound to `main` by "Assert the deploy target tracks the
-  dispatched revision" (ci#890): a revision not contained in its tracked branch
-  is refused rather than deployed. So a `ci` failure is *not* a ref-mismatch
-  story unless that assertion says so - compare `origin/main` with the `@<ref>`
-  in the title first and drop the hypothesis if they agree.
-- A live `ci.msgmate.io/api/version` one patch **above** `origin/main`'s
-  `backend/api/metrics/handler.go` `VERSION` is expected, not drift: release
-  images are compiled with an inline `x.y.(z+1)` bump and the post-rollout
-  assertion accepts exactly that one-step bump. Version-provenance drift looks
-  like a version that exists only on an unmerged branch (ci#890), not like
-  `main + 1`. Measure both sides instead of quoting an old observation:
-  `git show origin/main:backend/api/metrics/handler.go` against
-  `curl -fsS https://ci.msgmate.io/api/version` - with `main` at `0.0.861` the
-  endpoint answered `{"version":"0.0.862"}`, i.e. the revision the ci#1316 title
-  names really was served.
-- Forgejo exposes no jobs/steps/logs endpoint (`actions/runs/{n}/jobs` and
-  `.../logs` -> 404, the run page is not fetchable with a bot credential), so
-  the failing step of a red deploy cannot be read from a sandbox. Use the
-  approval issue verdict above, and otherwise ask for the log lines or
-  re-dispatch - never guess at a root cause. Run *metadata* is still readable,
-  which is enough to attribute a red dispatch but not to explain it: the runs
-  list and `/actions/runs/<n>` return `id`, `title`/`display_title`
-  (`Deploy Trigger`, `Deploy Staging`), `status`
-  (`success`/`failure`/`cancelled`), `workflow_id` and - the useful one - the
-  dispatch `inputs`, which is how an inner run is paired with the
-  `<id>-<deployment>` its trigger waited for.
-- Reading the tracker from a sandbox: `openchat-pr view <n>` 404s because
-  `OPENCHAT_FORGEJO_ISSUES_REPO` is unset, so the helper resolves the tracker
-  from `git remote get-url origin` (the public code repo, where these numbers do
-  not exist). Pass the repo explicitly -
-  `OPENCHAT_FORGEJO_ISSUES_REPO=msgmate-io/open-chat-go-ci openchat-pr view 1316`
-  (the equivalent `OPENCHAT_PR_REPO=...` also overrides it) - or use the
-  credential the helper itself reads:
-  `curl -H "Authorization: token $(cat ~/.config/openchat/git-token)"`.
-  `$FORGEJO_TOKEN` is unset in the sandbox and the repo is private, so a
-  missing/wrong credential and a wrong repo path both look like a plain 404 -
-  only the token-file call returning 200 disambiguates.
-  `openchat-pr comments <n> | tail -2` is the cheapest read-back that a comment
-  actually landed.
+| Hop | Gate | Deploy |
+| --- | --- | --- |
+| PR preview | the PR's own suite gate (`deploy` label, preview variants) | automatic |
+| `dev` -> `main` (`[Dev promotion]`) | full suite: `test`, `e2e`, private full-profile (published report/TSV), `test-core-only`, `sandbox-test` | automatic after the PR merges to `main` (the `push: main` arm) |
+| `main` -> `production` (`[Production deploy]`) | **human approval required** - the PR merge itself is the approval record | automatic after a human merges the PR |
+
+Rules that follow from that:
+
+- `deploy-trigger.yaml` dispatches `test-api-deploy.yaml` for every target and
+  reports the result in the run summary. It has no approval issue, no
+  `APPROVER` input and no issue lifecycle; a failed deploy is a red run, not an
+  open ticket. `docs`/issue intake still deny a historical
+  `[Deploy approval]` title as a belt-and-braces measure.
+- The production promotion PR carries the `human approval required` label and a
+  comment stating the requirement. Automation never merges it and never enables
+  auto-merge on it; merge it by hand only after `PR Test Merge Requirement` and
+  `Full Suite Gate` are green. Those gates fail closed when any full-suite check
+  is missing or failed, including the private full-profile verdict read from the
+  report the private suite publishes to `ci/sandbox-results`.
+- A red ci/staging/preview deploy is triaged from the workflow run (the trigger
+  posts the per-target verdict to `GITHUB_STEP_SUMMARY`), not from an issue.
+  `TARGET_REF` may be a branch name or a commit SHA; `ci`/`staging` are bound to
+  their tracked branch (ci#890). A live `ci.msgmate.io/api/version` one patch
+  above `origin/main`'s `VERSION` is the expected release bump, not drift.
 
 ## Prompt-cache efficiency gate (ci#1365)
 
