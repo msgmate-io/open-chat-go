@@ -10,6 +10,7 @@
     "prebuild": "node scripts/ensure-extensions-gen.mjs",
     "dev": "VIKE_CRAWL='{\"git\":false}' vike dev",
     "build": "VIKE_CRAWL='{\"git\":false}' vike build",
+    "verify:docs": "node scripts/verify-docs-anchors.mjs",
     "preview": "vike preview",
     "storybook": "npm run storybook -w @open-chat-go/ui",
     "build-storybook": "npm run build-storybook -w @open-chat-go/ui",
