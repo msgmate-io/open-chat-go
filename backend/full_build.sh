@@ -226,6 +226,7 @@ fi
 
 # Generate swagger documentation
 echo "Generating swagger.json..."
+mkdir -p ./docs
 $SWAG_PATH init --parseDependency --parseDependencyLevel 3 --parseInternal --output ./docs --generalInfo ./main.go
 
 # Copy swagger files to server directory for embedding
