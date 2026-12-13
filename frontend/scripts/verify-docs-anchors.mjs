@@ -15,7 +15,10 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { dirname, resolve } from "node:path"
-import { compile } from "@mdx-js/mdx"
+import { compile, evaluate } from "@mdx-js/mdx"
+import React from "react"
+import * as runtime from "react/jsx-runtime"
+import { renderToStaticMarkup } from "react-dom/server"
 import remarkGfm from "remark-gfm"
 import { rehypeDocsHeadingIds, slugifyHeading } from "../lib/docs-slug.ts"
 
@@ -51,6 +54,49 @@ const headingIds = (compiled) => {
     if (idMatch) ids.push(idMatch[1])
   }
   return ids
+}
+
+/** Pass-through MDX components so the page can be rendered to HTML in Node. */
+const passthrough = (tag) => (props) => React.createElement(tag, props)
+const renderComponents = {
+  h1: passthrough("h1"),
+  h2: passthrough("h2"),
+  h3: passthrough("h3"),
+  h4: passthrough("h4"),
+  p: passthrough("p"),
+  a: passthrough("a"),
+  code: passthrough("code"),
+  pre: passthrough("pre"),
+  ul: passthrough("ul"),
+  ol: passthrough("ol"),
+  li: passthrough("li"),
+  table: passthrough("table"),
+  blockquote: passthrough("blockquote"),
+  hr: passthrough("hr"),
+  ConfigExample: () => null,
+  ConfigExampleSelector: () => null,
+  DocsIndex: ({ items }) =>
+    React.createElement(
+      "nav",
+      null,
+      (items ?? []).map((item) =>
+        React.createElement("a", { key: item.href, href: item.href }, item.label),
+      ),
+    ),
+}
+
+/**
+ * Render the MDX exactly the way the docs page does (`<ActiveDoc components>`)
+ * and return the HTML. This is the rendered-output check: ids and links are
+ * read from the same HTML string the browser would receive.
+ */
+const renderDocHtml = async (source) => {
+  const { default: Content } = await evaluate(stripFrontmatter(source), {
+    ...runtime,
+    remarkPlugins: [remarkGfm],
+    rehypePlugins: [rehypeDocsHeadingIds],
+  })
+  return renderToStaticMarkup(React.createElement(Content, { components: renderComponents }))
 }
 
 const indexHrefs = (source) => {
@@ -96,6 +142,23 @@ const checkGuideAnchors = async () => {
     `guide: ${anchors.length} anchors checked against ${ids.length} compiled heading ids (${h2Ids.length} h2 sections)`,
   )
   notes.push(`guide heading ids: ${ids.join(", ")}`)
+
+  // Rendered-output check: render the page the way +Page.tsx does and compare
+  // every in-page href in the produced HTML against the ids in that HTML.
+  const html = await renderDocHtml(source)
+  const htmlIds = new Set([...html.matchAll(/<h[1-6][^>]*\bid="([^"]+)"/g)].map((m) => m[1]))
+  const htmlAnchors = [...new Set([...html.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]))].filter(
+    (target) => !target.includes("?") && !target.startsWith("/"),
+  )
+  for (const anchor of htmlAnchors) {
+    if (!htmlIds.has(anchor)) {
+      failures.push(`rendered guide has href="#${anchor}" but no element with that id`)
+    }
+  }
+  notes.push(
+    `rendered guide: ${htmlAnchors.length} in-page hrefs checked against ${htmlIds.size} rendered heading ids (${htmlAnchors.join(", ")})`,
+  )
+
   if (slugifyHeading("1. Environment variables first") !== "1-environment-variables-first") {
     failures.push("slugifyHeading no longer produces the documented 1-environment-variables-first anchor")
   }
