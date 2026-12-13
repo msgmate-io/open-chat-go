@@ -1164,6 +1164,19 @@ export function UserMessageItem({
   // was accepted and is waiting, instead of looking ignored.
   const queuedHint = queuedReplyHintLabel(isQueuePendingMessage(message));
 
+  // Never render a contentless user bubble: a synthetic kickoff/scheduler
+  // message carries no text and no attachments, and an empty shell reads as a
+  // broken message instead of a silent one.
+  const hasUserBody =
+    Boolean(providerRetryEvent) ||
+    Boolean(isConfirmableEvent) ||
+    Boolean(queuedHint) ||
+    (message?.text || "").trim().length > 0 ||
+    attachments.length > 0;
+  if (!hasUserBody) {
+    return null;
+  }
+
   return (
     <UserMessageShell
       key={message.uuid}
@@ -1437,7 +1450,29 @@ export function BotMessageItem({
   // state is visible without scrolling back to the top placeholder.
   const showWorkingFooter = !metaFinished && !isQueuePending && statusIndicator === null;
 
-  const messageBody = CustomMessageBody ? (
+  // A finished turn with nothing to show must never leave an empty bubble
+  // behind. A chat UI extension renders the message body itself, so an event
+  // row it does not handle (a provider retry, or another integration's
+  // lifecycle event) used to render as a bare, contentless shell in the
+  // transcript.
+  const hasRenderableBody =
+    Boolean(providerRetryEvent) ||
+    Boolean(isConfirmableEvent) ||
+    normalizedMessageText.trim().length > 0 ||
+    attachments.length > 0 ||
+    toolCalls.length > 0 ||
+    nonEmptyThoughts.length > 0 ||
+    timelineThoughts.length > 0 ||
+    Boolean(statusIndicator);
+  if (metaFinished && !isPartialMessageUUID && !hasRenderableBody) {
+    return null;
+  }
+
+  // The provider-retry widget is core-owned: a chat UI extension body must
+  // never swallow it, or a retry event degrades into an empty bubble.
+  const messageBody = providerRetryEvent ? (
+    <ProviderRetryEventWidget event={providerRetryEvent} />
+  ) : CustomMessageBody ? (
     <CustomMessageBody
       messageUUID={message.uuid}
       text={normalizedMessageText}
@@ -1454,8 +1489,6 @@ export function BotMessageItem({
     />
   ) : isConfirmableEvent ? (
     <ConfirmableEventIndicator message={message} />
-  ) : providerRetryEvent ? (
-    <ProviderRetryEventWidget event={providerRetryEvent} />
   ) : (
     metaFinished ? (
       <MessageMarkdown>{normalizedMessageText}</MessageMarkdown>
