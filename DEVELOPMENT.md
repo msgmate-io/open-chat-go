@@ -33,8 +33,7 @@ git checkout -B <branch> origin/dev
 
 `main` is only advanced by the automatic `[Dev promotion]` pull request
 (`dev` -> `main`); the heavy CI suites (`deploy`, `sandbox-test`, `build`,
-`e2e`, `test-core-only`, `ai-test-mock`, `ai-test-real`) run on that promotion
-PR only. An ordinary PR against `dev` carries the `test` label and runs the
+`e2e`, `test-core-only`) run on that promotion PR only. An ordinary PR against `dev` carries the `test` label and runs the
 lightweight PR CI. Release hops from `main` to `production` and the private
 full-build/deployment automation are maintainer-controlled; the public workflow
 files and the application code live here.
