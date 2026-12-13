@@ -1,6 +1,29 @@
 import Markdown from "react-markdown";
+import type { ComponentProps } from "react";
 import remarkGfm from "remark-gfm";
 import { cn } from "../lib/utils";
+import { rehypeHeadingIds } from "../../lib/heading-slug";
+import {
+  DocsHeadingAnchor,
+  reactNodeText,
+} from "../../components/docs/docs-heading-anchor";
+
+type MarkdownHeadingProps = ComponentProps<"h2"> & { node?: unknown };
+
+const headingAnchor = (level: "h2" | "h3" | "h4") => {
+  const Heading = level;
+  return ({ node: _node, children, id, ...props }: MarkdownHeadingProps) => {
+    const headingId = typeof id === "string" ? id : "";
+    return (
+      <Heading id={headingId || undefined} {...props} className={cn(props.className, "docs-heading")}>
+        {headingId ? (
+          <DocsHeadingAnchor id={headingId} label={reactNodeText(children)} />
+        ) : null}
+        {children}
+      </Heading>
+    );
+  };
+};
 
 type IntegrationMarkdownProps = {
   children?: string | null;
@@ -29,7 +52,11 @@ export function IntegrationMarkdown({ children, className }: IntegrationMarkdown
     <div className={cn("chat-markdown break-words", className)}>
       <Markdown
         remarkPlugins={[remarkGfm]}
+        rehypePlugins={[rehypeHeadingIds]}
         components={{
+          h2: headingAnchor("h2"),
+          h3: headingAnchor("h3"),
+          h4: headingAnchor("h4"),
           // GFM tables are wide: keep them scrollable instead of forcing the
           // surrounding card to overflow the page.
           table: ({ children: tableChildren, ...props }) => (

@@ -1,10 +1,11 @@
 "use client"
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { Button, CollapseIndicator } from "@open-chat-go/ui"
+import { Button, CollapseIndicator, DocsPathIndicator } from "@open-chat-go/ui"
 import { ArrowLeft, PanelLeft } from "lucide-react"
 import { navigate } from "vike/client/router"
 import { DocsNavContent } from "@/components/docs/DocsNavContent"
+import { docs } from "@/pages/docs/docs"
 import {
   isMobileViewport,
   readSavedDesktopLayout,
@@ -33,6 +34,7 @@ export function DocsLayout({
   const [hasMounted, setHasMounted] = useState(false)
   const [mobileView, setMobileView] = useState<"nav" | "content">("content")
   const [desktopLayout, setDesktopLayout] = useState<{ left: number; right: number }>({ left: 22, right: 78 })
+  const activeDoc = docs.find((doc) => doc.path === activeDocPath)
 
   useEffect(() => {
     const savedLayout = readSavedDesktopLayout()
@@ -91,21 +93,28 @@ export function DocsLayout({
     <div className="docs-main-scroll">
       <div className="docs-topbar">
         {isMobile ? (
-          <Button type="button" variant="outline" size="lg" onClick={() => setMobileView("nav")}>
-            <PanelLeft className="mr-2 size-5" />
+          <Button type="button" variant="outline" size="sm" className="h-8 shrink-0" onClick={() => setMobileView("nav")}>
+            <PanelLeft className="mr-1.5 size-4" />
             Docs menu
           </Button>
         ) : null}
         <Button
           type="button"
-          variant="default"
-          size="lg"
-          className="docs-back-button"
+          variant="ghost"
+          size="sm"
+          className="docs-back-button h-8 shrink-0"
           onClick={() => navigate("/")}
         >
-          <ArrowLeft className="mr-2 size-5" />
+          <ArrowLeft className="mr-1.5 size-4" />
           Back to OpenChat
         </Button>
+        {activeDoc ? (
+          <DocsPathIndicator
+            title={activeDoc.title}
+            section={activeDoc.section}
+            sourceUrl={activeDoc.sourceUrl}
+          />
+        ) : null}
       </div>
       <div className="docs-article-container">{children}</div>
     </div>

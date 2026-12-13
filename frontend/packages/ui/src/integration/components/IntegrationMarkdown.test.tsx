@@ -42,4 +42,16 @@ describe("IntegrationMarkdown", () => {
     expect(renderToStaticMarkup(<IntegrationMarkdown>{""}</IntegrationMarkdown>)).toBe("");
     expect(renderToStaticMarkup(<IntegrationMarkdown>{null}</IntegrationMarkdown>)).toBe("");
   });
+
+  it("stamps heading ids and the copy-link anchor", () => {
+    const html = renderToStaticMarkup(
+      <IntegrationMarkdown>{"## Pages\n\n### Route table\n\n## Pages"}</IntegrationMarkdown>,
+    );
+
+    expect(html).toContain('id="pages"');
+    expect(html).toContain('id="pages-1"');
+    expect(html).toContain('id="route-table"');
+    expect(html).toContain('href="#pages"');
+    expect(html).toContain('aria-label="Copy link to Pages"');
+  });
 });

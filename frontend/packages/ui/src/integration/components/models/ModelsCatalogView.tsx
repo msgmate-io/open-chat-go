@@ -20,8 +20,10 @@ import {
   Input,
   ModelCard,
   Badge,
+  DocsHeadingAnchor,
   Text,
   TextTypes,
+  slugifyHeading,
 } from "@open-chat-go/ui"
 
 type ModelRow = {
@@ -85,9 +87,12 @@ function readFilterQueryStateFromLocation(): ModelsFilterQueryState {
 export function ModelsCatalogView({
   mode = "private",
   showAdminDefaultSyncControls = false,
+  docsPath,
 }: {
   mode?: "private" | "public"
   showAdminDefaultSyncControls?: boolean
+  /** Docs page path, so catalogue section anchors copy a reloadable URL. */
+  docsPath?: string
 }) {
   const [initialQueryState] = useState<ModelsFilterQueryState>(() => readFilterQueryStateFromLocation())
   const [page, setPage] = useState(initialQueryState.page)
@@ -308,49 +313,64 @@ export function ModelsCatalogView({
     })
   }, [data?.rows])
 
+  const groupedCards = useMemo(() => {
+    const groups = new Map<string, typeof cards>()
+    for (const entry of cards) {
+      const key = entry.card.backend?.trim() || "models"
+      const existing = groups.get(key) ?? []
+      existing.push(entry)
+      groups.set(key, existing)
+    }
+    return Array.from(groups.entries()).sort(([left], [right]) => left.localeCompare(right))
+  }, [cards])
+
   return (
     <div
       ref={containerRef}
-      className="max-h-full overflow-y-auto touch-pan-y [-webkit-overflow-scrolling:touch] space-y-4 pb-[calc(var(--openchat-safe-bottom,0px)+1rem)]"
-      style={{ WebkitOverflowScrolling: "touch", touchAction: "pan-y" }}
+      className={
+        isPrivate
+          ? "max-h-full overflow-y-auto touch-pan-y [-webkit-overflow-scrolling:touch] space-y-4 pb-[calc(var(--openchat-safe-bottom,0px)+1rem)]"
+          : "docs-catalog"
+      }
+      style={isPrivate ? { WebkitOverflowScrolling: "touch", touchAction: "pan-y" } : undefined}
     >
       {isMobileRuntime && showNativeScrollDebug ? (
         <Text type={TextTypes.Body7} color="muted">{nativeScrollDebugText || "native-scroll pending..."}</Text>
       ) : null}
-      <div className="flex flex-col gap-3">
-        <div className="min-w-0">
-          <Text type={TextTypes.Heading5} tag="h1" bold>Models Overview</Text>
+      <div className="docs-catalog__header">
+        <div className="docs-catalog__heading">
+          <Text type={TextTypes.Heading5} tag="h2" bold>Models Overview</Text>
           <Text type={TextTypes.Body5} color="muted">Browse available chat models and their core settings.</Text>
           <Text type={TextTypes.Body6} color="muted" className="mt-1">
             {data?.total_rows ?? 0} total{isPrivate ? `, ${selectedModelUUIDs.length} selected` : ""}
           </Text>
         </div>
+      </div>
 
-        <div className="w-full">
-          <Input
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value)
-              setPage(1)
-            }}
-            placeholder="Search models..."
-            className="h-9 w-full md:max-w-md"
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="h-8 w-full justify-between px-2 text-xs"><span className="truncate">Hoster {hosterFilter ? `: ${hosterFilter}` : "(all)"}</span><ChevronDown className="h-3.5 w-3.5 opacity-70" /></Button></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuLabel>Filter by model hoster</DropdownMenuLabel><DropdownMenuSeparator /><DropdownMenuItem onClick={() => { setHosterFilter(""); setPage(1) }}>All hosters</DropdownMenuItem>{(data?.filters?.hosters ?? []).map((hoster) => <DropdownMenuItem key={hoster} onClick={() => { setHosterFilter(hoster); setPage(1) }}>{hoster}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
-          <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="h-8 w-full justify-between px-2 text-xs"><span className="truncate">Source {sourceFilter ? `: ${sourceFilter}` : "(all)"}</span><ChevronDown className="h-3.5 w-3.5 opacity-70" /></Button></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuLabel>Filter by model source</DropdownMenuLabel><DropdownMenuSeparator /><DropdownMenuItem onClick={() => { setSourceFilter(""); setPage(1) }}>All sources</DropdownMenuItem>{(data?.filters?.sources ?? []).map((source) => <DropdownMenuItem key={source} onClick={() => { setSourceFilter(source); setPage(1) }}>{source}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
+      <div className="docs-catalog__toolbar">
+        <Input
+          value={searchQuery}
+          onChange={(e) => {
+            setSearchQuery(e.target.value)
+            setPage(1)
+          }}
+          placeholder="Search models..."
+          aria-label="Search models"
+          className="docs-catalog__search h-9"
+        />
+        <div className="docs-catalog__filters">
+          <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="h-8 min-w-0 justify-between px-2 text-xs"><span className="truncate">Hosters {hosterFilter ? `: ${hosterFilter}` : "(all)"}</span><ChevronDown className="h-3.5 w-3.5 opacity-70" /></Button></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuLabel>Filter by model hoster</DropdownMenuLabel><DropdownMenuSeparator /><DropdownMenuItem onClick={() => { setHosterFilter(""); setPage(1) }}>All hosters</DropdownMenuItem>{(data?.filters?.hosters ?? []).map((hoster) => <DropdownMenuItem key={hoster} onClick={() => { setHosterFilter(hoster); setPage(1) }}>{hoster}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
+          <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="h-8 min-w-0 justify-between px-2 text-xs"><span className="truncate">Sources {sourceFilter ? `: ${sourceFilter}` : "(all)"}</span><ChevronDown className="h-3.5 w-3.5 opacity-70" /></Button></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuLabel>Filter by model source</DropdownMenuLabel><DropdownMenuSeparator /><DropdownMenuItem onClick={() => { setSourceFilter(""); setPage(1) }}>All sources</DropdownMenuItem>{(data?.filters?.sources ?? []).map((source) => <DropdownMenuItem key={source} onClick={() => { setSourceFilter(source); setPage(1) }}>{source}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
           {isPrivate ? (
             <>
-              <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="h-8 w-full justify-between px-2 text-xs"><span className="truncate">Bot {botFilter ? `: ${botFilter}` : "(all)"}</span><ChevronDown className="h-3.5 w-3.5 opacity-70" /></Button></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuLabel>Filter by bot</DropdownMenuLabel><DropdownMenuSeparator /><DropdownMenuItem onClick={() => { setBotFilter(""); setPage(1) }}>All bots</DropdownMenuItem>{(data?.filters?.bots ?? []).map((bot) => <DropdownMenuItem key={bot.uuid} onClick={() => { setBotFilter(bot.name); setPage(1) }}>{bot.name}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
-              <div className="flex items-center gap-2">
+              <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="h-8 min-w-0 justify-between px-2 text-xs"><span className="truncate">Bots {botFilter ? `: ${botFilter}` : "(all)"}</span><ChevronDown className="h-3.5 w-3.5 opacity-70" /></Button></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuLabel>Filter by bot</DropdownMenuLabel><DropdownMenuSeparator /><DropdownMenuItem onClick={() => { setBotFilter(""); setPage(1) }}>All bots</DropdownMenuItem>{(data?.filters?.bots ?? []).map((bot) => <DropdownMenuItem key={bot.uuid} onClick={() => { setBotFilter(bot.name); setPage(1) }}>{bot.name}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
+              <div className="flex min-w-0 items-center gap-2">
                 <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="h-8 min-w-0 flex-1 justify-between px-2 text-xs"><span className="truncate">Membership {selectedBotName ? `: ${selectedBotName}` : "(all)"}</span><ChevronDown className="h-3.5 w-3.5 opacity-70" /></Button></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuLabel>Filter by bot assignment</DropdownMenuLabel><DropdownMenuSeparator /><DropdownMenuItem onClick={() => { setBotUUIDFilter(""); setPage(1) }}>All membership states</DropdownMenuItem>{(data?.filters?.bots ?? []).map((bot) => <DropdownMenuItem key={bot.uuid} onClick={() => { setBotUUIDFilter(bot.uuid); setPage(1) }}>{bot.name}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>
                 <Button variant="ghost" size="sm" className="h-8 shrink-0 px-2 text-xs" disabled={!hasActiveFilters} onClick={() => { setHosterFilter(""); setSourceFilter(""); setBotFilter(""); setBotUUIDFilter(""); setSearchQuery(""); setPage(1) }}>Clear</Button>
               </div>
             </>
           ) : (
-            <Button variant="ghost" size="sm" className="h-8 w-full px-2 text-xs" disabled={!hasActiveFilters} onClick={() => { setHosterFilter(""); setSourceFilter(""); setBotFilter(""); setBotUUIDFilter(""); setSearchQuery(""); setPage(1) }}>Clear</Button>
+            <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" disabled={!hasActiveFilters} onClick={() => { setHosterFilter(""); setSourceFilter(""); setBotFilter(""); setBotUUIDFilter(""); setSearchQuery(""); setPage(1) }}>Clear</Button>
           )}
         </div>
       </div>
@@ -398,45 +418,61 @@ export function ModelsCatalogView({
         </div>
       ) : null}
 
-      {isLoading ? <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">{Array.from({ length: pageSize }).map((_, idx) => <div key={idx} className="h-44 animate-pulse rounded-xl bg-muted" />)}</div> : null}
+      {isLoading ? <div className="docs-catalog__grid">{Array.from({ length: pageSize }).map((_, idx) => <div key={idx} className="h-44 animate-pulse rounded-xl bg-muted" />)}</div> : null}
       {error ? <Text type={TextTypes.Body5} color="muted">Failed to load models.</Text> : null}
       {!isLoading && !error ? (
         <>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {cards.map(({ row, card }) => (
-              <ModelCard
-                key={row.uuid}
-                model={card}
-                selectable={isPrivate && !!selfUser?.is_admin}
-                selected={selectedModelUUIDs.includes(row.uuid)}
-                onSelectChange={(checked) => setSelectedModelUUIDs((prev) => checked ? Array.from(new Set([...prev, row.uuid])) : prev.filter((id) => id !== row.uuid))}
-                actions={(
-                  <div className="flex w-full gap-2">
-                    <Button size="sm" variant="outline" className="flex-1" onClick={() => {
-                      setDetailModelSeed(row)
-                      setDetailModelUUID(row.uuid)
-                    }}>
-                      <Info className="mr-1 h-4 w-4" />
-                      Details
-                    </Button>
-                    {canManageDefaultModels && row.is_default ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        disabled={removingDefaultUUID === row.uuid}
-                        onClick={() => removeDefaultModel(row.uuid)}
-                      >
-                        <Trash2 className="mr-1 h-4 w-4" />
-                        {removingDefaultUUID === row.uuid ? "Removing" : "Remove"}
-                      </Button>
-                    ) : null}
-                  </div>
-                )}
-              />
-            ))}
-          </div>
-          <div className="flex items-center justify-between rounded-xl border border-border/70 bg-card/80 p-3">
+          {groupedCards.map(([backend, entries]) => (
+            <section key={backend} className="docs-catalog__section" aria-label={`${backend} models`}>
+              <h3
+                id={`${slugifyHeading(backend) || "models"}-models`}
+                className="docs-catalog__section-label docs-heading"
+              >
+                <DocsHeadingAnchor
+                  id={`${slugifyHeading(backend) || "models"}-models`}
+                  label={`${backend} models`}
+                  docsPath={docsPath}
+                />
+                {backend}
+              </h3>
+              <div className="docs-catalog__grid mt-3">
+                {entries.map(({ row, card }) => (
+                  <ModelCard
+                    key={row.uuid}
+                    model={card}
+                    className="docs-catalog-card"
+                    selectable={isPrivate && !!selfUser?.is_admin}
+                    selected={selectedModelUUIDs.includes(row.uuid)}
+                    onSelectChange={(checked) => setSelectedModelUUIDs((prev) => checked ? Array.from(new Set([...prev, row.uuid])) : prev.filter((id) => id !== row.uuid))}
+                    actions={(
+                      <div className="flex w-full flex-wrap gap-2">
+                        <Button size="sm" variant="outline" className="flex-1" onClick={() => {
+                          setDetailModelSeed(row)
+                          setDetailModelUUID(row.uuid)
+                        }}>
+                          <Info className="mr-1 h-4 w-4" />
+                          Details
+                        </Button>
+                        {canManageDefaultModels && row.is_default ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            disabled={removingDefaultUUID === row.uuid}
+                            onClick={() => removeDefaultModel(row.uuid)}
+                          >
+                            <Trash2 className="mr-1 h-4 w-4" />
+                            {removingDefaultUUID === row.uuid ? "Removing" : "Remove"}
+                          </Button>
+                        ) : null}
+                      </div>
+                    )}
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
+          <div className="docs-catalog__pager">
             <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((prev) => Math.max(1, prev - 1))}>Previous</Button>
             <Text type={TextTypes.Body6}>Page {data?.page ?? page} of {Math.max(1, data?.total_pages ?? 1)}</Text>
             <Button variant="outline" size="sm" disabled={page >= (data?.total_pages ?? 1)} onClick={() => setPage((prev) => prev + 1)}>Next</Button>
