@@ -6,31 +6,36 @@ order: 11
 section: Core Concepts
 ---
 
-The Open-Chat server is configured by **one document**. It can be written as
-YAML (`open-chat.yaml`) or JSON (`open-chat.json`) - the schema is identical,
-JSON is simply the canonical form the server parses first - and it is validated
-at boot. Everything a deployment needs (database, provider credentials, seeded
-users, bots, integration settings) lives in that document, so an environment is
-described by a single reviewable artifact.
+**TL;DR:** the server is configured by **one** YAML (`open-chat.yaml`) or JSON
+(`open-chat.json`) document - the same schema in both formats - validated at
+boot, holding the environment values, seeded users and bots, integration
+settings, anchors and custom providers; a bad document fails fast and is never
+half-applied.
 
-This page is the end-to-end guide:
+Ready-made, complete documents for each use case live on the
+**[Open-Chat Configuration Examples](/docs#open-chat-config-examples)** page -
+one document per use case with a YAML/JSON toggle.
 
-1. [Environment variables first](#1-environment-variables-first)
-2. [YAML vs JSON](#2-yaml-vs-json)
-3. [The document schema](#3-the-document-schema)
-4. [How the artifact is managed and distributed](#4-how-the-artifact-is-managed-and-distributed)
-5. [Build it up: a default user and an LLM backend](#5-build-it-up-a-default-user-and-an-llm-backend)
-6. [Register a bot pre-configured for that backend](#6-register-a-bot-pre-configured-for-that-backend)
-7. [Anchors and file references](#7-anchors-and-file-references)
-8. [Integration settings](#8-integration-settings)
-9. [Validation, mutation and troubleshooting](#9-validation-mutation-and-troubleshooting)
+<ConfigExample id="minimal" />
 
-Every configuration block on this page has a **YAML / JSON toggle** in its
-header. Both views render from the same document, so they can never disagree.
+export const toc = [
+  { href: "#environment-variables-first", label: "Environment variables first" },
+  { href: "#yaml-vs-json", label: "YAML vs JSON" },
+  { href: "#the-document-schema", label: "The document schema" },
+  { href: "#managing-and-distributing-the-artifact", label: "Managing and distributing the artifact" },
+  { href: "#build-a-deployment-user-backend-and-bot", label: "Build a deployment: user, backend and bot" },
+  { href: "#registering-a-bot-for-that-backend", label: "Registering a bot for that backend" },
+  { href: "#anchors-and-file-references", label: "Anchors and file references" },
+  { href: "#integration-settings", label: "Integration settings" },
+  { href: "#validation-mutation-and-troubleshooting", label: "Validation, mutation and troubleshooting" },
+  { href: "#appendix-custom-provider-registration", label: "Appendix: custom provider registration" },
+];
+
+<DocsIndex items={toc} />
 
 ---
 
-## 1. Environment variables first
+## Environment variables first
 
 The environment is resolved **before** the document, and a few things can only
 come from it (or make more sense there): the database driver, the listening
@@ -92,14 +97,12 @@ The `env:` block of the document exists so a *self-contained* deployment (a
 compose file, a local dev stack, an appliance image) carries everything in one
 place.
 
-<ConfigExample id="provider-env" />
+The document's `env:` block also accepts derived integration variables such as
+`OCI_MCP_BOOTSTRAP_SERVERS`; prefer the `integrations:` section (see
+[Integration settings](#integration-settings)) so the value is validated against
+the integration's declarations.
 
-> The document's `env:` block also accepts derived integration variables such as
-> `OCI_MCP_BOOTSTRAP_SERVERS`; see [Integration settings](#8-integration-settings).
-
----
-
-## 2. YAML vs JSON
+## YAML vs JSON
 
 Both formats decode to the same canonical document. Use whichever your tooling
 already emits:
@@ -113,15 +116,36 @@ The server first attempts a strict JSON parse and falls back to YAML
 **either** format, so a minified JSON artifact behaves exactly like its YAML
 twin.
 
-<ConfigExample id="integration-settings" />
+### Structured values are nested, never stringified
+
+The `integrations:` and `bootstrap:` sections take real lists and maps. For
+example, an integration value that is a list of server specs is written as a
+YAML sequence:
+
+```yaml
+integrations:
+  mcp:
+    bootstrap_servers:
+      - name: files
+        transport: stdio
+        command: ["mcp-files"]
+```
+
+The loader accepts that mapping/list directly and JSON-encodes it when it
+exports the value as the integration's runtime environment variable
+(`stringifyConfigValue` in `backend/main.go`). Pasting the same list back as one
+quoted string - a JSON document embedded in YAML - is **not** required and is
+discouraged: it is a string that merely happens to contain JSON, it reads
+badly, and a typo inside it only fails when the integration parses it. The same
+rule applies to `bootstrap.mcp.servers`, git bootstrap tokens and any other
+structured integration setting - use the nested YAML/JSON form, which is what
+the schema tests in `backend/open_chat_config_test.go` exercise.
 
 > YAML's own `&anchor`/`*alias` syntax works, but it cannot forward-reference and
 > it is easy to confuse with the server's `$anchors.<name>` markers described in
-> [Anchors and file references](#7-anchors-and-file-references).
+> [Anchors and file references](#anchors-and-file-references).
 
----
-
-## 3. The document schema
+## The document schema
 
 Only five top-level keys exist. Anything else fails the boot with the list of
 allowed keys.
@@ -146,9 +170,7 @@ Validation is strict by design:
 - unresolved `$anchors.` references, unreadable `$file.` paths and reference
   cycles fail the boot with the offending name.
 
----
-
-## 4. How the artifact is managed and distributed
+## Managing and distributing the artifact
 
 The document is a **deployment artifact**, not a runtime-editable blob. The
 intended lifecycle is:
@@ -177,9 +199,9 @@ The server's own admin surface can render the **effective** document back
 actually using:
 
 ```bash
-# The effective document, redacted and normalized to YAML.
-open-chat config set --host ci.example.com --port 443 --path anchors.example --value x  # any write requires the same auth
-curl -s -H "Authorization: Bearer $TOKEN" https://ci.example.com/api/v1/admin/integration-settings/raw
+# Any write requires the same auth; this reads the effective document.
+curl -s -H "Authorization: Bearer $TOKEN" \
+  https://ci.example.com/api/v1/admin/integration-settings/raw
 ```
 
 ### Secrets never round-trip
@@ -212,14 +234,12 @@ open-chat config set \
 - a write is validated with the same schema as boot; `.../restart` applies
   changes that only take effect on start.
 
----
+## Build a deployment: user, backend and bot
 
-## 5. Build it up: a default user and an LLM backend
-
-Start from the smallest useful deployment: an admin who can sign in, and the
-provider credential the bots will use.
-
-<ConfigExample id="default-user" />
+Start from the smallest useful deployment: an admin who can sign in, the
+provider credential the bots will use, and one bot. The
+[Minimal deployment](/docs#open-chat-config-examples?example=minimal) example on
+the examples page is that whole document; this section explains each block.
 
 `bootstrap.users` entries accept:
 
@@ -252,15 +272,14 @@ same four fields everywhere:
 | `endpoint` | `https://openrouter.ai/api/v1` | Optional; defaults to the provider's endpoint. |
 | `system_prompt` | text or `$anchors.<name>` | Optional instruction prefix. |
 
----
+See [Users and service accounts](/docs#open-chat-config-examples?example=default-user)
+for the Postgres variant with an extra automated account.
 
-## 6. Register a bot pre-configured for that backend
+## Registering a bot for that backend
 
 A bot is **a user plus a shared configuration**. `primary_owner` ties it to a
 human account, `bot` is the account, and `default_shared_config` is what every
 chat started with that bot inherits.
-
-<ConfigExample id="default-bot" />
 
 | Field | Purpose |
 | --- | --- |
@@ -281,15 +300,11 @@ The same block works for every bot type - a plain chat assistant, a coder, a
 plan/review/repl agent - because the behaviour lives in
 `default_shared_config`, not in the bot definition. See
 [Bots & Agents](/docs#bots-agents) for the capability fields (`tools`,
-`tool_init`, `auto_continue`, `coder_*`, `opencode_*`).
+`tool_init`, `auto_continue`, `coder_*`, `opencode_*`). The
+[Bot preconfigured for a backend](/docs#open-chat-config-examples?example=bot-backend)
+example is a complete document with tools and a system prompt.
 
-The complete document now has the provider credential, the admin and the bot:
-
-<ConfigExample id="complete" />
-
----
-
-## 7. Anchors and file references
+## Anchors and file references
 
 Two mechanisms keep artifacts reviewable without duplicating values:
 
@@ -301,8 +316,6 @@ Two mechanisms keep artifacts reviewable without duplicating values:
   document). The marker must be the entire value; binary files, missing files
   and paths escaping the config directory fail the boot.
 
-<ConfigExample id="anchors-and-files" />
-
 Use them for:
 
 | Artifact | Mechanism |
@@ -312,16 +325,24 @@ Use them for:
 | Kubeconfigs, SSH private keys | `$file.<path>` - never pasted into YAML. |
 
 Both resolve **before validation**, so the schema sees the real value, and both
-work in JSON documents too.
+work in JSON documents too. The
+[Anchors and file references](/docs#open-chat-config-examples?example=anchors-and-files)
+example uses an anchored provider key and a `$file` system prompt.
 
----
-
-## 8. Integration settings
+## Integration settings
 
 The `integrations` mapping maps an integration's settings onto the environment
 variables it declares:
 
-<ConfigExample id="integration-settings" />
+```yaml
+integrations:
+  mcp:
+    bootstrap_servers:
+      - name: files
+        transport: stdio
+        command: ["mcp-files"]
+    bootstrap_default_owners: admin
+```
 
 Rules:
 
@@ -330,21 +351,21 @@ Rules:
 - a key must resolve to a declared variable: the variable name itself, a
   declared alias (`bootstrap_servers`), or the derived
   `OCI_<INTEGRATION>_<KEY>` form,
-- values may use anchors and `$file.` links.
+- values may be anchors, `$file.` links, or nested lists/maps (structured
+  values are JSON-encoded for the runtime variable automatically).
 
 Some settings are *bootstrap* data rather than a runtime variable (SSH servers
 and keys, MCP servers, sandboxes, clusters, git repositories). Those live under
-`bootstrap` instead - see the integration's own documentation for the exact
-shape.
+`bootstrap` instead - see
+[Integration settings (MCP)](/docs#open-chat-config-examples?example=integration-settings)
+and [MCP servers via bootstrap](/docs#open-chat-config-examples?example=mcp-servers).
 
 > **Private integrations** document their configuration where the integration
 > lives: their docs are registered as gated frontend routes and appear in the
 > integration's navigation. This public page only covers the core schema and the
 > public integrations.
 
----
-
-## 9. Validation, mutation and troubleshooting
+## Validation, mutation and troubleshooting
 
 ### Validate without deploying
 
@@ -378,13 +399,19 @@ one entry per problem - the same list a failed boot prints.
 - **Inspect**: `GET /api/v1/admin/integration-settings/raw` for the effective,
   redacted document in either format.
 
----
-
 ## Appendix: custom provider registration
 
-Every example above has a JSON tab - the same document, canonicalized. The one
-piece of the schema that is easy to overlook is `providers`: it lets a
+The part of the schema that is easy to overlook is `providers`: it lets a
 deployment register a backend id without changing the code, and bots then simply
-name it as their `backend`:
+name it as their `backend`. The
+[Custom provider registration](/docs#open-chat-config-examples?example=custom-provider)
+example is a complete document; the `providers` block is:
 
-<ConfigExample id="custom-provider" />
+```yaml
+providers:
+  internal-gateway:
+    base_url: https://gateway.internal/v1
+    api_key: $anchors.gateway-key
+    api_key_env: INTERNAL_GATEWAY_API_KEY
+    requires_host: true
+```
