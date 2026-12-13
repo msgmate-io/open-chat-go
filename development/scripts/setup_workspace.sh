@@ -33,6 +33,9 @@
 # Environment:
 #   OPEN_CHAT_FORGEJO_POST_TOKEN / FORGEJO_TOKEN  Forgejo token (preferred)
 #   OPENCHAT_FORGEJO_TOKEN_FILE                   file holding the token
+#   OPENCHAT_WORKSPACE_ROOT                       repository root to provision
+#                                                 (defaults to this checkout)
+#   OPENCHAT_WORKSPACE_PROFILE                    integration profile (default full)
 #   $HOME/.config/openchat/git-token              token written by the coder
 #                                                 sandbox credential setup
 #   $HOME/.git-credentials                        git credential store fallback
@@ -41,7 +44,12 @@
 # verification failed.
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# The repository root this script provisions. It defaults to the checkout that
+# contains this file; OPENCHAT_WORKSPACE_ROOT lets a caller run the script from a
+# stream (e.g. `bash <(git show origin/dev:development/scripts/setup_workspace.sh)`
+# while the workspace still tracks a `main` that predates this file).
+REPO_ROOT="${OPENCHAT_WORKSPACE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+REPO_ROOT="$(cd "$REPO_ROOT" && pwd)"
 CI_REPO_URL="${OPENCHAT_CI_REPO_URL:-https://git.msgmate.io/msgmate-io/open-chat-go-ci}"
 CI_REF="main"
 PROFILE="${OPENCHAT_WORKSPACE_PROFILE:-full}"
