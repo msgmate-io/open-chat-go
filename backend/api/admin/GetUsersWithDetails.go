@@ -82,19 +82,18 @@ func parseUserListFilters(r *http.Request) (userListFilters, error) {
 		Integration: strings.ToLower(strings.TrimSpace(query.Get("integration"))),
 	}
 
-	// Automated accounts are hidden by default; pass `automated=all` to include
-	// them or `automated=true` to list only automated accounts.
-	automatedParam := strings.TrimSpace(query.Get("automated"))
-	if automatedParam == "" {
-		defaultAutomated := false
-		filters.Automated = &defaultAutomated
-	} else {
-		automated, err := parseBoolFilter(automatedParam)
-		if err != nil {
-			return filters, err
-		}
-		filters.Automated = automated
+	// Automated accounts are listed unless the caller filters them explicitly;
+	// pass `automated=false` to hide bot accounts or `automated=true` to list
+	// only automated accounts. An absent value (and "all"/"any") means "no
+	// filter", so an unfiltered admin listing still contains seeded bootstrap
+	// bot accounts such as `config-bot` (ci#1525: the `config_bootstrap_users`
+	// sandbox assertion queries this endpoint without a filter and expects the
+	// automated bot account to be present).
+	automated, err := parseBoolFilter(query.Get("automated"))
+	if err != nil {
+		return filters, err
 	}
+	filters.Automated = automated
 
 	admin, err := parseBoolFilter(query.Get("admin"))
 	if err != nil {

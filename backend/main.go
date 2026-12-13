@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -229,9 +230,60 @@ func resolveConfigSource(raw string) ([]byte, string, error) {
 		if isPathTooLongError(err) {
 			return []byte(trimmed), "inline --config YAML", nil
 		}
-		return nil, "", fmt.Errorf("failed reading config path %q: %w", trimmed, err)
+		return nil, "", fmt.Errorf("failed reading config path %s: %s", describeConfigSpec(trimmed), configReadErrorReason(err))
 	}
 	return content, trimmed, nil
+}
+
+// configReadErrorReason renders a read failure without the path it was opened
+// with: os.PathError.Error() includes the path, and for an inline config
+// document misused as a path that path IS the document (ci#1259).
+func configReadErrorReason(err error) string {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		if pathErr.Err != nil {
+			return pathErr.Err.Error()
+		}
+		return "unreadable path"
+	}
+	return err.Error()
+}
+
+// describeConfigSpec renders a config source for an error/log message without
+// ever reproducing the document itself.
+//
+// A config document is passed either as a path or inline through
+// OPEN_CHAT_CONFIG / --config, and it carries bootstrap passwords
+// (`"password":"random"` for generated bot accounts). A single-line inline
+// document used as a path therefore used to be echoed verbatim by the failing
+// `failed reading config path %q` error, which `log.Fatal` printed as one huge
+// container-log line (ci#1259). Paths stay readable; anything that looks like a
+// document is reduced to its size.
+func describeConfigSpec(spec string) string {
+	trimmed := strings.TrimSpace(spec)
+	if trimmed == "" {
+		return "<empty>"
+	}
+	if len(trimmed) > 200 || strings.ContainsAny(trimmed, "\n\r\t {}") || strings.Contains(trimmed, ": ") {
+		return fmt.Sprintf("inline config document (%d bytes)", len(trimmed))
+	}
+	return strconv.Quote(trimmed)
+}
+
+// configDocumentSummary describes what a config document declared without
+// echoing any of its values (ci#1259): counts only.
+func configDocumentSummary(cfg openChatConfig) string {
+	userSpecs, botSpecs := 0, 0
+	if cfg.Bootstrap != nil {
+		if len(bytes.TrimSpace(cfg.Bootstrap.Users)) > 0 {
+			userSpecs = 1
+		}
+		if len(bytes.TrimSpace(cfg.Bootstrap.Bots)) > 0 {
+			botSpecs = 1
+		}
+	}
+	return fmt.Sprintf("%d env var(s), %d integration block(s), %d bootstrap.users group(s), %d bootstrap.bots group(s)",
+		len(cfg.Env), len(cfg.Integrations), userSpecs, botSpecs)
 }
 
 func isPathTooLongError(err error) bool {
@@ -1071,6 +1123,10 @@ func applyOpenChatConfigBootstrap(args []string) error {
 		runtimecfg.SetConfigSource(trimmedSource)
 	}
 	runtimecfg.SetOpenChatBootstrap(toOpenChatBootstrapRuntime(cfg))
+	// ci#1259: report what the document declared without echoing it. The
+	// document carries bootstrap passwords, so only its source descriptor and
+	// counts may reach the log.
+	logging.Infof("Applied open-chat config from %s: %s", source, configDocumentSummary(cfg))
 
 	return nil
 }
