@@ -150,3 +150,16 @@ func TestStatsCountReadsAgainstBlocks(t *testing.T) {
 		t.Fatalf("unexpected stats: %+v", stats)
 	}
 }
+
+// ci#1502 / ci#479: a clean tree says nothing about untracked task input, so
+// every block carries the explicit "clean does not mean done" note. Without it
+// the coder sandbox hard-refactor run inspected the fixture, found no tracked
+// changes and ended the turn asking whether to proceed instead of editing.
+func TestBuildBlockWarnsCleanTreeIsNotDone(t *testing.T) {
+	for _, dirty := range []bool{false, true} {
+		block := BuildBlock(testSnapshot("dev", "abc1234", dirty), 0)
+		if !strings.Contains(block.Text, gitStateNote) {
+			t.Fatalf("block (dirty=%v) missing the untracked-files note:\n%s", dirty, block.Text)
+		}
+	}
+}
