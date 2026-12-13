@@ -153,7 +153,7 @@ function DefaultFooter({ navigateTo }: { navigateTo: (to: string) => void }) {
                 asChild
             >
                 <a
-                    href="https://github.com/msgmate-io/open-chat-go"
+                    href="https://git.msgmate.io/open-chat/open-chat-go"
                     target="_blank"
                     rel="noopener noreferrer"
                 >

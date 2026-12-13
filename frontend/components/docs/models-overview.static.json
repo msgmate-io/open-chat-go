@@ -3,7 +3,7 @@
     {
       "name": "access_tokens",
       "description": "AccessToken stores hashed API credentials for user API access.",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/access_token.go#L6",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/access_token.go#L6",
       "fields": [
         {
           "name": "UUID",
@@ -114,7 +114,7 @@
     {
       "name": "chat_settings",
       "description": "ChatSettings stores per-chat settings owned by the backend for server-side\nbehavior/state, separate from shared user-visible chat config. It is scoped\nto a chat and currently not exposed directly through chat APIs.",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/chat.go#L51",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/chat.go#L51",
       "fields": [
         {
           "name": "UUID",
@@ -184,7 +184,7 @@
     },
     {
       "name": "chats",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/chat.go#L35",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/chat.go#L35",
       "fields": [
         {
           "name": "UUID",
@@ -302,7 +302,7 @@
     },
     {
       "name": "contacts",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/user.go#L29",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/user.go#L29",
       "fields": [
         {
           "name": "UUID",
@@ -389,7 +389,7 @@
     {
       "name": "file_accesses",
       "description": "Join table for additional metadata (optional)",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/files.go#L22",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/files.go#L22",
       "fields": [
         {
           "name": "UserID",
@@ -427,7 +427,7 @@
     },
     {
       "name": "messages",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/chat.go#L8",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/chat.go#L8",
       "fields": [
         {
           "name": "UUID",
@@ -578,7 +578,7 @@
     {
       "name": "model_configs",
       "description": "ModelConfig stores a default LLM model definition that can be assigned to bot profiles.",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/model_config.go#L19",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/model_config.go#L19",
       "fields": [
         {
           "name": "UUID",
@@ -673,7 +673,7 @@
     {
       "name": "permissions",
       "description": "Permission grants a capability to a specific user.",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/permission.go#L19",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/permission.go#L19",
       "fields": [
         {
           "name": "UUID",
@@ -743,7 +743,7 @@
     },
     {
       "name": "public_profiles",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/user.go#L22",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/user.go#L22",
       "fields": [
         {
           "name": "UUID",
@@ -813,7 +813,7 @@
     },
     {
       "name": "sessions",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/session.go#L8",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/session.go#L8",
       "fields": [
         {
           "name": "ID",
@@ -892,7 +892,7 @@
     {
       "name": "shared_chat_configs",
       "description": "SharedChatConfig stores the shared LLM/tool configuration for a chat.\nIt is created from the `shared_config` payload when a chat is created and is\nloaded for both chat participants when listing/opening chats and when tools run.",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/chat.go#L28",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/chat.go#L28",
       "fields": [
         {
           "name": "UUID",
@@ -963,7 +963,7 @@
     {
       "name": "shared_chat_instances",
       "description": "SharedChatInstance links a private chat to a public share UUID owned by a user.\nIt powers publish/unpublish chat sharing and public read-only shared interaction views.",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/chat.go#L60",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/chat.go#L60",
       "fields": [
         {
           "name": "UUID",
@@ -1050,7 +1050,7 @@
     {
       "name": "task_results",
       "description": "@doc:open-chat-task-results-model\nTaskResult stores persisted async task execution outcomes for admin inspection.\nUnlike Redis queue state, these records are durable in the application DB and\ncan be queried through regular admin table APIs for auditing and debugging.",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/task_result.go#L7",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/task_result.go#L7",
       "fields": [
         {
           "name": "UUID",
@@ -1176,7 +1176,7 @@
     },
     {
       "name": "two_factor_recovery_codes",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/twofactor.go#L7",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/twofactor.go#L7",
       "fields": [
         {
           "name": "UUID",
@@ -1254,7 +1254,7 @@
     },
     {
       "name": "uploaded_files",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/files.go#L8",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/files.go#L8",
       "fields": [
         {
           "name": "UUID",
@@ -1372,7 +1372,7 @@
     },
     {
       "name": "users",
-      "source_url": "https://github.com/msgmate-io/open-chat-go/blob/main/backend/database/user.go#L10",
+      "source_url": "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/database/user.go#L10",
       "fields": [
         {
           "name": "UUID",

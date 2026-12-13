@@ -11,7 +11,7 @@ type SignalExample = {
 const SIGNAL_EXAMPLES: SignalExample[] = [
   {
     type: "start_partial_message",
-    source_url: "https://github.com/msgmate-io/open-chat-go/blob/main/backend/api/websocket/messages.go#L83",
+    source_url: "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/api/websocket/messages.go#L83",
     note: "Marks the beginning of assistant streaming for a chat.",
     payload: {
       type: "start_partial_message",
@@ -23,7 +23,7 @@ const SIGNAL_EXAMPLES: SignalExample[] = [
   },
   {
     type: "new_partial_message",
-    source_url: "https://github.com/msgmate-io/open-chat-go/blob/main/backend/api/websocket/messages.go#L115",
+    source_url: "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/api/websocket/messages.go#L115",
     note: "Streams partial text/thoughts/tool-calls while the assistant is still generating.",
     payload: {
       type: "new_partial_message",
@@ -41,7 +41,7 @@ const SIGNAL_EXAMPLES: SignalExample[] = [
   },
   {
     type: "end_partial_message",
-    source_url: "https://github.com/msgmate-io/open-chat-go/blob/main/backend/api/websocket/messages.go#L99",
+    source_url: "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/api/websocket/messages.go#L99",
     note: "Signals the end of the partial streaming phase.",
     payload: {
       type: "end_partial_message",
@@ -53,7 +53,7 @@ const SIGNAL_EXAMPLES: SignalExample[] = [
   },
   {
     type: "new_message",
-    source_url: "https://github.com/msgmate-io/open-chat-go/blob/main/backend/api/websocket/messages.go#L141",
+    source_url: "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/api/websocket/messages.go#L141",
     note: "Emits the finalized persisted message payload.",
     payload: {
       type: "new_message",
@@ -77,7 +77,7 @@ const SIGNAL_EXAMPLES: SignalExample[] = [
   },
   {
     type: "interrupt_signal",
-    source_url: "https://github.com/msgmate-io/open-chat-go/blob/main/backend/api/websocket/messages.go#L167",
+    source_url: "https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/api/websocket/messages.go#L167",
     note: "Sent when a user interrupts generation (`/api/v1/chats/{chat_uuid}/signals/interrupt`).",
     payload: {
       type: "interrupt_signal",
@@ -116,11 +116,11 @@ export function MessageSignalsReference() {
           <CardDescription>
             Signal builders are in
             {" "}
-            <a className="underline" href="https://github.com/msgmate-io/open-chat-go/blob/main/backend/api/websocket/messages.go" target="_blank" rel="noreferrer">backend/api/websocket/messages.go</a>
+            <a className="underline" href="https://git.msgmate.io/open-chat/open-chat-go/blob/main/backend/api/websocket/messages.go" target="_blank" rel="noreferrer">backend/api/websocket/messages.go</a>
             {" "}
             and the primary consumer is
             {" "}
-            <a className="underline" href="https://github.com/msgmate-io/open-chat-go/blob/main/frontend/components/WebsocketHandler.tsx" target="_blank" rel="noreferrer">frontend/components/WebsocketHandler.tsx</a>
+            <a className="underline" href="https://git.msgmate.io/open-chat/open-chat-go/blob/main/frontend/components/WebsocketHandler.tsx" target="_blank" rel="noreferrer">frontend/components/WebsocketHandler.tsx</a>
             .
           </CardDescription>
         </CardHeader>

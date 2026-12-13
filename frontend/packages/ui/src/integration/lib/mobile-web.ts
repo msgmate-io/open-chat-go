@@ -16,7 +16,7 @@ export const OPEN_IN_APP_SCHEME = "openchat://open";
 
 // Fallback target when the deep link is not handled by an installed client.
 export const OPEN_CHAT_MOBILE_RELEASE_URL =
-  "https://github.com/msgmate-io/open-chat-go-mobile/releases/latest";
+  "https://git.msgmate.io/msgmate-io/open-chat-go-mobile/releases/latest";
 
 // "public" pages are shareable/un-authenticated surfaces (integration pages and
 // interaction shares) where the button is always useful. "authenticated" pages
