@@ -19,6 +19,9 @@ export { ToolInitFields } from "./components/ToolInitFields";
 export { PullToRefresh, type PullToRefreshProps } from "./components/PullToRefresh";
 
 export { IntegrationOverviewView } from "./components/chat/IntegrationOverviewView";
+// GFM-aware markdown renderer shared by the integration overview README and
+// integration-owned docs pages (`remark-gfm` tables, task lists, autolinks).
+export { IntegrationMarkdown } from "./components/IntegrationMarkdown";
 export { AdminAccessGate } from "./components/admin/AdminAccessGate";
 export { ModelsCatalogView } from "./components/models/ModelsCatalogView";
 

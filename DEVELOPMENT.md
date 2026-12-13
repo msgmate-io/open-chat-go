@@ -365,6 +365,30 @@ python3 -m venv .venv
 - Local integration development:
   `.venv/bin/openchat-integrations dev --integration git --path ../my-fork`, or
   set `OPENCHAT_INTEGRATION_<ID>_PATH=/path/to/checkout`.
+- A development workspace includes **every** private integration, materialized by
+  one idempotent step:
+
+  ```bash
+  development/scripts/setup_workspace.sh            # integration profile `full`
+  ```
+
+  It updates `development/ci` from the private CI repository (shallow, with
+  `OPEN_CHAT_FORGEJO_POST_TOKEN` — a missing credential is a hard error, never a
+  silent skip), keeps `build_tools.sh setup --profile full-ci`, then runs
+  `sync --profile full --frozen` so every integration in the private lock
+  (`openchat/integrations.private.lock.json`) is checked out at its pinned commit
+  under `clients/integrations/`, and `resolve --profile full` so
+  `go build ./...` resolves the whole workspace. It prints one
+  `present <name> <sha>` / `missing <name>` / `wrong-sha ...` line per locked
+  integration and exits non-zero if any is absent or at another commit. Every
+  path it writes is gitignored, so re-running it is a no-op and no tracked file
+  changes.
+
+  The ci deployment runs the same step before the agent's first turn through the
+  bot's `coder_sandbox_setup_commands` (the native-coder per-chat sandbox) and
+  the `open-chat-go-dev` git workspace's `setup_commands`. An agent that finds
+  `clients/integrations/` empty must run the script; it must not re-implement a
+  private integration in `backend/` (see `AGENTS.md`).
 - The generated Go workspace lives at `backend/go.work` (gitignored). All
   modules resolve through it; `backend/go.mod` does not hardcode integrations.
 - A private integration module must also resolve **outside** that workspace (its
@@ -517,6 +541,37 @@ contract and the generic integrations overview page.
    build and export the pages with `openchat-integrations export`.
 5. Embed `frontend_assets` in the integration Go code and register the pages in
    `integrationinterface.Definition.FrontendPages`.
+
+### Serving a landing page at the site root
+
+The site root (`/`) is the app entry. A deployment can instead serve the
+**active product landing page** there, and it is server-rendered: anonymous
+`GET /` gets the active landing variant's prerendered markup in the response
+body, with the URL staying `/` (no 30x, no client-side `navigate()`).
+
+The seam is deliberately generic - core names the setting and the *route
+contract*, never the integration:
+
+- `OCI_PRODUCT_LANDING_PAGES_SERVE_AT_ROOT` (default **false**) is the toggle.
+  It is declared by the private `product_landing_pages` integration as a
+  `RuntimeEnvVar` (alias `integrations.product_landing_pages.serve_at_root`).
+- An integration opts into supplying the document by contributing the public
+  `ServerExtension` route `GET /public/landing-root`, which returns the active
+  variant's prerendered `text/html`. When the toggle is on and
+  `backend/server` resolves the request as anonymous (the same session rule
+  `FrontendAuthMiddleware` uses to mark a visitor anonymous), `/` dispatches to
+  that route in place. A signed-in visitor, a build without the route, or a
+  request whose session cannot be resolved keeps the app entry.
+- `/home` renders the same app-entry component as `/`, so every landing page
+  can link an app entry even when `/` is the landing. `/home` is in
+  `server.PublicRoutes`.
+
+The document for `/` is prerendered at build time (one literal Vike page per
+landing variant, e.g. `frontend/pages/landing/modern/overview`) and exported
+into the integration's embedded assets; the *selection* is what happens per
+request. A pre-rendered document rather than a Node SSR server is deliberate:
+production serves the built frontend from the Go binary, so there is no Node
+process to render per request.
 
 ### Hot reload
 

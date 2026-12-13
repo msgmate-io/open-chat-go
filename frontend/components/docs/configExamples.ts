@@ -5,6 +5,14 @@
  * JSON. Keeping the data (not the rendered text) in one place means the two
  * views can never drift apart, and the same objects can be copied into the
  * sandbox config-simulation tests.
+ *
+ * Every entry is a **complete** document: it satisfies the schema on its own
+ * (`env` / `integrations` / `bootstrap` / `anchors` / `providers`) and boots a
+ * usable deployment for its use case. Structured values (`integrations.*`,
+ * `bootstrap.mcp.servers`, ...) are real nested YAML/JSON lists and maps - the
+ * loader JSON-encodes them for the integration's runtime env var
+ * (`stringifyConfigValue` in backend/main.go), so there is never a reason to
+ * embed a JSON string inside YAML.
  */
 export type ConfigExample = {
   id: string
@@ -15,44 +23,79 @@ export type ConfigExample = {
   outcome?: string[]
 }
 
-const providerOnly: ConfigExample = {
-  id: "provider-env",
-  title: "1 · Environment first: the LLM provider",
+const providerEnv = {
+  OPENROUTER_API_KEY: "sk-or-v1-...",
+}
+
+const adminUser = {
+  username: "admin",
+  email: "admin@example.com",
+  is_admin: true,
+  password: "change-me-before-you-deploy1!",
+}
+
+const minimal: ConfigExample = {
+  id: "minimal",
+  title: "Minimal deployment",
   summary:
-    "The provider credential is an environment variable, not part of the artifact. Everything the server reads from the environment can be supplied by the deployment.",
+    "The smallest complete document: SQLite, one admin, the OpenRouter credential and one bot wired to a model. This is the document rendered first on the guide page.",
   value: {
     env: {
-      OPENROUTER_API_KEY: "sk-or-v1-...",
-      DB_BACKEND: "postgres",
-      DB_HOST: "postgres",
-      DB_PORT: "5432",
-      DB_USER: "openchat",
-      DB_PASSWORD: "...",
-      DB_NAME: "openchat",
+      ...providerEnv,
+      DB_BACKEND: "sqlite",
+      DB_PATH: "/data/open-chat.db",
+      HOST: "0.0.0.0",
+      PORT: "1984",
+    },
+    bootstrap: {
+      users: [adminUser],
+      bots: [
+        {
+          primary_owner: "admin",
+          overwrite_if_exists: true,
+          bot: {
+            username: "assistant",
+            name: "Assistant",
+            email: "assistant@example.com",
+            password: "generated-by-the-platform1!",
+          },
+          default_shared_config: {
+            backend: "openrouter",
+            model: "deepseek/deepseek-v4.1-flash-1017",
+            endpoint: "https://openrouter.ai/api/v1",
+            system_prompt: "You are a concise, helpful assistant.",
+          },
+        },
+      ],
     },
   },
   outcome: [
-    "`OPENROUTER_API_KEY` becomes the runtime credential every `openrouter` bot uses.",
-    "`DB_*` selects the database; the server fails at boot when they do not resolve.",
+    "`admin` is seeded idempotently and can sign in at `/login`.",
+    "`assistant` appears in the admin's bot list and every new chat inherits the OpenRouter backend.",
   ],
 }
 
 const defaultUser: ConfigExample = {
   id: "default-user",
-  title: "2 · A default user",
+  title: "Users and service accounts",
   summary:
-    "`bootstrap.users` is idempotent: on every start the server ensures each listed account exists, keeps the password in sync and applies the admin flag. Existing password hashes are not replaced unless `overwrite_if_exists` is set.",
+    "`bootstrap.users` is idempotent: on every start the server ensures each listed account exists, reconciles its attributes and preserves an existing password hash unless the entry explicitly replaces it. `is_automated` marks a human-created service identity that cannot sign in interactively.",
   value: {
+    env: {
+      ...providerEnv,
+      DB_BACKEND: "postgres",
+      DB_HOST: "postgres",
+      DB_PORT: "5432",
+      DB_USER: "openchat",
+      DB_PASSWORD: "openchat",
+      DB_NAME: "openchat",
+    },
     bootstrap: {
       users: [
+        adminUser,
         {
-          username: "admin",
-          email: "admin@example.com",
-          is_admin: true,
-          password: "change-me-before-you-deploy1!",
-        },
-        {
-          username: "assistant",
+          username: "deploy-service",
+          email: "deploy-service@example.com",
           is_automated: true,
           password: "generated-by-the-platform1!",
         },
@@ -60,19 +103,25 @@ const defaultUser: ConfigExample = {
     },
   },
   outcome: [
-    "`admin` can sign in at `/login` and reaches the admin surfaces.",
-    "`assistant` is marked automated, so it can own bots without a human identity.",
+    "`admin` can sign in and reaches the admin surfaces.",
+    "`deploy-service` is marked automated, so it can own bots without a human identity.",
+    "Re-running the same document is safe: attributes reconcile, the stored password hash is kept.",
   ],
 }
 
-const defaultBot: ConfigExample = {
-  id: "default-bot",
-  title: "3 · A bot pre-configured for that backend",
+const botBackend: ConfigExample = {
+  id: "bot-backend",
+  title: "Bot preconfigured for a backend",
   summary:
-    "A bot is a user plus a shared configuration: `primary_owner` ties it to a human account, `bot` is the account itself and `default_shared_config` is the backend every chat started with the bot inherits.",
+    "A bot is a user plus a shared configuration. `primary_owner` ties it to a human account, `bot` is the account itself, and `default_shared_config` is the backend every chat started with the bot inherits.",
   value: {
+    env: {
+      ...providerEnv,
+      DB_BACKEND: "sqlite",
+      DB_PATH: "/data/open-chat.db",
+    },
     bootstrap: {
-      users: [{ username: "admin", email: "admin@example.com", is_admin: true, password: "..." }],
+      users: [adminUser],
       bots: [
         {
           primary_owner: "admin",
@@ -87,7 +136,8 @@ const defaultBot: ConfigExample = {
             backend: "openrouter",
             model: "deepseek/deepseek-v4.1-flash-1017",
             endpoint: "https://openrouter.ai/api/v1",
-            system_prompt: "You are the first-line support assistant. Be concise and cite the docs.",
+            system_prompt:
+              "You are the first-line support assistant. Be concise and cite the docs.",
             tools: ["web_search"],
           },
         },
@@ -96,92 +146,24 @@ const defaultBot: ConfigExample = {
   },
   outcome: [
     "The bot appears in the owner's bot list as `support-bot`.",
-    "Every new chat with it starts with the `openrouter` / `deepseek/deepseek-v4.1-flash-1017` config and the given system prompt.",
-    "`overwrite_if_exists: true` makes the config authoritative on restart; omit it to let admins edit the bot in the UI without the boot overwriting them.",
+    "Every new chat starts with the `openrouter` / `deepseek/deepseek-v4.1-flash-1017` config and the given system prompt.",
+    "`overwrite_if_exists: true` makes the document authoritative on restart; omit it to let admins edit the bot in the UI without the boot overwriting them.",
   ],
 }
 
 const anchorsAndFiles: ConfigExample = {
   id: "anchors-and-files",
-  title: "4 · Anchors and file references",
+  title: "Anchors and file references",
   summary:
-    "`anchors` keeps long or secret values in one place; `$anchors.<name>` (whole value or embedded) substitutes them. `$file.<path>` reads a text file next to the config, so long prompts and kubeconfigs stay reviewable files instead of inlined strings.",
-  value: {
-    anchors: {
-      "openrouter-key": "sk-or-v1-...",
-      "support-prompt": "$file.prompts/support-system-prompt.md",
-      "kubeconfig": "$file.kubeconfigs/ci.yaml",
-    },
-    bootstrap: {
-      bots: [
-        {
-          primary_owner: "admin",
-          bot: { username: "support-bot", password: "..." },
-          default_shared_config: {
-            backend: "openrouter",
-            model: "deepseek/deepseek-v4.1-flash-1017",
-            system_prompt: "$anchors.support-prompt",
-          },
-        },
-      ],
-    },
-    integrations: {
-      kubernetes: { kubeconfig: "$anchors.kubeconfig" },
-    },
-  },
-  outcome: [
-    "Both `$anchors` and `$file` are resolved before the document is validated.",
-    "A missing anchor, an unreadable file, a path escaping the config directory or a cycle fails the boot with the offending name — never a literal marker in the runtime.",
-  ],
-}
-
-const integrationSettings: ConfigExample = {
-  id: "integration-settings",
-  title: "5 · Integration settings (public integrations)",
-  summary:
-    "`integrations.<name>.<key>` maps to an environment variable the integration declares. `mcp` declares `bootstrap_servers` (alias of `OCI_MCP_BOOTSTRAP_SERVERS`) and `bootstrap_default_owners`; an unknown key or unknown integration is rejected at boot.",
-  value: {
-    integrations: {
-      mcp: {
-        bootstrap_servers: '[{"name":"files","transport":"stdio","command":["mcp-files"]}]',
-        bootstrap_default_owners: "admin",
-      },
-    },
-  },
-  outcome: [
-    "The MCP integration boots with those servers registered for `admin`.",
-    "The same values are visible as `OCI_MCP_BOOTSTRAP_SERVERS` / `OCI_MCP_BOOTSTRAP_DEFAULT_OWNERS` in the effective environment.",
-  ],
-}
-
-const completeConfig: ConfigExample = {
-  id: "complete",
-  title: "6 · The complete document",
-  summary:
-    "A deployable config for a single-node deployment: provider credential, database, one admin, one bot wired to the provider, anchor-managed secrets and a public integration setting.",
+    "`anchors` keeps long or secret values in one place; `$anchors.<name>` substitutes them as a whole value or embedded in a larger string. `$file.<path>` reads a text file next to the config, so prompts and kubeconfigs stay reviewable files instead of inlined strings.",
   value: {
     env: {
-      OPENROUTER_API_KEY: "sk-or-v1-...",
+      OPENROUTER_API_KEY: "$anchors.openrouter-key",
       DB_BACKEND: "sqlite",
       DB_PATH: "/data/open-chat.db",
-      HOST: "0.0.0.0",
-      PORT: "1984",
-    },
-    anchors: {
-      "support-prompt": "$file.prompts/support-system-prompt.md",
-    },
-    integrations: {
-      mcp: { bootstrap_default_owners: "admin" },
     },
     bootstrap: {
-      users: [
-        {
-          username: "admin",
-          email: "admin@example.com",
-          is_admin: true,
-          password: "change-me-before-you-deploy1!",
-        },
-      ],
+      users: [adminUser],
       bots: [
         {
           primary_owner: "admin",
@@ -195,26 +177,137 @@ const completeConfig: ConfigExample = {
           default_shared_config: {
             backend: "openrouter",
             model: "deepseek/deepseek-v4.1-flash-1017",
-            endpoint: "https://openrouter.ai/api/v1",
             system_prompt: "$anchors.support-prompt",
-            tools: ["web_search"],
+          },
+        },
+      ],
+    },
+    anchors: {
+      "openrouter-key": "sk-or-v1-...",
+      "support-prompt": "$file.prompts/support-system-prompt.md",
+    },
+  },
+  outcome: [
+    "`$anchors` and `$file` are resolved before the document is validated.",
+    "A missing anchor, an unreadable file, a path escaping the config directory or a reference cycle fails the boot with the offending name.",
+    "The provider credential lives once in `anchors` and feeds `env` and every bot.",
+  ],
+}
+
+const integrationSettings: ConfigExample = {
+  id: "integration-settings",
+  title: "Integration settings (MCP)",
+  summary:
+    "`integrations.<name>.<key>` maps to a runtime variable the integration declares. `mcp` declares `bootstrap_servers` (alias of `OCI_MCP_BOOTSTRAP_SERVERS`) plus `bootstrap_default_owners`; structured values are written as real YAML lists and the loader JSON-encodes them for the env var.",
+  value: {
+    env: {
+      ...providerEnv,
+      DB_BACKEND: "sqlite",
+      DB_PATH: "/data/open-chat.db",
+    },
+    integrations: {
+      mcp: {
+        bootstrap_servers: [
+          {
+            name: "files",
+            transport: "stdio",
+            command: ["mcp-files"],
+          },
+        ],
+        bootstrap_default_owners: "admin",
+      },
+    },
+    bootstrap: {
+      users: [adminUser],
+      bots: [
+        {
+          primary_owner: "admin",
+          overwrite_if_exists: true,
+          bot: {
+            username: "assistant",
+            name: "Assistant",
+            email: "assistant@example.com",
+            password: "generated-by-the-platform1!",
+          },
+          default_shared_config: {
+            backend: "openrouter",
+            model: "deepseek/deepseek-v4.1-flash-1017",
           },
         },
       ],
     },
   },
   outcome: [
-    "One artifact describes the whole deployment; secrets live behind anchors, long text behind `$file`.",
-    "Boot seeds the admin and the bot idempotently, then starts serving with the same values every time.",
+    "The MCP integration boots with the `files` server registered for `admin`.",
+    "The value is exported as `OCI_MCP_BOOTSTRAP_SERVERS` as a JSON document built from the nested list, not from a hand-written string.",
+    "An unknown integration, an unknown key or a key that maps to no declared variable is rejected at boot.",
+  ],
+}
+
+const mcpServers: ConfigExample = {
+  id: "mcp-servers",
+  title: "MCP servers via bootstrap",
+  summary:
+    "Bootstrap data (servers, keys, repositories) lives under `bootstrap`, not under `integrations`. `bootstrap.mcp.owners` grants access and `bootstrap.mcp.servers` registers servers; anchors keep the OAuth client secrets out of the body of the document.",
+  value: {
+    env: {
+      ...providerEnv,
+      DB_BACKEND: "sqlite",
+      DB_PATH: "/data/open-chat.db",
+    },
+    bootstrap: {
+      users: [adminUser],
+      mcp: {
+        owners: ["admin"],
+        servers: [
+          {
+            name: "google-drive",
+            template: "google_workspace_drive",
+            config: {
+              auth: {
+                client_id: "$anchors.google_client_id",
+                client_secret: "$anchors.google_client_secret",
+                redirect_uri: "https://chat.example.com/callback",
+              },
+            },
+          },
+          {
+            name: "google-sheets",
+            template: "google_workspace_sheets",
+            config: {
+              auth: {
+                client_id: "$anchors.google_client_id",
+                client_secret: "$anchors.google_client_secret",
+                redirect_uri: "https://chat.example.com/callback",
+              },
+            },
+          },
+        ],
+      },
+    },
+    anchors: {
+      google_client_id: "123-abc.apps.googleusercontent.com",
+      google_client_secret: "GOCSPX-secret",
+    },
+  },
+  outcome: [
+    "Both servers are registered and granted to `admin` on every boot (idempotent).",
+    "The OAuth credentials are resolved from `anchors` before the document is validated.",
+    "This is the same shape the `bootstrap.mcp` schema test in `backend/open_chat_config_test.go` exercises.",
   ],
 }
 
 const customProvider: ConfigExample = {
   id: "custom-provider",
-  title: "Appendix · custom provider registration",
+  title: "Custom provider registration",
   summary:
-    "`providers` registers a backend id the bots can use. Only `api_key`, `api_key_env`, `api_host_env`, `host_env`, `base_url` and `requires_host` are accepted, and inline keys are redacted when the document is read back.",
+    "`providers` registers a backend id the bots can use. Only `api_key`, `api_key_env`, `api_host_env`, `host_env`, `base_url` and `requires_host` are accepted; inline keys are redacted when the document is read back.",
   value: {
+    env: {
+      OPENROUTER_API_KEY: "sk-or-v1-...",
+      DB_BACKEND: "sqlite",
+      DB_PATH: "/data/open-chat.db",
+    },
     providers: {
       "internal-gateway": {
         base_url: "https://gateway.internal/v1",
@@ -227,10 +320,17 @@ const customProvider: ConfigExample = {
       "gateway-key": "sk-internal-...",
     },
     bootstrap: {
+      users: [adminUser],
       bots: [
         {
           primary_owner: "admin",
-          bot: { username: "gateway-bot", password: "..." },
+          overwrite_if_exists: true,
+          bot: {
+            username: "gateway-bot",
+            name: "Gateway Bot",
+            email: "gateway-bot@example.com",
+            password: "generated-by-the-platform1!",
+          },
           default_shared_config: {
             backend: "internal-gateway",
             model: "internal/assistant",
@@ -248,12 +348,12 @@ const customProvider: ConfigExample = {
 }
 
 export const configExamples: Record<string, ConfigExample> = {
-  [providerOnly.id]: providerOnly,
+  [minimal.id]: minimal,
   [defaultUser.id]: defaultUser,
-  [defaultBot.id]: defaultBot,
+  [botBackend.id]: botBackend,
   [anchorsAndFiles.id]: anchorsAndFiles,
   [integrationSettings.id]: integrationSettings,
-  [completeConfig.id]: completeConfig,
+  [mcpServers.id]: mcpServers,
   [customProvider.id]: customProvider,
 }
 

@@ -150,6 +150,52 @@ func ServeFrontendRoute(route string, pathEnding string) func(http.ResponseWrite
 	}
 }
 
+// canonicalIntegrationOverviewRedirect decides whether an exact
+// `/integrations/<name>` request should be sent to the canonical trailing-slash
+// overview URL.
+//
+// Integration overviews are served by the `/integrations/{integration_name}`
+// frontend route, whose document lives at `/integrations/<name>/`. A request
+// without the trailing slash used to depend on incidental static-directory
+// handling, so it could 404 (or return a relative redirect) for an integration
+// that has no page directory of its own. An integration that registers a page
+// at the exact no-slash path (e.g. company_workspace) keeps that page: only a
+// path with no exact integration-owned route is redirected.
+func canonicalIntegrationOverviewRedirect(requestPath string, integrationFrontendRoutes map[string]struct{}) (string, bool) {
+	if !strings.HasPrefix(requestPath, "/integrations/") || strings.HasSuffix(requestPath, "/") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(requestPath, "/integrations/")
+	if rest == "" || strings.Contains(rest, "/") {
+		return "", false
+	}
+	if _, exact := integrationFrontendRoutes[requestPath]; exact {
+		return "", false
+	}
+	return requestPath + "/", true
+}
+
+// canonicalIntegrationOverviewHandler runs the canonical redirect *before* the
+// route's auth and file-server handler. The dynamic `/integrations/{name}`
+// route is registered on the mux, so a check only in the SPA fallback is never
+// reached: the auth middleware would redirect an anonymous text/html request to
+// /login, and the file server would answer `*/*` with its own relative
+// directory redirect. Wrapping the registered handler keeps one absolute 301
+// for every Accept.
+func canonicalIntegrationOverviewHandler(next http.Handler, integrationFrontendRoutes map[string]struct{}) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if canonicalPath, ok := canonicalIntegrationOverviewRedirect(r.URL.Path, integrationFrontendRoutes); ok {
+			target := canonicalPath
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // ci#1150: account creation is not a core page. The `/sign-up` route is
 // contributed as a frontend page by the account_management integration, so on a
 // server without that integration nothing registers it and the request used to
@@ -829,11 +875,31 @@ func BackendRouting(
 
 		for _, route := range routes {
 			logging.Debugf("Serving route: %s", route)
-			mux.Handle(route, commonMiddlewares(FrontendAuthMiddleware(http.HandlerFunc(ServeFrontendRoute(route, "/index.html")))))
+			handler := commonMiddlewares(FrontendAuthMiddleware(http.HandlerFunc(ServeFrontendRoute(route, "/index.html"))))
+			mux.Handle(route, canonicalIntegrationOverviewHandler(handler, integrationFrontendRoutes))
 		}
 		mux.Handle("/", commonMiddlewares(FrontendAuthMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/" {
+				// A deployment that opts into the product landing at the root
+				// gets the active landing's prerendered document here, for
+				// anonymous visitors only (signed-in visitors keep the app
+				// entry). The document comes from the generic public
+				// ServerExtension route an integration contributes; if no
+				// integration provides one, the app entry is served.
+				if _, ok := registeredPublicIntegrationRoutes[rootLandingDocumentRoute]; ok &&
+					shouldServeRootLanding(r, DB, true) {
+					serveRootLandingDocument(w, r, integrationRootAPIs)
+					return
+				}
 				ServeFrontendRoute("/", "index.html")(w, r)
+			} else if canonicalPath, ok := canonicalIntegrationOverviewRedirect(r.URL.Path, integrationFrontendRoutes); ok {
+				// ci#1450: keep one canonical URL per integration overview; the
+				// integrations list and the sidebar link to the trailing slash.
+				target := canonicalPath
+				if r.URL.RawQuery != "" {
+					target += "?" + r.URL.RawQuery
+				}
+				http.Redirect(w, r, target, http.StatusMovedPermanently)
 			} else if tryServeFrontendPageContext(routes, w, r) {
 				return
 			} else if serveSignUpLandingShell(integrationFrontendRoutes, w, r) {

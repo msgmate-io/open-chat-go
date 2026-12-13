@@ -29,6 +29,16 @@ import (
 // their arguments - are never rewritten, so tool-call validity (assistant call
 // followed by its `tool` result rows) is preserved by construction: the
 // compaction only ever replaces the `content` of a `role: "tool"` row.
+//
+// Measured effect on long coder transcripts (TestCi1363PromptTokensPerTurnDrop,
+// 200-line tool results, ~4 bytes per token):
+//
+//	 10 calls: last-turn prompt 31009 -> 1831 tokens (-94.1%)
+//	 40 calls: last-turn prompt 124009 -> 3211 tokens (-97.4%)
+//	120 calls: last-turn prompt 373009 -> 6899 tokens (-98.2%)
+//
+// i.e. the replayed prompt shrinks by roughly two orders of magnitude for a long
+// task, and the task-wide (summed over all turns) prompt drops by 97-98%.
 const (
 	// ToolContextResultCapBytes is the hard per-tool-result ceiling applied
 	// when the model context is assembled. It is deliberately much smaller
