@@ -150,6 +150,31 @@ func ServeFrontendRoute(route string, pathEnding string) func(http.ResponseWrite
 	}
 }
 
+// canonicalIntegrationOverviewRedirect decides whether an exact
+// `/integrations/<name>` request should be sent to the canonical trailing-slash
+// overview URL.
+//
+// Integration overviews are served by the `/integrations/{integration_name}`
+// frontend route, whose document lives at `/integrations/<name>/`. A request
+// without the trailing slash used to depend on incidental static-directory
+// handling, so it could 404 (or return a relative redirect) for an integration
+// that has no page directory of its own. An integration that registers a page
+// at the exact no-slash path (e.g. company_workspace) keeps that page: only a
+// path with no exact integration-owned route is redirected.
+func canonicalIntegrationOverviewRedirect(requestPath string, integrationFrontendRoutes map[string]struct{}) (string, bool) {
+	if !strings.HasPrefix(requestPath, "/integrations/") || strings.HasSuffix(requestPath, "/") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(requestPath, "/integrations/")
+	if rest == "" || strings.Contains(rest, "/") {
+		return "", false
+	}
+	if _, exact := integrationFrontendRoutes[requestPath]; exact {
+		return "", false
+	}
+	return requestPath + "/", true
+}
+
 // ci#1150: account creation is not a core page. The `/sign-up` route is
 // contributed as a frontend page by the account_management integration, so on a
 // server without that integration nothing registers it and the request used to
@@ -845,6 +870,14 @@ func BackendRouting(
 					return
 				}
 				ServeFrontendRoute("/", "index.html")(w, r)
+			} else if canonicalPath, ok := canonicalIntegrationOverviewRedirect(r.URL.Path, integrationFrontendRoutes); ok {
+				// ci#1450: keep one canonical URL per integration overview; the
+				// integrations list and the sidebar link to the trailing slash.
+				target := canonicalPath
+				if r.URL.RawQuery != "" {
+					target += "?" + r.URL.RawQuery
+				}
+				http.Redirect(w, r, target, http.StatusMovedPermanently)
 			} else if tryServeFrontendPageContext(routes, w, r) {
 				return
 			} else if serveSignUpLandingShell(integrationFrontendRoutes, w, r) {
