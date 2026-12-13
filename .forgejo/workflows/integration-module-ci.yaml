@@ -53,6 +53,10 @@ on:
       # ci#423: committed-baseline double-check (host-surface + dep-surface
       # re-validated hermetically through the same helper functions).
       - development/scripts/tests/test_committed_baselines.py
+      # ci#1476: the private sandbox interaction-recording preview grid helper
+      # (carrier resolution + marker-delimited comment rendering).
+      - development/scripts/recording_grid_preview.py
+      - development/scripts/tests/test_recording_grid_preview.py
       - development/scripts/tests/test_host_dep_boundary_ci.sh
       - integrations.host-surface.json
       - integrations.dep-surface.json
@@ -242,6 +246,15 @@ jobs:
       - name: committed-baseline double-check (no Go)
         run: |
           python3 development/scripts/tests/test_committed_baselines.py
+
+      # ci#1476: the private sandbox interaction-recording preview grid renders
+      # its marker-delimited comment and resolves the carrier to publish on
+      # (the automatic [Dev promotion] PR while one is open, otherwise the
+      # recording-preview tracker issue). Pinned hermetically: no token, no
+      # network, and every rendered link stays in the private CI repository.
+      - name: sandbox recording-grid preview self-test (no Go)
+        run: |
+          python3 development/scripts/tests/test_recording_grid_preview.py
 
       # ci#423 step 4: the PR gate itself. It is toolchain-free here (no GOWORK
       # in this job, so it validates the baseline and states that it only did
