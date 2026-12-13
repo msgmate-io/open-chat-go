@@ -82,6 +82,15 @@ export * from "./components/tooltip";
 export * from "./components/chat";
 export { ChatsInteractionsOverview } from "./components/docs/chats-interactions-overview";
 export { MessageModelReference } from "./components/docs/message-model-reference";
+export {
+  DocsHeadingAnchor,
+  docsHeadingUrl,
+  reactNodeText,
+  type DocsHeadingAnchorProps,
+} from "./components/docs/docs-heading-anchor";
+export { DocsPathIndicator, type DocsPathIndicatorProps } from "./components/docs/docs-path-indicator";
+export { useCopyFeedback } from "./hooks/use-copy-feedback";
+export { rehypeHeadingIds, slugifyHeading } from "./lib/heading-slug";
 
 // Integration-facing surface (integration-owned pages + chat extensions).
 export * from "./integration";
