@@ -11,6 +11,23 @@ export interface ScrollPinOptions {
     cancelFrame?: (handle: number) => void;
 }
 
+/**
+ * How close to the bottom a scroll container must be for a stream to keep
+ * following its newest line. A few pixels of slack avoid a fractional
+ * `scrollTop` (browser zoom / device pixel ratio) looking "scrolled up" and
+ * silently unpinning the view.
+ */
+export const SCROLL_PIN_THRESHOLD_PX = 24;
+
+/** True while a container is at (or close enough to) its newest line. */
+export function isNearScrollBottom(
+    element: ScrollableElement,
+    threshold = SCROLL_PIN_THRESHOLD_PX,
+): boolean {
+    const distanceFromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
+    return distanceFromBottom <= threshold;
+}
+
 function defaultRequestFrame(cb: () => void): number {
     if (typeof requestAnimationFrame === "function") {
         return requestAnimationFrame(() => cb());

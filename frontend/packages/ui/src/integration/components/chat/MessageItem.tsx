@@ -2,7 +2,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import logoUrl from "../../assets/logo.png?inline";
 import Prism from "prismjs";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/utils";
 import { chatDiagnostics, isDocumentHidden, RENDER_BREADCRUMB_THROTTLE_MS } from "./chat-diagnostics";
 import "prismjs/themes/prism-tomorrow.css";
@@ -38,6 +38,7 @@ import { ConfirmableActionWidget, type ConfirmableAction } from "./ConfirmableAc
 import { ChatUIMessageExtras } from "./ChatUIMessageExtras";
 import { ToolValueText } from "./ToolCallDetail";
 import { splitSettledAndLive } from "./partialLiveBuffer";
+import { createScrollPin, isNearScrollBottom } from "./scrollPin";
 import {
   formatToolDuration,
   isCompletedToolStatus,
@@ -561,43 +562,63 @@ function ToolCallCard({
 // that grows without a cap pushes the rest of the turn (the tool calls it
 // describes) out of view, and a plain `overflow-auto` leaves the active line
 // below the fold while it streams.
-function useStickToBottom(streaming: boolean) {
+//
+// The pin itself goes through the shared rAF-coalesced `createScrollPin`, so a
+// token stream produces at most one scroll write per frame instead of a
+// layout-flushing read+write per delta.
+function useStickToBottom(streaming: boolean, contentKey: number) {
   const ref = useRef<HTMLDivElement | null>(null);
   const stick = useRef(true);
+  const streamingRef = useRef(streaming);
+  streamingRef.current = streaming;
+  const pinRef = useRef<ReturnType<typeof createScrollPin> | null>(null);
+  if (pinRef.current === null) {
+    pinRef.current = createScrollPin({
+      getElement: () => ref.current,
+      shouldPin: () => streamingRef.current && stick.current,
+    });
+  }
 
-  useEffect(() => {
+  // A ref callback (not an effect-only ref) so re-expanding a collapsed thought
+  // area re-pins immediately; the scroll listener lives on the element itself
+  // and is reused across the re-mount.
+  const setRef = useCallback((node: HTMLDivElement | null) => {
+    ref.current = node;
+    if (!node) return;
+    stick.current = true;
+    if (streamingRef.current) {
+      pinRef.current?.schedule();
+    }
+  }, []);
+
+  const onScroll = useCallback(() => {
     const element = ref.current;
     if (!element) return;
-    const onScroll = () => {
-      const distanceFromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
-      stick.current = distanceFromBottom < 24;
-    };
-    element.addEventListener("scroll", onScroll, { passive: true });
-    return () => element.removeEventListener("scroll", onScroll);
+    // Follow the newest line only while the reader is still at the bottom;
+    // scrolling up stops the follow, returning to the bottom resumes it.
+    stick.current = isNearScrollBottom(element);
   }, []);
 
   useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
     if (!streaming) return;
-    if (!stick.current) return;
-    element.scrollTop = element.scrollHeight;
-  });
+    pinRef.current?.schedule();
+  }, [streaming, contentKey]);
 
-  return ref;
+  useEffect(() => () => pinRef.current?.cancel(), []);
+
+  return { ref: setRef, onScroll };
 }
 
-// TurnThoughtBlockView renders one reasoning block the agent produced, in place
-// in the ordered turn sequence (ci#569), so the user can follow what the agent
-// was thinking between its tool calls. A block that is still being produced keeps
-// a pulsing marker and stays scrolled to its newest line inside a capped panel.
+// TurnThoughtBlockView renders one reasoning block the agent produced (ci#569).
+// The block keeps its own "Thinking"/"Thought" marker and duration; the stream
+// container around it owns the cap and the pin, so an individual block never
+// makes the turn grow without bound.
 function TurnThoughtBlockView({ text, durationMs, streaming }: TurnThoughtBlock) {
   const duration = durationMs !== undefined ? formatToolDuration(durationMs) : "";
-  const thoughtRef = useStickToBottom(streaming);
   return (
     <div
       data-testid="turn-thought"
-      className="rounded-lg border border-dashed border-border/70 bg-muted/15 px-2.5 py-1.5"
+      className="rounded-md border border-border/50 bg-background/40 px-2 py-1"
     >
       <div className="mb-0.5 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
         <span
@@ -610,14 +631,82 @@ function TurnThoughtBlockView({ text, durationMs, streaming }: TurnThoughtBlock)
         <span>{streaming ? "Thinking" : "Thought"}</span>
         {duration ? <span className="normal-case tabular-nums tracking-normal">{duration}</span> : null}
       </div>
-      <div
-        ref={thoughtRef}
-        data-testid="turn-thought-body"
-        className="scrollbar-hidden max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs leading-5 text-muted-foreground"
-      >
+      <div className="whitespace-pre-wrap break-words text-xs leading-5 text-muted-foreground">
         {text}
       </div>
     </div>
+  );
+}
+
+// TurnThoughtStream stacks the turn's reasoning blocks in one independently
+// collapsible section, separate from the tool-call rows. The body is capped at
+// 12rem (max-h-48) and scrolls internally, pinned to its newest line while the
+// turn streams; the tool calls therefore stay visible outside it instead of
+// being squeezed above or below a growing reasoning wall.
+function TurnThoughtStream({
+  messageUUID,
+  blocks,
+  streaming,
+  defaultOpen,
+}: {
+  messageUUID: string;
+  blocks: TurnThoughtBlock[];
+  streaming: boolean;
+  defaultOpen: boolean;
+}) {
+  // Re-pin only when the thought text/count actually changes, never on an
+  // unrelated parent re-render.
+  const contentKey = useMemo(
+    () => blocks.reduce((total, block) => total + block.text.length, blocks.length),
+    [blocks],
+  );
+  const { ref, onScroll } = useStickToBottom(streaming, contentKey);
+
+  if (blocks.length === 0) {
+    return null;
+  }
+
+  return (
+    <Collapsible defaultOpen={defaultOpen} id={`turn-thoughts-${messageUUID}`}>
+      <div
+        data-testid="turn-thought-stream"
+        className="overflow-hidden rounded-lg border border-dashed border-border/70 bg-muted/15"
+      >
+        <CollapsibleTrigger
+          data-testid="turn-thought-toggle"
+          className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[10px] font-medium uppercase tracking-wide text-muted-foreground hover:bg-muted/20"
+          aria-label={streaming ? "Thinking, toggle reasoning" : "Thoughts, toggle reasoning"}
+        >
+          <span
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              streaming ? "animate-pulse bg-sky-500" : "bg-muted-foreground/40"
+            )}
+            aria-hidden="true"
+          />
+          <span>{streaming ? "Thinking" : "Thoughts"}</span>
+          <span className="normal-case tracking-normal">
+            {blocks.length} {blocks.length === 1 ? "thought" : "thoughts"}
+          </span>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="CollapsibleContent transition-all duration-300">
+          <div
+            ref={ref}
+            onScroll={onScroll}
+            data-testid="turn-thought-body"
+            role="log"
+            aria-live={streaming ? "polite" : "off"}
+            aria-relevant="additions text"
+            aria-label={streaming ? "Live thinking" : "Thinking"}
+            className="scrollbar-hidden max-h-48 space-y-1 overflow-y-auto border-t border-border/60 px-2 py-1.5"
+          >
+            {blocks.map((block, index) => (
+              <TurnThoughtBlockView key={`${messageUUID}-thought-${index}`} {...block} />
+            ))}
+          </div>
+        </CollapsibleContent>
+      </div>
+    </Collapsible>
   );
 }
 
@@ -691,10 +780,16 @@ function NoReasoningNote({ toolCallCount }: { toolCallCount: number }) {
   );
 }
 
-// TurnSequence renders an assistant turn as its ordered blocks: the reasoning
-// and narration the agent produced, the tool call it then dispatched, the next
-// block, and so on (ci#569). It replaces the separate "thoughts above, tool
-// calls below" layout for turns the backend reported a timeline for.
+// TurnSequence renders an assistant turn as its ordered blocks: the narration
+// the agent produced, the tool call it then dispatched, the next block, and so
+// on (ci#569). It replaces the separate "thoughts above, tool calls below"
+// layout for turns the backend reported a timeline for.
+//
+// The reasoning stream is *not* folded into the same capped scroll as the tool
+// calls: a new thought would then push the visible call/output out of the
+// panel (and collapsing the turn would hide both). It renders as its own
+// independently collapsible, capped section after the calls, so the calls stay
+// visible while the reasoning follows its newest line internally.
 function TurnSequence({
   messageUUID,
   thoughtBlocks,
@@ -725,58 +820,46 @@ function TurnSequence({
     [thoughtBlocks, toolCalls],
   );
 
-  // The reasoning ("thinking") blocks render *after* every tool call and
-  // narration block. The transcript auto-scrolls to the newest content, so a
-  // thought block that sits above the calls is pushed out of view as more calls
-  // stream in; keeping it at the bottom keeps it visible while the turn runs.
-  const orderedBlocks = useMemo<TurnBlock[]>(
-    () => [
-      ...blocks.filter((block) => block.kind !== "thought"),
-      ...blocks.filter((block) => block.kind === "thought"),
-    ],
+  // Thoughts render as a separate section; every other block (narration and
+  // tool calls) keeps its position in the ordered timeline.
+  const activityBlocks = useMemo<TurnBlock[]>(
+    () => blocks.filter((block) => block.kind !== "thought"),
     [blocks],
   );
-
-  // A long turn can produce dozens of reasoning and tool-call blocks. Left
-  // uncapped the sequence grows without bound, squeezes the rest of the
-  // transcript out of view and makes the live step impossible to follow. Cap
-  // the panel and keep it pinned to its newest line while the turn streams;
-  // a finished turn starts at the top so it reads as history.
-  const sequenceRef = useStickToBottom(!terminal);
+  const reasoningBlocks = useMemo<TurnThoughtBlock[]>(
+    () => blocks.filter((block): block is TurnThoughtBlock => block.kind === "thought"),
+    [blocks],
+  );
 
   if (blocks.length === 0) {
     return null;
   }
 
   return (
-    <Collapsible defaultOpen={defaultOpen} id={`turn-sequence-${messageUUID}`}>
-      <CollapsibleTrigger className="flex items-center gap-2 hover:opacity-80">{header}</CollapsibleTrigger>
-      <CollapsibleContent className="CollapsibleContent transition-all duration-300">
-        <div
-          ref={sequenceRef}
-          className="scrollbar-hidden max-h-[28rem] space-y-2 overflow-y-auto pr-1"
-          data-testid="turn-sequence"
-        >
-          {orderedBlocks.map((block, blockIndex) =>
-            block.kind === "tool_call" ? (
-              <ToolCallCard
-                key={`${messageUUID}-tool-call-${block.index}`}
-                messageUUID={messageUUID}
-                toolCall={block.call as MessageToolCall}
-                index={block.index}
-                terminal={terminal}
-              />
-            ) : block.kind === "text" ? (
-              showNarration ? (
-                <TurnNarrationBlockView key={`${messageUUID}-narration-${blockIndex}`} {...block} />
-              ) : null
-            ) : (
-              <TurnThoughtBlockView key={`${messageUUID}-thought-${blockIndex}`} {...block} />
-            ),
-          )}
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+    <div className="space-y-2" data-testid="turn-sequence">
+      <div className="flex items-center gap-2" data-testid="turn-sequence-header">
+        {header}
+      </div>
+      {activityBlocks.map((block, blockIndex) =>
+        block.kind === "tool_call" ? (
+          <ToolCallCard
+            key={`${messageUUID}-tool-call-${block.index}`}
+            messageUUID={messageUUID}
+            toolCall={block.call as MessageToolCall}
+            index={block.index}
+            terminal={terminal}
+          />
+        ) : showNarration ? (
+          <TurnNarrationBlockView key={`${messageUUID}-narration-${blockIndex}`} {...block} />
+        ) : null,
+      )}
+      <TurnThoughtStream
+        messageUUID={messageUUID}
+        blocks={reasoningBlocks}
+        streaming={!terminal}
+        defaultOpen={defaultOpen}
+      />
+    </div>
   );
 }
 
