@@ -171,3 +171,8 @@ styled-system-studio
 # Public marketing routes owned by the product_landing_pages integration (ci#1314).
 /pages/compare
 /pages/team
+# Landing-page preview shell and the integration settings page, also linked by
+# the manager (ci#1314 family; the root-static overview documents live under
+# /pages/landing/<variant>/overview).
+/pages/landing
+/pages/product_landing_pages
