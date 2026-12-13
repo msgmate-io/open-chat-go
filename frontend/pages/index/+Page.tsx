@@ -11,7 +11,10 @@ import { useCurrentUser } from "@open-chat-go/ui";
 // deliberately narrow:
 //
 //   * only a *hard* navigation to this URL is considered - a client-side
-//     navigation to "/" (e.g. clicking the logo) always renders the app entry,
+//     navigation to "/" (e.g. clicking the logo) always renders the app entry.
+//     A browser reload is a hard navigation too: operators testing the toggle
+//     reload "/" instead of typing the URL again, and excluding `reload` made
+//     an enabled redirect look broken,
 //   * only anonymous visitors are redirected - a signed-in user keeps the
 //     normal entry, and the login route itself is untouched,
 //   * the landing the visitor lands on is whatever variant is active, so the
@@ -25,7 +28,7 @@ const isHardNavigation = (): boolean => {
   }
   try {
     const [entry] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-    return entry?.type === "navigate";
+    return entry?.type === "navigate" || entry?.type === "reload";
   } catch {
     return false;
   }

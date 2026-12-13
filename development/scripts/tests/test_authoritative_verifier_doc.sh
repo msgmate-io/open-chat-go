@@ -78,6 +78,19 @@ expect_in "$section" 'no verdict' "the verifier section"
 # The stale reading of the decision: the public Go job as the verifier.
 expect_absent "$section" 'is the forge `run-pr-ci-go-tests` job' "the verifier section"
 
+# The forward-looking half of the same decision: ci#1223 is a contract, so the
+# section has to tell the author of the *next* private-module importer what to
+# do. Without it the section only explains the current state and the question
+# gets re-decided in a review thread.
+expect_in "$section" 'committing or vendoring' "the verifier section"
+expect_in "$section" 'forbidden' "the verifier section"
+expect_in "$section" 'keep the core-only PR profile loadable' "the verifier section"
+expect_in "$section" 'touched-but-unverified' "the verifier section"
+# Option 1 of the ticket stays rejected until a credential-free module source
+# exists: the section must not promise that a private import can be made to
+# compile in the public pipeline.
+expect_in "$section" 'not an achievable requirement' "the verifier section"
+
 # ---------------------------------------------------------------------------
 # 2. The public Go job is the core-only one, and it is not the verifier.
 # ---------------------------------------------------------------------------

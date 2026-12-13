@@ -39,6 +39,73 @@ jobs:
           # negotiation to get wrong.
           fetch-depth: 0
 
+      # ci#1228: the GitHub mirror is one-way and the `dev` push is a bare
+      # `--force`, so a GitHub-side `dev` that carried commits canonical Forgejo
+      # `dev` never had was silently erased (50 commits, 2026-12). This guard runs
+      # before the push and refuses to mirror `dev` in exactly that case. A GitHub
+      # `dev` that is merely behind, or already equal, still mirrors as before, so
+      # the normal fast-forward catch-up is unchanged.
+      #
+      # Fails safe: on divergence, and also when GitHub `dev` cannot be read at
+      # all, the job stops with an `::error::` annotation and GitHub `dev` is left
+      # untouched - the mirror never force-pushes blind.
+      - name: Guard dev against erasing GitHub-only commits (ci#1228)
+        env:
+          GH_TOKEN: ${{ secrets.GH_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          branch="${GITHUB_REF_NAME:-${GITHUB_REF#refs/heads/}}"
+          if [ "$branch" != "dev" ]; then
+            echo "Guard covers dev only (this run mirrors ${branch}); nothing to check."
+            exit 0
+          fi
+          remote="https://github.com/msgmate-io/open-chat-go.git"
+          canon="$(git rev-parse HEAD)"
+          echo "canonical dev (Forgejo) = ${canon}"
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::GH_BOT_TOKEN is empty; cannot read GitHub dev to check for drift. Refusing to force-push dev blind; GitHub dev was left untouched."
+            exit 1
+          fi
+          # GitHub's git endpoint needs basic auth; a bare `Authorization: token`
+          # header is accepted by the REST API but rejected for git.
+          auth="$(printf '%s' "x-access-token:${GH_TOKEN}" | base64 -w0)"
+          gh_git() { git -c "http.extraHeader=Authorization: basic ${auth}" "$@"; }
+          gh_ref=""
+          set +e
+          gh_ref="$(gh_git ls-remote --exit-code --heads "${remote}" dev 2>/dev/null)"
+          ls_rc=$?
+          set -e
+          if [ "${ls_rc}" -eq 2 ]; then
+            echo "GitHub has no dev ref yet; nothing to protect, mirroring as before."
+            exit 0
+          fi
+          if [ "${ls_rc}" -ne 0 ]; then
+            echo "::error::Could not read GitHub dev (git ls-remote exit ${ls_rc}); refusing to force-push dev blind. GitHub dev was left untouched."
+            exit 1
+          fi
+          if [ -z "${gh_ref}" ]; then
+            echo "GitHub has no dev ref yet; nothing to protect, mirroring as before."
+            exit 0
+          fi
+          if ! gh_git fetch --no-tags "${remote}" "+refs/heads/dev:refs/remotes/ci1228-github/dev"; then
+            echo "::error::Could not fetch GitHub dev; refusing to force-push dev blind. GitHub dev was left untouched."
+            exit 1
+          fi
+          gh_dev="$(git rev-parse refs/remotes/ci1228-github/dev)"
+          echo "GitHub dev = ${gh_dev}"
+          if [ "${gh_dev}" = "${canon}" ]; then
+            echo "GitHub dev already equals canonical dev; nothing to erase."
+            exit 0
+          fi
+          if git merge-base --is-ancestor "${gh_dev}" "${canon}"; then
+            echo "GitHub dev only lacks commits canonical dev already has; the force-push erases nothing."
+            exit 0
+          fi
+          ahead="$(git rev-list --count "${canon}..${gh_dev}")"
+          echo "::error::Refusing to mirror dev: ${ahead} commit(s) exist on GitHub dev but not on canonical Forgejo dev (${gh_dev} is not an ancestor of ${canon}). GitHub dev was left untouched; merge those commits into canonical dev first (ci#1228)."
+          git --no-pager log --format='  github-only: %h %s' "${canon}..${gh_dev}" || true
+          exit 1
+
       - name: Push the branch to GitHub
         env:
           GH_TOKEN: ${{ secrets.GH_BOT_TOKEN }}
