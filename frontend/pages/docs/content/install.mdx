@@ -50,13 +50,13 @@ Upgrades arrive through `apt upgrade`. `apt remove open-chat` keeps the
 database; `apt purge open-chat` removes `/var/lib/open-chat`.
 
 Maintainer documentation for building and signing packages lives in
-[`development/ci/packaging/README.md`](https://github.com/msgmate-io/open-chat-go-ci/blob/main/packaging/README.md).
+[`development/ci/packaging/README.md`](https://git.msgmate.io/msgmate-io/open-chat-go-ci/blob/main/packaging/README.md).
 
 ## Linux (portable AppImage)
 
 Every release also ships a portable `.AppImage` (x86_64, plus aarch64) that runs
 without installation on Ubuntu 22.04/24.04, Fedora and similar distributions.
-Download the matching asset from the [latest release](https://github.com/msgmate-io/open-chat-go/releases),
+Download the matching asset from the [latest release](https://git.msgmate.io/open-chat/open-chat-go/releases),
 then run it directly:
 
 ```bash
@@ -73,7 +73,7 @@ AppImage again while the server is up just reopens the UI instead of starting a
 second instance. Pass `--appimage-extract-and-run` on hosts without FUSE.
 
 Maintainer build and usage details for the AppImage live in
-[`development/ci/packaging/appimage`](https://github.com/msgmate-io/open-chat-go-ci/blob/main/packaging/appimage).
+[`development/ci/packaging/appimage`](https://git.msgmate.io/msgmate-io/open-chat-go-ci/blob/main/packaging/appimage).
 
 ## macOS (Homebrew)
 
@@ -87,7 +87,7 @@ open-chat status
 
 Data and logs live under `$(brew --prefix)/var/open-chat` and
 `$(brew --prefix)/var/log`. See the Homebrew
-[maintainer guide](https://github.com/msgmate-io/open-chat-go-ci/blob/main/homebrew/README.md)
+[maintainer guide](https://git.msgmate.io/msgmate-io/open-chat-go-ci/blob/main/homebrew/README.md)
 for details.
 
 ## Nix / NixOS
@@ -101,14 +101,14 @@ nix build .#open-chat
 ```
 
 The flake packages the official release binary. See the
-[Nix guide](https://github.com/msgmate-io/open-chat-go/blob/main/nix/README.md)
+[Nix guide](https://git.msgmate.io/open-chat/open-chat-go/blob/main/nix/README.md)
 for the NixOS module options.
 
 ## Windows
 
 winget is the recommended Windows channel (Scoop is a secondary, admin-free
 option). Until the package is listed, download the `windows-amd64` or
-`windows-arm64` asset from the [latest release](https://github.com/msgmate-io/open-chat-go/releases)
+`windows-arm64` asset from the [latest release](https://git.msgmate.io/open-chat/open-chat-go/releases)
 and register the native Windows service from an **elevated** PowerShell:
 
 ```powershell
@@ -130,7 +130,7 @@ Windows SCM. Because the service runs that copied binary, re-run
 `open-chat install --force` from an elevated shell after every
 `winget upgrade`/`scoop update` so the service picks up the new version.
 
-See the [Windows guide](https://github.com/msgmate-io/open-chat-go-ci/blob/main/windows/README.md)
+See the [Windows guide](https://git.msgmate.io/msgmate-io/open-chat-go-ci/blob/main/windows/README.md)
 for the full channel comparison and upgrade runbook.
 
 ## Docker
@@ -153,7 +153,7 @@ development frontend and Redis on `http://localhost:1984`.
 
 Every release attaches self-contained `linux`, `darwin` and `windows` binaries
 (for `amd64` and `arm64`) to the
-[GitHub Releases](https://github.com/msgmate-io/open-chat-go/releases) page.
+[GitHub Releases](https://git.msgmate.io/open-chat/open-chat-go/releases) page.
 Download the asset for your platform, make it executable and run it directly:
 
 ```bash

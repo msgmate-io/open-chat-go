@@ -167,7 +167,7 @@ export function WelcomePage() {
           </a>{" "}
           for early access, or browse the{" "}
           <a
-            href="https://github.com/msgmate-io/open-chat-go"
+            href="https://git.msgmate.io/open-chat/open-chat-go"
             target="_blank"
             rel="noopener noreferrer"
             className="text-primary underline-offset-4 hover:underline"
@@ -178,7 +178,7 @@ export function WelcomePage() {
         </Text>
         <div className="mt-4 flex flex-wrap gap-3">
           <Button variant="brand" asChild>
-            <a href="https://github.com/msgmate-io/open-chat-go" target="_blank" rel="noopener noreferrer">
+            <a href="https://git.msgmate.io/open-chat/open-chat-go" target="_blank" rel="noopener noreferrer">
               View on GitHub
             </a>
           </Button>
