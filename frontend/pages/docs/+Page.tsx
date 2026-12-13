@@ -160,6 +160,10 @@ export default function Page() {
             <header className="docs-article-header">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
+                  <div className="mb-2 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#36a9e0]">
+                    <span aria-hidden="true" className="h-1.5 w-6 rounded-full bg-gradient-to-r from-[#22c55e] to-[#36a9e0]" />
+                    Documentation
+                  </div>
                   <Text type={TextTypes.Heading4} tag="h1" className="docs-h1">
                     {activeDoc.title}
                   </Text>
