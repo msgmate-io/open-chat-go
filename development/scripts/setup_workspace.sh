@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# Provision a complete open-chat-go workspace, private integrations included.
+#
+# A coding sandbox that only clones the public repository must still see the
+# private integrations, because those are the *source of truth* for their
+# features (e.g. hive retrieval lives in the private `hive_mind` integration,
+# never in `backend/`). Without them an agent re-implements a private feature in
+# the public tree, which is exactly the defect this script prevents.
+#
+# The script is idempotent and never touches tracked files: every checkout it
+# materialises lives in a gitignored path (`development/ci`, `development/helm`,
+# `clients/integrations/`, `.integrations/`, `backend/go.work`).
+#
+# Steps:
+#   1. discover a Forgejo credential (hard error when none exists);
+#   2. initialise the pinned submodules (build tooling, client libraries);
+#   3. materialise/update `development/ci` from the private CI repository with a
+#      shallow checkout;
+#   4. build the pinned `openchat-integrations` CLI and run
+#      `setup --profile full-ci` (private CI tooling, Helm chart, merged private
+#      manifest fragment and its lockfile);
+#   5. `sync --profile full --frozen` so EVERY integration is checked out at the
+#      commit pinned in the public/private lockfiles;
+#   6. `resolve --profile full` so `backend/go.work`, the integration imports and
+#      the build tags match that profile (`go build ./...` then works);
+#   7. print `present <name> <sha>` / `missing <name>` / `wrong-sha ...` for every
+#      entry of the private lock and exit non-zero if anything is not pinned.
+#
+# Usage:
+#   development/scripts/setup_workspace.sh [--profile <integration-profile>]
+#                                          [--ci-ref <ref>]
+#
+# Environment:
+#   OPEN_CHAT_FORGEJO_POST_TOKEN / FORGEJO_TOKEN  Forgejo token (preferred)
+#   OPENCHAT_FORGEJO_TOKEN_FILE                   file holding the token
+#   $HOME/.config/openchat/git-token              token written by the coder
+#                                                 sandbox credential setup
+#   $HOME/.git-credentials                        git credential store fallback
+#
+# Exit codes: 0 provisioned and verified, 2 no credential, 1 provisioning or
+# verification failed.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+CI_REPO_URL="${OPENCHAT_CI_REPO_URL:-https://git.msgmate.io/msgmate-io/open-chat-go-ci}"
+CI_REF="main"
+PROFILE="${OPENCHAT_WORKSPACE_PROFILE:-full}"
+
+log() { printf '[workspace-setup] %s\n' "$*" >&2; }
+die() { printf '[workspace-setup] error: %s\n' "$1" >&2; exit "${2:-1}"; }
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --profile) PROFILE="${2:?--profile needs a value}"; shift 2 ;;
+    --ci-ref) CI_REF="${2:?--ci-ref needs a value}"; shift 2 ;;
+    -h|--help) sed -n '2,45p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown argument: $1" 2 ;;
+  esac
+done
+
+# --- 1. credential discovery -------------------------------------------------
+# The private repositories live on git.msgmate.io. A missing credential must be
+# a loud failure: a silently skipped private checkout is the bug this script
+# exists to fix.
+forgejo_token=""
+for var in OPEN_CHAT_FORGEJO_POST_TOKEN FORGEJO_TOKEN; do
+  value="${!var:-}"
+  if [ -n "$value" ]; then
+    forgejo_token="$value"
+    break
+  fi
+done
+if [ -z "$forgejo_token" ] && [ -n "${OPENCHAT_FORGEJO_TOKEN_FILE:-}" ] && [ -r "${OPENCHAT_FORGEJO_TOKEN_FILE}" ]; then
+  forgejo_token="$(tr -d '[:space:]' < "${OPENCHAT_FORGEJO_TOKEN_FILE}")"
+fi
+if [ -z "$forgejo_token" ] && [ -r "${HOME:-/root}/.config/openchat/git-token" ]; then
+  forgejo_token="$(tr -d '[:space:]' < "${HOME:-/root}/.config/openchat/git-token")"
+fi
+if [ -z "$forgejo_token" ] && [ -r "${HOME:-/root}/.git-credentials" ]; then
+  forgejo_token="$(sed -nE 's#^https://[^:/@]+:([^@]+)@git\.msgmate\.io/?$#\1#p' "${HOME:-/root}/.git-credentials" | head -n1)"
+fi
+if [ -z "$forgejo_token" ]; then
+  die "no Forgejo credential found: set OPEN_CHAT_FORGEJO_POST_TOKEN (or FORGEJO_TOKEN, OPENCHAT_FORGEJO_TOKEN_FILE, ~/.config/openchat/git-token, ~/.git-credentials) so the private integrations can be cloned" 2
+fi
+# The integration manager reads these env names itself; exporting the resolved
+# token keeps one credential source for every git subprocess it spawns.
+export OPEN_CHAT_FORGEJO_POST_TOKEN="$forgejo_token"
+
+# Inject the authenticated rewrite through git's GIT_CONFIG_* environment so no
+# ~/.gitconfig is written and no token is stored in a checkout. Entries append
+# to any the caller already exported.
+add_git_config() {
+  local index="${GIT_CONFIG_COUNT:-0}"
+  declare -gx "GIT_CONFIG_KEY_${index}=$1"
+  declare -gx "GIT_CONFIG_VALUE_${index}=$2"
+  export GIT_CONFIG_COUNT=$((index + 1))
+}
+add_git_config "url.https://oauth2:${forgejo_token}@git.msgmate.io/.insteadOf" "https://git.msgmate.io/"
+
+# --- 2. pinned submodules ----------------------------------------------------
+# `development/build-tools` and the client libraries are submodules; a plain
+# `git clone` of the public repository leaves them empty, and the build-tools
+# fallback would then install from the network instead of the pinned checkout.
+if [ -f "$REPO_ROOT/.gitmodules" ]; then
+  log "initialising pinned submodules"
+  git -C "$REPO_ROOT" submodule update --init --recursive >/dev/null
+fi
+
+# --- 3. private CI checkout --------------------------------------------------
+CI_DIR="$REPO_ROOT/development/ci"
+if [ -d "$CI_DIR/.git" ]; then
+  log "updating the private CI checkout ($CI_DIR @ $CI_REF)"
+  git -C "$CI_DIR" fetch --depth 1 origin "$CI_REF" >/dev/null
+  git -C "$CI_DIR" checkout -q -f FETCH_HEAD
+  # A previous `ci_fragment` (sparse) checkout only has openchat/; full-ci needs
+  # the complete CI tooling tree.
+  if [ "$(git -C "$CI_DIR" config --bool core.sparseCheckout 2>/dev/null || echo false)" = "true" ]; then
+    git -C "$CI_DIR" sparse-checkout disable
+  fi
+else
+  log "cloning the private CI checkout ($CI_REPO_URL @ $CI_REF)"
+  rm -rf "$CI_DIR"
+  mkdir -p "$(dirname "$CI_DIR")"
+  git clone --depth 1 --filter=blob:none --branch "$CI_REF" "$CI_REPO_URL" "$CI_DIR" >/dev/null
+fi
+[ -f "$CI_DIR/openchat/integrations.private.lock.json" ] \
+  || die "the private CI checkout has no openchat/integrations.private.lock.json (ref $CI_REF)"
+
+# --- 4. profile setup --------------------------------------------------------
+BUILD_TOOLS="$(bash "$REPO_ROOT/development/scripts/build_tools.sh")" \
+  || die "could not install the openchat-integrations build tools"
+BUILD_TOOLS_PY="$(dirname "$BUILD_TOOLS")/python"
+[ -x "$BUILD_TOOLS_PY" ] || BUILD_TOOLS_PY="python3"
+
+log "setup --profile full-ci (private CI tooling, Helm chart, private fragment)"
+"$BUILD_TOOLS" --repo-root "$REPO_ROOT" setup --profile full-ci
+
+# --- 5. integration checkouts at the pinned commits --------------------------
+# --no-setup: the profile setup above already materialised the repositories; a
+# second `setup` for this profile would re-apply the sparse fragment checkout
+# over the full ci checkout.
+log "sync --profile $PROFILE --frozen (every integration at its locked commit)"
+"$BUILD_TOOLS" --repo-root "$REPO_ROOT" sync --profile "$PROFILE" --frozen --no-setup
+
+# --- 6. Go workspace ---------------------------------------------------------
+log "resolve --profile $PROFILE (backend/go.work, imports, build tags)"
+"$BUILD_TOOLS" --repo-root "$REPO_ROOT" resolve --profile "$PROFILE" --no-setup
+
+# --- 7. verify the private lock ---------------------------------------------
+"$BUILD_TOOLS_PY" - "$REPO_ROOT" "$PROFILE" <<'PY'
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+repo_root = Path(sys.argv[1]).resolve()
+profile = sys.argv[2]
+sys.path.insert(0, str(repo_root / "development" / "build-tools"))
+
+from openchat_integrations.manifest import Manifest  # noqa: E402
+from openchat_integrations.setup import existing_private_lock  # noqa: E402
+
+manifest = Manifest.load(repo_root, apply_local_overlay=True)
+lock_path = existing_private_lock(repo_root)
+if lock_path is None:
+    print("missing private lockfile (openchat/integrations.private.lock.json)")
+    raise SystemExit(1)
+
+lock = json.loads(lock_path.read_text(encoding="utf-8"))
+lock_entries = lock.get("integrations") or {}
+if not lock_entries:
+    print(f"missing private lock entries in {lock_path}")
+    raise SystemExit(1)
+
+def head_sha(path: Path) -> str:
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    return out.stdout.strip()
+
+problems = 0
+present = 0
+for name in sorted(lock_entries):
+    entry = lock_entries[name] or {}
+    expected = str(entry.get("commit") or "").strip()
+    integ = manifest.integrations.get(name)
+    if integ is None:
+        print(f"missing {name} (not in the merged manifest for profile {profile})")
+        problems += 1
+        continue
+    path = manifest.path_for(integ)
+    if not (path / "go.mod").exists():
+        print(f"missing {name}")
+        problems += 1
+        continue
+    actual = head_sha(path)
+    if not actual:
+        print(f"missing {name} (no git checkout at {path.relative_to(repo_root)})")
+        problems += 1
+        continue
+    if expected and actual != expected:
+        print(f"wrong-sha {name} {actual} expected {expected}")
+        problems += 1
+        continue
+    print(f"present {name} {actual}")
+    present += 1
+
+print(f"[workspace-setup] verified {present}/{len(lock_entries)} private integrations "
+      f"at their pinned commits (lock {lock_path.relative_to(repo_root)})")
+raise SystemExit(1 if problems else 0)
+PY
+
+log "workspace ready (profile $PROFILE)"
