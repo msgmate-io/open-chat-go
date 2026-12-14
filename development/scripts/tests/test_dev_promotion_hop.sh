@@ -179,6 +179,14 @@ assert_contains "$open_block" '::error::' \
   "a missing merge target reports ::error:: instead of skipping"
 assert_contains "$open_block" 'exit 1' \
   "a missing merge target fails the hop step"
+# ci#1386: Forgejo answers `pulls?...&head=<owner>:<branch>` with HTTP 200 and an
+# EMPTY list, so a sweep that trusts that filter concludes "no open promotion PR"
+# while the PR it just refreshed sits open - and the hop reds on every dev push
+# (run 16312, job 86485). The sweep must list and filter locally.
+assert_missing "$converge_block" 'head=${REPO_OWNER}' \
+  "converge does not rely on the GitHub-only head filter (Forgejo returns an empty list)"
+assert_contains "$converge_block" 'pulls?state=open&per_page=50' \
+  "converge lists the open PRs without host-specific filters"
 
 # --- guard shape: a dead hop must be visible --------------------------------
 guard_job="$(
