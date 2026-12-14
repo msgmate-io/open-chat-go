@@ -138,10 +138,16 @@ assert_contains "$job_block" "apt-get install -y -qq jq" \
 assert_missing "$job_block" "apt-get install -y -qq docker" \
   "hop still does not boot a CI toolchain it does not use (ci#1367)"
 
+# NOTE: the extractor must read the stream to EOF. An `exit` inside a
+# `printf | awk` pipeline closes the read end while `printf` is still writing,
+# the producer takes SIGPIPE, and `set -o pipefail` turns the whole extraction
+# into exit 141 - which the gate reports as a red `Pin Freshness Gate` after a
+# handful of passing checks (observed in CI on 2026-12-14). Clearing the flag
+# stops the printing at the same line without killing the producer.
 job_if="$(
   printf '%s\n' "$job_block" | awk '
     /^    if: \|/ { cond = 1; next }
-    cond && /^    [A-Za-z_-]+:/ { exit }
+    cond && /^    [A-Za-z_-]+:/ { cond = 0 }
     cond { print }
   '
 )"
@@ -204,7 +210,7 @@ fi
 guard_if="$(
   printf '%s\n' "$guard_job" | awk '
     /^    if: \|/ { cond = 1; next }
-    cond && /^    [A-Za-z_-]+:/ { exit }
+    cond && /^    [A-Za-z_-]+:/ { cond = 0 }
     cond { print }
   '
 )"
