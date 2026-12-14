@@ -3113,6 +3113,13 @@ jobs:
             # when its status is `passed`; any failure row, an incomplete run or
             # a run that produced no TSV at all is a failed verdict.
             if grep -q 'Private run did not complete cleanly' <<< "$content"; then
+              # The report job can publish an early copy before the matrix
+              # settles (discover/run-tests results are still empty). That is
+              # not a verdict: keep waiting for the final report instead of
+              # dyeing the gate red mid-run.
+              if grep -qE 'discover=, run-tests=\.' <<< "$content"; then
+                echo "missing"; return 0
+              fi
               echo "failed"; return 0
             fi
             if grep -q '_(no results)_' <<< "$content"; then
