@@ -78,14 +78,26 @@ export function clampCssSizeVh(
 export const AUTH_SHELL_CLASSES =
   "relative flex h-full flex-col overflow-y-auto bg-secondary md:h-full md:min-h-0 md:overflow-hidden md:bg-transparent"
 
+export const AUTH_CONTENT_CENTERED_CLASSES =
+  "[@media(min-height:640px)]:justify-center"
+
+// Tall portrait viewports (eg a 390x844 phone) otherwise leave the login fields
+// clinging to the top of the panel. Below the 640px cutoff the auth content
+// stays top-aligned so the form and the fixed action bar remain reachable.
+export const AUTH_PANEL_TALL_CLASSES =
+  "[@media(min-height:640px)]:justify-center [@media(min-height:640px)]:min-h-full"
+
 export const AUTH_BODY_CLASSES =
-  "flex md:flex-row flex-col items-center justify-start md:justify-center content-center h-auto min-h-0 md:h-full flex-1"
+  "flex md:flex-row flex-col items-center justify-start md:justify-center content-center h-auto min-h-0 md:h-full flex-1 " +
+  AUTH_PANEL_TALL_CLASSES
 
 export const AUTH_PANEL_CLASSES =
-  "flex flex-col flex-grow items-center justify-start md:justify-center content-center bg-secondary text-secondary-foreground w-full md:w-1/3 h-auto md:h-full"
+  "flex flex-col flex-grow items-center justify-start md:justify-center content-center bg-secondary text-secondary-foreground w-full md:w-1/3 h-auto md:h-full " +
+  AUTH_PANEL_TALL_CLASSES
 
 export const AUTH_CONTENT_CLASSES =
-  "flex flex-col items-center justify-start md:justify-center content-center w-full flex-grow p-4 pb-20 md:pb-4"
+  "flex flex-col items-center justify-start md:justify-center content-center w-full flex-grow p-4 pb-20 md:pb-4 " +
+  AUTH_CONTENT_CENTERED_CLASSES
 
 // The theme toggle floats to the top-right corner on small viewports so it sits
 // level with the page header instead of occupying its own row below it (which
@@ -93,3 +105,17 @@ export const AUTH_CONTENT_CLASSES =
 // toggle in the panel flow, right-aligned above the auth content.
 export const AUTH_THEME_TOGGLE_CLASSES =
   "absolute right-0 top-0 z-40 flex flex-row items-end justify-end content-center md:static md:w-full"
+
+// Vertical centering for the auth content column.
+//
+// Tall portrait mobile viewports otherwise leave the login fields clinging to
+// the top of the panel. Short viewports stay top-aligned so the form and the
+// fixed action bar remain reachable without scrolling past empty space.
+// `AUTH_CONTENT_CENTERED_CLASSES` is composed into `AUTH_CONTENT_CLASSES`
+// above; this helper mirrors the same cutoff for viewport-driven callers.
+export const AUTH_CONTENT_CENTER_MIN_HEIGHT = 640
+
+export function shouldCenterAuthContent(viewportHeight: number): boolean {
+  if (!Number.isFinite(viewportHeight)) return false
+  return viewportHeight >= AUTH_CONTENT_CENTER_MIN_HEIGHT
+}
