@@ -655,6 +655,13 @@ jobs:
             fi
           else
             DEPLOY_TRIGGER="merged"
+            # The push/merged arm never dispatches a PR preview, but the
+            # `preview_variants` output is emitted unconditionally below and
+            # this step runs under `set -u`: without an explicit empty default
+            # every push run died with `PREVIEW_VARIANTS: unbound variable`
+            # before any suite could start, which left `dev` and `main` push
+            # runs permanently red and the promotion hop unmergeable.
+            PREVIEW_VARIANTS=""
             if [ "${TARGET_REF_INPUT:-main}" = "custom" ]; then
               TARGET_REF="${TARGET_REF_CUSTOM_INPUT:-main}"
             else
