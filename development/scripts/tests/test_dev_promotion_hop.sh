@@ -517,7 +517,11 @@ assert_contains "$log" "GET https://ci.invalid/api/v1/repos/open-chat/open-chat-
 # SIGPIPE, which pipefail turns into a fatal 141 *after* a green assertion -
 # the extraction must never regress to that shape.
 awk_sep='|'
-pipe_into_awk="$(grep -c -- "$awk_sep *awk" "$script_dir/test_dev_promotion_hop.sh" || true)"
+# Comment lines are skipped: the explanation above quotes the bad shape.
+pipe_into_awk="$(
+  grep -v -e '^[[:space:]]*#' "$script_dir/test_dev_promotion_hop.sh" \
+    | grep -c -- "$awk_sep *awk" || true
+)"
 assert_eq 0 "$pipe_into_awk" \
   "block extraction never pipes into an early-exiting awk (ci#1611)"
 
