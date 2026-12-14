@@ -6,10 +6,10 @@
 # the same SHA. Both reach `dispatch-merged-ci-deployment`, so the dispatch id
 # that is handed to the private deploy-trigger workflow MUST be a function of the
 # deployed SHA. A `github.run_id`-keyed id gave each arm its own deploy-trigger
-# concurrency group, its own deploy-approval ticket and its own inner deploy
-# run; the private repository's per-deployment concurrency then cancelled one of
-# them and the losing ticket reported a bogus "failed" (ci#1305: ticket for
-# `ci-merged-12767-1` while `ci-merged-12764-1` deployed the very same SHA).
+# concurrency group and its own inner deploy run; the private repository's
+# per-deployment concurrency then cancelled one of them and the losing arm
+# reported a bogus "failed" (ci#1305: `ci-merged-12767-1` lost while
+# `ci-merged-12764-1` deployed the very same SHA).
 #
 # The assertions below are textual on purpose: the id derivation lives in a
 # workflow shell step, which cannot be sourced, so we pin the invariant that
@@ -37,7 +37,7 @@ ok() {
 [ -f "$workflow" ] || { echo "not ok 1 - missing ${workflow}"; exit 1; }
 
 # The CI dispatch id must not be derived from the run identity: that is what
-# created two groups/tickets/deploy runs for one merge.
+# created two groups/deploy runs for one merge.
 if grep -q 'DISPATCH_RUN_ID: ci-merged-${{ github.run_id }}' "$workflow"; then
   fail "merged CI dispatch id must not be keyed on github.run_id"
 else
