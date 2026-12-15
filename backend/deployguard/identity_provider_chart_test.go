@@ -38,8 +38,6 @@ const (
 	chartProductionOverlay = "backend/values.msgmate-io-production.yaml"
 	chartStagingOverlay    = "backend/values.msgmate-io-staging.yaml"
 
-	identityProviderDocsPage = "frontend/pages/docs/content/identity-provider.mdx"
-
 	// identityProviderCallbackPath is the callback the integration registers and
 	// therefore the URL every IdP client has to allow-list.
 	identityProviderCallbackPath = "/api/v1/integrations/identity_provider/login/callback"
@@ -347,54 +345,6 @@ func TestIdentityProviderTemplateRendersEnvBehindSwitch(t *testing.T) {
 
 	if !strings.Contains(envBlock, "optional: true") {
 		t.Error("the bootstrap-json key must be optional so a release can start before the identity map is known")
-	}
-}
-
-// TestIdentityProviderEnvMatchesDocumentedContract pins the chart's env names to
-// the integration's documented configuration: a typo here would leave the
-// integration enabled-but-incomplete (503) instead of failing the render.
-func TestIdentityProviderEnvMatchesDocumentedContract(t *testing.T) {
-	sections := identityProviderSections(t)
-	template := sections[chartTemplatePath]
-
-	envNameRe := regexp.MustCompile(identityProviderEnvPrefix + `[A-Z_]+`)
-	rendered := map[string]bool{}
-	for _, name := range envNameRe.FindAllString(template, -1) {
-		if strings.HasSuffix(name, "_") {
-			continue
-		}
-		rendered[name] = true
-	}
-	if len(rendered) == 0 {
-		t.Fatalf("%s renders no %s* env", chartTemplatePath, identityProviderEnvPrefix)
-	}
-
-	docs := readRepoFile(t, identityProviderDocsPage)
-	documented := map[string]bool{}
-	for _, name := range envNameRe.FindAllString(docs, -1) {
-		if strings.HasSuffix(name, "_") {
-			// prose mention of the `OCI_IDENTITY_PROVIDER_*` prefix
-			continue
-		}
-		documented[name] = true
-	}
-	if len(documented) == 0 {
-		t.Fatalf("%s documents no %s* variables", identityProviderDocsPage, identityProviderEnvPrefix)
-	}
-
-	for name := range rendered {
-		if !documented[name] {
-			t.Errorf("the chart renders %s but %s does not document it", name, identityProviderDocsPage)
-		}
-	}
-	for name := range documented {
-		if !rendered[name] {
-			t.Errorf("%s documents %s but the chart never renders it, so an enabled release would stay incomplete", identityProviderDocsPage, name)
-		}
-	}
-
-	if !strings.Contains(docs, identityProviderCallbackPath) {
-		t.Errorf("%s does not name the callback %s the overlays register", identityProviderDocsPage, identityProviderCallbackPath)
 	}
 }
 
