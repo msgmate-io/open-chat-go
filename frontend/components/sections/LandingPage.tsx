@@ -34,6 +34,12 @@ import useSWR from "swr";
 import { fetcher } from "@/lib/utils";
 import { MobileServerSelector } from "@/components/mobile/MobileServerSelector";
 import { isMobileAppRuntime } from "@open-chat-go/ui";
+import { useWhitelabel } from "@/hooks/useWhitelabel";
+import {
+    formatWhitelabelVersionLine,
+    whitelabelBrandName,
+    whitelabelLogoURL,
+} from "@/lib/whitelabel";
 import {
     SIGNUP_UNAVAILABLE_INTEGRATION_ABSENT_MESSAGE,
     landingTabForPathname,
@@ -71,18 +77,20 @@ function ResponsiveLogo({
     vminRatio,
     vhRatio,
     className,
+    logoUrl,
 }: {
     preferredPx: number
     vminRatio: number
     vhRatio?: number
     className?: string
+    logoUrl?: string
 }) {
     const size = vhRatio === undefined
         ? clampCssSize(preferredPx, vminRatio)
         : clampCssSizeVh(preferredPx, vminRatio, vhRatio)
     return (
         <div className={className} style={{ width: size, height: size }}>
-            <CinematicLogo fluid className="pointer-events-none" />
+            <CinematicLogo fluid className="pointer-events-none" logoUrl={logoUrl} />
         </div>
     )
 }
@@ -180,10 +188,14 @@ function DefaultFooter({ navigateTo }: { navigateTo: (to: string) => void }) {
 
 function IndexTab({
     hasSignupEnabled,
-    navigateTo
+    navigateTo,
+    brandName,
+    logoUrl,
 }: {
     hasSignupEnabled: boolean,
-    navigateTo: (to: string) => void
+    navigateTo: (to: string) => void,
+    brandName: string,
+    logoUrl?: string,
 }) {
     const setTab = useTabs(state => state.setTab)
     const { data: user, isLoading, error } = useSWR(`/api/v1/user/self`, fetcher)
@@ -207,8 +219,8 @@ function IndexTab({
             <>
                 <div className="mb-4 md:hidden [@media(max-height:700px)]:mb-2">
                     <div className="flex flex-col items-center gap-3 rounded-3xl bg-secondary/70 p-5 [@media(max-height:700px)]:gap-2 [@media(max-height:700px)]:p-3">
-                        <ResponsiveLogo preferredPx={330} vminRatio={0.5} vhRatio={0.28} className="pointer-events-none" />
-                        <Button variant="ghost" className={pillClass} onClick={() => navigateTo("/chat")}>Open-Chat</Button>
+                        <ResponsiveLogo preferredPx={330} vminRatio={0.5} vhRatio={0.28} className="pointer-events-none" logoUrl={logoUrl} />
+                        <Button variant="ghost" className={pillClass} onClick={() => navigateTo("/chat")}>{brandName}</Button>
                         {isMobileRuntime ? (
                             <div className="w-full max-w-[260px]">
                                 <MobileServerSelector className="w-full" />
@@ -218,8 +230,8 @@ function IndexTab({
                 </div>
                 <div className="mb-6 hidden md:block">
                     <div className="flex flex-col items-center gap-4 rounded-3xl bg-secondary/70 p-6">
-                        <ResponsiveLogo preferredPx={480} vminRatio={0.6} className="pointer-events-none" />
-                        <Button variant="ghost" className={pillClass} onClick={() => navigateTo("/chat")}>Open-Chat</Button>
+                        <ResponsiveLogo preferredPx={480} vminRatio={0.6} className="pointer-events-none" logoUrl={logoUrl} />
+                        <Button variant="ghost" className={pillClass} onClick={() => navigateTo("/chat")}>{brandName}</Button>
                         {isMobileRuntime ? (
                             <div className="w-full max-w-[260px]">
                                 <MobileServerSelector className="w-full" />
@@ -238,7 +250,7 @@ function IndexTab({
                     >
                         <div className="relative h-full w-full transition-transform duration-700 [transform-style:preserve-3d] group-hover:[transform:rotateY(180deg)] group-focus:[transform:rotateY(180deg)] group-focus-within:[transform:rotateY(180deg)]">
                             <div className="absolute inset-0 flex items-center justify-center [backface-visibility:hidden]">
-                                <CinematicLogo fluid className={"pointer-events-none"} />
+                                <CinematicLogo fluid className={"pointer-events-none"} logoUrl={logoUrl} />
                             </div>
                             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-3xl bg-secondary/70 p-5 [backface-visibility:hidden] [transform:rotateY(180deg)] [@media(max-height:700px)]:gap-2 [@media(max-height:700px)]:p-3">
                                 {hasSignupEnabled && <Button variant="ghost" className={pillClass} onClick={() => {
@@ -264,7 +276,7 @@ function IndexTab({
                     >
                         <div className="relative h-full w-full transition-transform duration-700 [transform-style:preserve-3d] group-hover:[transform:rotateY(180deg)] group-focus:[transform:rotateY(180deg)] group-focus-within:[transform:rotateY(180deg)]">
                             <div className="absolute inset-0 flex items-center justify-center [backface-visibility:hidden]">
-                                <CinematicLogo fluid className={"pointer-events-none"} />
+                                <CinematicLogo fluid className={"pointer-events-none"} logoUrl={logoUrl} />
                             </div>
                             <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 rounded-3xl bg-secondary/70 p-6 [backface-visibility:hidden] [transform:rotateY(180deg)]">
                                 {hasSignupEnabled && <Button variant="ghost" className={pillClass} onClick={() => {
@@ -359,6 +371,13 @@ export function LandingHero({
     const integrationPresent = accountManagement.integrationPresent
     const signupGateResolved = accountManagement.status !== "loading"
     const { data: versionData } = useSWR(`/api/version`, fetcher)
+    // Optional whitelabel overrides from the private `whitelabel` integration.
+    // The hook resolves to NO_WHITELABEL_OVERRIDES when the integration is
+    // absent (404) or disabled, so every value below falls back to the stock
+    // copy and logo.
+    const whitelabel = useWhitelabel()
+    const brandName = whitelabelBrandName(whitelabel, "Open-Chat")
+    const logoUrl = whitelabelLogoURL(whitelabel)
     const [isVideoOpen, setIsVideoOpen] = useState(false)
     const demoEmbedUrl = toYouTubeEmbedUrl(LANDING_DEMO_VIDEO_URL)
 
@@ -397,10 +416,12 @@ export function LandingHero({
             <div className="relative z-40 w-full md:absolute md:left-0 md:top-0 md:w-2/3">
                 <div className="flex w-full flex-col items-start p-4 text-foreground md:flex-row md:bg-background/80 md:backdrop-blur">
                     <Text type={TextTypes.Heading5} tag="div" bold>
-                        Open-Chat
+                        {brandName}
                     </Text>
                     <Text type={TextTypes.Body6} color="muted" className="mt-1 ml-0 md:mt-3 md:ml-1">
-                        and Service Msgmate.io by TBS (beta-{versionData?.version || 'loading...'})
+                        {whitelabel.versionLine
+                            ? formatWhitelabelVersionLine(whitelabel.versionLine, versionData?.version)
+                            : <>and Service Msgmate.io by TBS (beta-{versionData?.version || 'loading...'})</>}
                     </Text>
                 </div>
             </div>
@@ -410,7 +431,7 @@ export function LandingHero({
                         fullHeight
                         typingSpeed={10}
                         persistKey="landing-typewriter"
-                        texts={(isLoading || error) ? TEXTS : GenerateTextForLoggedInUser(user)}
+                        texts={whitelabel.typewriter ?? ((isLoading || error) ? TEXTS : GenerateTextForLoggedInUser(user))}
                     />
                 </div>
                 <div className={AUTH_PANEL_CLASSES}>
@@ -420,7 +441,7 @@ export function LandingHero({
                         </div>
                     </div>
                     <div className={AUTH_CONTENT_CLASSES}>
-                        {tab === "index" && <IndexTab hasSignupEnabled={signupAvailable} navigateTo={navigateTo}/>} 
+                        {tab === "index" && <IndexTab hasSignupEnabled={signupAvailable} navigateTo={navigateTo} brandName={brandName} logoUrl={logoUrl}/>} 
                         {tab === "login" && <LoginSection
                             navigateTo={navigateTo}
                             onSignUpClick={() => navigateTo("/sign-up")}
@@ -461,7 +482,7 @@ export function LandingHero({
                     onClick={() => navigateTo("/overview")}
                 >
                     <Sparkles className="size-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">What can Open-Chat do?</span>
+                    <span className="hidden sm:inline">What can {brandName} do?</span>
                     <span className="sm:hidden">Product</span>
                 </Button>
             </div>

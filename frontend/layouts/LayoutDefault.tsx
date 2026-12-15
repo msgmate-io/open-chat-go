@@ -21,6 +21,8 @@ import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { MobileNativeSafeAreaSpacer } from "@/components/MobileNativeSafeAreaSpacer";
 import { isMobileAppRuntime, OpenInAppWidget } from "@open-chat-go/ui";
 import { navigate } from "vike/client/router";
+import { usePageContext } from "vike-react/usePageContext";
+import { useWhitelabel, useWhitelabelTextReplacements } from "@/hooks/useWhitelabel";
 
 function resolveThemeOverrideFromUrl(): "light" | "dark" | "" {
   if (typeof window === "undefined") {
@@ -238,6 +240,16 @@ export default function LayoutDefault({ children }: { children: React.ReactNode 
     document.addEventListener("click", onDocumentClick);
     return () => document.removeEventListener("click", onDocumentClick);
   }, []);
+
+  // Whitelabel overrides (private `whitelabel` integration). Both hooks are
+  // inert when the integration is absent or disabled: the fetch 404s or the
+  // payload reports enabled=false, and the replacement layer returns before it
+  // touches the DOM. When enabled, the exact-text replacements are applied only
+  // on public marketing routes.
+  const whitelabel = useWhitelabel();
+  const pageContext = usePageContext();
+  useWhitelabelTextReplacements(whitelabel, pageContext?.urlPathname);
+
 
   // Stable shell classes: the mobile/web differences are applied via CSS keyed
   // on `html[data-openchat-runtime]` (see layouts/style.css) so the server HTML
