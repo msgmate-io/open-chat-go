@@ -40,21 +40,21 @@ else
   section="$(cat "$doc")"
 fi
 
-if printf '%s' "$section" | grep -q 'human approval required'; then
+if grep -q 'human approval required' <<<"$section"; then
   ok "doc names the production PR as the human approval gate"
 else
   fail "doc must name 'human approval required' as the only human gate"
 fi
 
 for suite in '`test`' '`e2e`' '`test-core-only`' '`sandbox-test`' 'private full-profile'; do
-  if printf '%s' "$section" | grep -q -- "$suite"; then
+  if grep -q -- "$suite" <<<"$section"; then
     ok "doc lists the full-suite component ${suite}"
   else
     fail "doc must list the full-suite component ${suite}"
   fi
 done
 
-if printf '%s' "$section" | grep -q 'no deploy approval tickets'; then
+if grep -q 'no deploy approval tickets' <<<"$section"; then
   ok "doc states that no deploy approval tickets are created"
 else
   fail "doc must state that no deploy approval tickets are created"
