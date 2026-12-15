@@ -22,10 +22,6 @@ concurrency:
   group: dispatch-full-release-${{ github.ref_name }}
   cancel-in-progress: false
 
-permissions:
-  contents: read
-  actions: write
-
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
   CI_REPOSITORY: ${{ vars.CI_REPOSITORY || 'msgmate-io/open-chat-go-ci' }}

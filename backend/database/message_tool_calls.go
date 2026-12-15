@@ -229,7 +229,11 @@ func StoreMessageToolCallDetails(tx *gorm.DB, messageID uint, raw []json.RawMess
 		return nil
 	}
 
-	if err := tx.Where("message_id = ?", messageID).Delete(&MessageToolCallDetail{}).Error; err != nil {
+	// Hard-delete: the unique index on (message_id, ordinal) does not include
+	// deleted_at, so a soft delete leaves the tombstone occupying the index and
+	// the following Create fails with SQLSTATE 23505 - which is how the boot
+	// migration crash-looped on ci (message 49402).
+	if err := tx.Unscoped().Where("message_id = ?", messageID).Delete(&MessageToolCallDetail{}).Error; err != nil {
 		return err
 	}
 	for i := range details {

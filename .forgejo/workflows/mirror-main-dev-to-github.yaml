@@ -14,9 +14,6 @@ concurrency:
   group: mirror-${{ github.ref_name }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-
 jobs:
   mirror:
     name: Mirror the pushed branch to GitHub

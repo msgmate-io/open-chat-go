@@ -73,8 +73,7 @@ extract_raw() { # <step name>
       if ($0 ~ /^[[:space:]]*$/) { print ""; next }
       match($0, /^ */)
       if (RLENGTH < 10) { exit }
-      line = $0
-      sub(/^ {10}/, "", line)
+      line = substr($0, 11)
       print line
     }
   ' "$workflow"
@@ -138,10 +137,16 @@ assert_contains "$job_block" "apt-get install -y -qq jq" \
 assert_missing "$job_block" "apt-get install -y -qq docker" \
   "hop still does not boot a CI toolchain it does not use (ci#1367)"
 
+# NOTE: the extractor must read the stream to EOF. An `exit` inside a
+# `printf | awk` pipeline closes the read end while `printf` is still writing,
+# the producer takes SIGPIPE, and `set -o pipefail` turns the whole extraction
+# into exit 141 - which the gate reports as a red `Pin Freshness Gate` after a
+# handful of passing checks (observed in CI on 2026-12-14). Clearing the flag
+# stops the printing at the same line without killing the producer.
 job_if="$(
   printf '%s\n' "$job_block" | awk '
     /^    if: \|/ { cond = 1; next }
-    cond && /^    [A-Za-z_-]+:/ { exit }
+    cond && /^    [A-Za-z_-]+:/ { cond = 0 }
     cond { print }
   '
 )"
@@ -159,6 +164,10 @@ assert_contains "$job_if" "base.ref == 'dev'" "job-level if covers a merge into 
 assert_contains "$job_if" "refs/heads/dev" "job-level if covers a push to dev"
 assert_contains "$job_if" "callback_action == 'dev_promotion_hop'" \
   "job-level if covers the dev_promotion_hop re-drive"
+# ci#1386: the promotion merge's push to `main` must re-open the hop in the
+# same run, so the PR is closed only for the duration of the merge.
+assert_contains "$job_if" "refs/heads/main" \
+  "job-level if covers the push to main produced by a promotion merge (ci#1386)"
 assert_contains "$job_block" "needs: [resolve-merged-deployment]" \
   "promotion job still depends on resolve-merged-deployment"
 
@@ -175,6 +184,14 @@ assert_contains "$open_block" '::error::' \
   "a missing merge target reports ::error:: instead of skipping"
 assert_contains "$open_block" 'exit 1' \
   "a missing merge target fails the hop step"
+# ci#1386: Forgejo answers `pulls?...&head=<owner>:<branch>` with HTTP 200 and an
+# EMPTY list, so a sweep that trusts that filter concludes "no open promotion PR"
+# while the PR it just refreshed sits open - and the hop reds on every dev push
+# (run 16312, job 86485). The sweep must list and filter locally.
+assert_missing "$converge_block" 'head=${REPO_OWNER}' \
+  "converge does not rely on the GitHub-only head filter (Forgejo returns an empty list)"
+assert_contains "$converge_block" 'pulls?state=open&per_page=50' \
+  "converge lists the open PRs without host-specific filters"
 
 # --- guard shape: a dead hop must be visible --------------------------------
 guard_job="$(
@@ -192,7 +209,7 @@ fi
 guard_if="$(
   printf '%s\n' "$guard_job" | awk '
     /^    if: \|/ { cond = 1; next }
-    cond && /^    [A-Za-z_-]+:/ { exit }
+    cond && /^    [A-Za-z_-]+:/ { cond = 0 }
     cond { print }
   '
 )"
@@ -210,6 +227,8 @@ assert_contains "$guard_if" "base.ref == 'dev'" \
 assert_contains "$guard_if" "refs/heads/dev" "guard is scoped to a push to dev"
 assert_contains "$guard_if" "callback_action == 'dev_promotion_hop'" \
   "guard is scoped to the dev_promotion_hop re-drive"
+assert_contains "$guard_if" "refs/heads/main" \
+  "guard also watches the push to main a promotion merge produces (ci#1386)"
 assert_contains "$guard_job" "needs: [resolve-merged-deployment, open-dev-to-main-promotion-pr]" \
   "guard depends on the hop job it watches"
 assert_contains "$guard_job" \
@@ -268,7 +287,9 @@ case "$target" in
         "$fixture/pulls.json"
     fi
     ;;
-  */labels) echo '{"labels":[]}' ;;
+  # Forgejo answers a label LIST with an array; the create/repair POSTs ignore
+  # the body, so one shape serves both.
+  */labels) echo '[]' ;;
   *)
     if [[ "$target" =~ /pulls/[0-9]+$ ]]; then cat "$fixture/pr.json"; else echo '{}'; fi
     ;;
@@ -320,6 +341,7 @@ promotion_pr() { # <number> [label...]
 
 printf '%s\n' "$guard_block" >"$work/guard.sh"
 printf '%s\n' "$converge_block" >"$work/converge.sh"
+printf '%s\n' "$open_block" >"$work/open.sh"
 
 export MERGE_TARGET="dev"
 export EVENT_BASE_REF=""
@@ -425,6 +447,65 @@ echo '[]' >"$CI1367_FIXTURE/pulls.json"
 MERGE_TARGET="feat/some-feature" run_step "$work/converge.sh"
 assert_eq 0 "$rc" "converge skips a non-dev merge"
 assert_contains "$out" "nothing to converge" "converge explains the skip"
+
+# --- ci#1386: the hop PR is closed only for the duration of the merge -------
+# The merge of the `[Dev promotion]` PR pushes to `main`, and that push runs the
+# hop with MERGE_TARGET=main. With `dev` still ahead it must open the next
+# promotion PR in the same run; with `dev` exactly at `main` it must not create
+# an empty one (the next commit to `dev` does, through the `push: dev` arm).
+
+# 12. promotion merged, dev still ahead by 1: a fresh labelled PR is opened.
+fixture_compare 1
+echo '[]' >"$CI1367_FIXTURE/pulls.json"
+MERGE_TARGET="main" DEV_HEAD_SHA="1111111111111111111111111111111111111111" \
+  TRIGGER_SHA="2222222222222222222222222222222222222222" \
+  run_step "$work/open.sh"
+assert_eq 0 "$rc" "hop opens a fresh promotion PR after the promotion merge"
+log="$(cat "$CI1367_CURL_LOG")"
+assert_contains "$log" "POST https://ci.invalid/api/v1/repos/open-chat/open-chat-go/pulls" \
+  "hop creates the next promotion PR in the same run"
+assert_contains "$log" "POST https://ci.invalid/api/v1/repos/open-chat/open-chat-go/issues/99/labels" \
+  "the new promotion PR carries the standard label set"
+assert_contains "$out" "Promotion PR: https://ci.invalid/open-chat/open-chat-go/pull/99" \
+  "hop reports the promotion PR it reopened"
+
+# 13. promotion merged, dev exactly at main: no empty PR, no API write at all.
+fixture_compare 0
+echo '[]' >"$CI1367_FIXTURE/pulls.json"
+MERGE_TARGET="main" DEV_HEAD_SHA="1111111111111111111111111111111111111111" \
+  TRIGGER_SHA="2222222222222222222222222222222222222222" \
+  run_step "$work/open.sh"
+assert_eq 0 "$rc" "hop stays green when dev is exactly at main after a promotion merge"
+assert_contains "$out" "not opening an empty [Dev promotion] PR" \
+  "hop explains that no promotion PR is needed"
+assert_missing "$(cat "$CI1367_CURL_LOG")" "POST " \
+  "hop creates no empty promotion PR when dev == main"
+
+# 14. an open promotion PR is refreshed, never duplicated, on the main arm.
+fixture_compare 1
+promotion_pr 7 test e2e deploy sandbox-test >"$CI1367_FIXTURE/pulls.json"
+MERGE_TARGET="main" DEV_HEAD_SHA="1111111111111111111111111111111111111111" \
+  TRIGGER_SHA="2222222222222222222222222222222222222222" \
+  run_step "$work/open.sh"
+assert_eq 0 "$rc" "hop refreshes an existing promotion PR instead of creating another"
+log="$(cat "$CI1367_CURL_LOG")"
+assert_contains "$log" "PATCH https://ci.invalid/api/v1/repos/open-chat/open-chat-go/pulls/7" \
+  "hop refreshes the single existing promotion PR"
+assert_missing "$log" "POST https://ci.invalid/api/v1/repos/open-chat/open-chat-go/pulls" \
+  "hop never creates a second promotion PR while one is open"
+
+# 15. converge on the promotion-merge arm keeps the PR it just saw (the list
+#     endpoint can lag the create, so the retry has to stay).
+fixture_compare 1
+promotion_pr 12 test e2e deploy sandbox-test >"$CI1367_FIXTURE/pulls.json"
+promotion_pr 12 test e2e deploy sandbox-test >"$CI1367_FIXTURE/pr.json"
+MERGE_TARGET="main" run_step "$work/converge.sh"
+assert_eq 0 "$rc" "converge passes on the promotion-merge arm"
+log="$(cat "$CI1367_CURL_LOG")"
+assert_missing "$log" "PATCH " \
+  "converge never closes the promotion PR it just found"
+assert_contains "$log" "GET https://ci.invalid/api/v1/repos/open-chat/open-chat-go/pulls/12" \
+  "converge re-reads the surviving promotion PR"
 
 # --- verdict ----------------------------------------------------------------
 if [ "$failures" -gt 0 ]; then

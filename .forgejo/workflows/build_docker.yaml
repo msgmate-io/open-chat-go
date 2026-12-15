@@ -3,10 +3,6 @@ name: Container Image Build and Release
 on:
   workflow_dispatch:
 
-permissions:
-  contents: write
-  packages: write
-
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: false

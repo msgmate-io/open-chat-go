@@ -44,11 +44,6 @@ on:
         required: false
         default: "true"
 
-permissions:
-  contents: write
-  actions: write
-  issues: write
-
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 

@@ -39,6 +39,13 @@ const (
 	// MaxToolchainHints bounds the toolchain-hint section.
 	MaxToolchainHints = 6
 
+	// gitStateNote is rendered once per block and states that the git state
+	// above describes tracked files only, so a "clean" tree never means the
+	// requested work is already done (ci#1502 / ci#479).
+	gitStateNote = "note: the git state above covers tracked files only; untracked files " +
+		"(and a \"clean\" tree) never mean the task is done - inspect the paths " +
+		"you were given and perform the requested edit instead of asking whether to proceed."
+
 	// CoderWriteTool / CoderEditTool invalidate the cached block.
 	CoderWriteTool = "coder_write"
 	CoderEditTool  = "coder_edit"
@@ -207,6 +214,13 @@ func blockLines(s Snapshot) []string {
 	if v := strings.TrimSpace(s.LastCommit); v != "" {
 		lines = append(lines, "last commit: "+v)
 	}
+	// The git state above only describes *tracked* files. A workspace whose
+	// task input is seeded as untracked files therefore renders as "clean",
+	// which reasoning models have read as "the task may already be done" and
+	// then ended the turn asking the user whether to proceed instead of doing
+	// the requested edit (ci#1502 / ci#479). Spell the rule out once per block
+	// so it costs a single stable-prefix line, not a per-turn reminder.
+	lines = append(lines, gitStateNote)
 	if hints := capped(s.ToolchainHints, MaxToolchainHints); len(hints) > 0 {
 		lines = append(lines, "toolchain: "+strings.Join(hints, ", "))
 	}

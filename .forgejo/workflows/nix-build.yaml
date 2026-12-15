@@ -22,9 +22,6 @@ concurrency:
   group: nix-build-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
