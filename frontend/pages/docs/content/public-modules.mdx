@@ -11,7 +11,7 @@ Open Chat Go is assembled from a small core plus a set of pluggable
 **integration modules**. Each module can contribute tools, routes and
 configuration. This page lists the modules that ship in the public `core-only`
 profile (declared in
-[`integrations.yaml`](https://git.msgmate.io/open-chat/open-chat-go/blob/main/integrations.yaml))
+[`integrations.yaml`](https://git.msgmate.io/open-chat/open-chat-go/src/branch/dev/integrations.yaml))
 and are therefore documented here.
 
 Deployments can select additional integrations through their own profile; see
@@ -22,9 +22,10 @@ profile system.
 
 | Module | Repository | Source directory | Purpose |
 | --- | --- | --- | --- |
-| MCP | [`open-chat-go-mcp-integration`](https://git.msgmate.io/msgmate-io/open-chat-go-mcp-integration) | `clients/integrations/mcp_integration` | Connect Model Context Protocol servers and expose their tools to bots. |
-| Go client | [`open-chat-go-golang-client`](https://git.msgmate.io/msgmate-io/open-chat-go-golang-client) | `clients/integrations/go_client_integration` | Typed Go client and higher-level helpers for the Open Chat API. |
-| REST API tools | [`open-chat-go-rest-api-tool-integration`](https://git.msgmate.io/msgmate-io/open-chat-go-rest-api-tool-integration) | `clients/integrations/rest_api_tool_integration` | Define tools from arbitrary REST APIs with JSON schemas. |
+| MCP | [`open-chat-go-mcp-integration`](https://git.msgmate.io/open-chat/open-chat-go-mcp-integration) | `clients/integrations/mcp_integration` | Connect Model Context Protocol servers and expose their tools to bots. |
+| Go client | [`open-chat-go-golang-client`](https://git.msgmate.io/open-chat/open-chat-go-golang-client) | `clients/integrations/go_client_integration` | Typed Go client and higher-level helpers for the Open Chat API. |
+| REST API tools | [`open-chat-go-rest-api-tool-integration`](https://git.msgmate.io/open-chat/open-chat-go-rest-api-tool-integration) | `clients/integrations/rest_api_tool_integration` | Define tools from arbitrary REST APIs with JSON schemas. |
+| Community coder | [`open-chat-go-community-coder-integration`](https://git.msgmate.io/open-chat/open-chat-go-community-coder-integration) | `clients/integrations/community_coder_integration` | Sandboxed coding agent that lets bots run coding sessions in an isolated workspace. |
 
 ## Inspecting modules at runtime
 
@@ -41,3 +42,36 @@ Tools contributed by these modules are exposed through
 `GET /api/v1/tools` and the per-chat `GET /api/v1/interactions/{chat_uuid}/tools`
 endpoint. See [Integrations & Tools](/docs#integrations) for the access model
 and [Tools Catalogue](/docs#tools-catalog) for the live tool list.
+
+## Core builds vs. profile builds
+
+A binary of Open Chat Go embeds a fixed set of integrations, selected at build
+time by an integration **profile**:
+
+| Profile | Manifest | Contents |
+| --- | --- | --- |
+| `core-only` | the public [`integrations.yaml`](https://git.msgmate.io/open-chat/open-chat-go/src/branch/dev/integrations.yaml) | exactly the public modules listed above |
+| `default`, `full`, `full-ci` | the public manifest plus a private manifest fragment from the private `ci` repository | the public modules plus the private/internal integrations |
+
+The published release binaries are built with `core-only`, which is the public
+default profile. The table above is therefore the complete module list of a
+release install: nothing is fetched at runtime, every listed module is embedded
+in the binary, and a release install never has to run the integration manager.
+
+Building a binary that also carries the `default`/`full` integrations needs the
+private integration source. That flow is driven by the `openchat-integrations`
+helper from [`open-chat-go-build-tools`](https://git.msgmate.io/open-chat/open-chat-go-build-tools):
+
+```bash
+openchat-integrations setup   --profile full  # materialise repos, symlinks and the private manifest
+openchat-integrations sync    --profile full  # fetch the integration checkouts and write the lock file
+openchat-integrations prepare --profile full  # sync + resolve (go.work, imports, build tags) + frontend
+```
+
+`prepare` is the one-shot command: it refreshes the checkouts, generates the Go
+workspace, side-effect imports and build tags for the selected profile, and
+links the integration-owned Vike frontend packages so their pages are
+prerendered into the integrations' embedded assets. The subsequent build then
+embeds exactly those modules. `full-ci` is the CI variant of `full` (it builds
+and deploys ci.msgmate.io) and is where the non-public integrations are
+exercised.
