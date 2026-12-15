@@ -6165,40 +6165,22 @@ jobs:
             curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
-      - name: Reuse the PR-built image (skip the production rebuild)
-        if: steps.guard.outputs.should_run == 'true'
-        id: built_image
-        env:
-          GH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          IMAGE_REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
-          SHORT_SHA="${HEAD_SHA:0:12}"
-          IMAGE_URL="git.msgmate.io/${IMAGE_REPO}:pr-${PR_NUMBER}-${SHORT_SHA}"
-          # The PR CI already builds this image for tests; a squash merge has the
-          # same tree, so deploy it instead of rebuilding the full production image.
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin >/dev/null 2>&1 || true
-          if docker manifest inspect "$IMAGE_URL" >/dev/null 2>&1; then
-            echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
-            echo "Reusing PR-built image: $IMAGE_URL"
-          else
-            echo "image_url=" >> "$GITHUB_OUTPUT"
-            echo "No PR-built image at $IMAGE_URL; the deploy will build it."
-          fi
-
       - name: Dispatch deployment workflow in CI repository
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           source development/scripts/forgejo-api.sh
+          # A merged deployment never hands over an image. The PR CI image
+          # (`pr-<n>-<sha>`) is a core-only build with no private integrations,
+          # and deploying it dropped every landing page on msgmate.io. The
+          # private deploy selects the provenance-bound full-profile image for
+          # the merged tree (or builds it) and refuses any handed-over image
+          # whose tag cannot prove a full-profile build.
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \
               --arg mergeTarget "${{ needs.resolve-merged-deployment.outputs.merge_target }}" \
               --arg targetRef "${{ needs.resolve-merged-deployment.outputs.target_ref }}" \
-              --arg imageUrl "${{ steps.built_image.outputs.image_url }}" \
               --arg sourceRepository "${{ github.repository }}" \
               --arg botUser "$DEPLOY_BOT_USER" \
               --arg dispatchRunId "$DISPATCH_RUN_ID" \
@@ -6208,7 +6190,7 @@ jobs:
                   TRIGGER: "merged",
                   BASE_REF: $mergeTarget,
                   TARGET_REF: $targetRef,
-                  BUILT_IMAGE_URL: $imageUrl,
+                  BUILT_IMAGE_URL: "",
                   SOURCE_REPOSITORY: $sourceRepository,
                   BOT_USER: $botUser,
                   DISPATCH_RUN_ID: $dispatchRunId
