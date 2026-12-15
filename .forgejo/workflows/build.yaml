@@ -270,6 +270,22 @@ jobs:
           pattern: open-chat-*-linux-${{ matrix.goarch }}
           path: packaged-artifact
 
+      # packaging/ was moved out of this repository into the private CI repo
+      # (ci#1118), so the script path is development/ci/packaging/appimage.
+      # Fail fast with an actionable message if the full-ci profile did not
+      # materialise it.
+      - name: Verify packaging tooling (development/ci/packaging/appimage)
+        run: |
+          set -euo pipefail
+          SCRIPT="development/ci/packaging/appimage/build-appimage.sh"
+          if [ ! -f "$SCRIPT" ]; then
+            echo "::error::${SCRIPT} missing: profile 'full-ci' did not materialise the private packaging tree"
+            ls -la development 2>/dev/null || true
+            ls -la development/ci 2>/dev/null || true
+            exit 1
+          fi
+          echo "Using ${SCRIPT}"
+          ls -la development/ci/packaging/appimage
       - name: Build .AppImage
         shell: bash
         env:
@@ -289,7 +305,91 @@ jobs:
           fi
           ARCH="$ARCH" VERSION="$VERSION" BIN="$BIN" OUT_DIR="$PWD/appimage-out" \
             development/ci/packaging/appimage/build-appimage.sh
+          # Post-migration regression guard (ci#1118/ci#1621): the asset name is
+          # part of the public release contract, so assert it explicitly.
+          APPIMAGE_REF="x86_64"
+          if [ "${ARCH}" = "arm64" ]; then
+            APPIMAGE_REF="aarch64"
+          fi
+          EXPECTED="appimage-out/open-chat-${VERSION}-${APPIMAGE_REF}.AppImage"
+          if [ ! -f "$EXPECTED" ]; then
+            echo "::error::expected AppImage asset ${EXPECTED} was not produced"
+            ls -la appimage-out || true
+            exit 1
+          fi
+          echo "Built $(basename "$EXPECTED")"
           ls -la appimage-out
+
+      # Contract check for the AppRun wrapper (ci#1621): OPEN_CHAT_DATA_DIR /
+      # OPEN_CHAT_CONFIG_DIR must be honoured, OPEN_CHAT_OPEN_BROWSER must be
+      # accepted, and a second launch must take the already-running
+      # single-instance path instead of dying on "address already in use".
+      - name: Verify AppRun dirs + single instance (amd64)
+        if: matrix.goarch == 'amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPIMAGE="$(find appimage-out -type f -name '*.AppImage' -print -quit)"
+          if [ -z "$APPIMAGE" ]; then
+            echo "::error::AppImage not found"
+            exit 1
+          fi
+          chmod +x "$APPIMAGE"
+          RUN_DIR="$(mktemp -d)"
+          export HOME="$RUN_DIR/home"
+          export XDG_DATA_HOME="$RUN_DIR/xdg-data"
+          export XDG_CONFIG_HOME="$RUN_DIR/xdg-config"
+          export OPEN_CHAT_DATA_DIR="$RUN_DIR/explicit-data"
+          export OPEN_CHAT_CONFIG_DIR="$RUN_DIR/explicit-config"
+          export OPEN_CHAT_OPEN_BROWSER=0
+          mkdir -p "$HOME" "$OPEN_CHAT_DATA_DIR" "$OPEN_CHAT_CONFIG_DIR"
+
+          "$APPIMAGE" --appimage-extract-and-run server >"$RUN_DIR/first.log" 2>&1 &
+          FIRST_PID=$!
+          cleanup() { kill "$FIRST_PID" 2>/dev/null || true; wait "$FIRST_PID" 2>/dev/null || true; }
+          trap cleanup EXIT
+
+          status=""
+          for _ in $(seq 1 90); do
+            status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:1984/ || true)"
+            [ "$status" = "200" ] && break
+            sleep 1
+          done
+          if [ "$status" != "200" ]; then
+            echo "::error::AppImage did not serve HTTP 200 with OPEN_CHAT_DATA_DIR set (last: ${status:-none})"
+            cat "$RUN_DIR/first.log" || true
+            exit 1
+          fi
+
+          CREDS="${OPEN_CHAT_CONFIG_DIR}/root-credentials"
+          DB="${OPEN_CHAT_DATA_DIR}/data.db"
+          if [ ! -s "$CREDS" ]; then
+            echo "::error::first run did not create ${CREDS} (OPEN_CHAT_CONFIG_DIR not honoured?)"
+            find "$RUN_DIR" -maxdepth 4 -type f || true
+            exit 1
+          fi
+          if [ ! -s "$DB" ]; then
+            echo "::error::first run did not create ${DB} (OPEN_CHAT_DATA_DIR not honoured?)"
+            find "$RUN_DIR" -maxdepth 4 -type f || true
+            exit 1
+          fi
+          echo "First run wrote ${CREDS} and ${DB}"
+
+          set +e
+          timeout 120 "$APPIMAGE" --appimage-extract-and-run server >"$RUN_DIR/second.log" 2>&1
+          second_rc=$?
+          set -e
+          cat "$RUN_DIR/second.log" || true
+          if grep -qi 'address already in use' "$RUN_DIR/second.log"; then
+            echo "::error::second launch crashed on 'address already in use' instead of the single-instance path"
+            exit 1
+          fi
+          if [ "$second_rc" -ne 0 ]; then
+            echo "::error::second launch exited ${second_rc}"
+            exit 1
+          fi
+          grep -qi 'already appears to be running' "$RUN_DIR/second.log" \
+            || echo "::warning::second launch exited cleanly but logged no already-running notice"
 
       - name: Smoke test AppImage (amd64, no FUSE)
         if: matrix.goarch == 'amd64'
