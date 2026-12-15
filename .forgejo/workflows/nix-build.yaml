@@ -33,12 +33,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # cachix/install-nix-action is not mirrored on data.forgejo.org, so the
+      # runner cannot resolve it. Install Nix with the upstream installer
+      # script instead (single-user, no daemon, non-interactive).
       - name: Install Nix
-        uses: cachix/install-nix-action@v27
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -fsSL https://nixos.org/nix/install -o /tmp/nix-install.sh
+          sh /tmp/nix-install.sh --no-daemon --no-confirm
+          echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
+
+      - name: Configure Nix
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/nix"
+          printf '%s\n' 'experimental-features = nix-command flakes' >> "$HOME/.config/nix/nix.conf"
+          nix --version
 
       # The pinned release assets must exist on git.msgmate.io and match the
       # hashes recorded in nix/package.nix (ci#1622).
