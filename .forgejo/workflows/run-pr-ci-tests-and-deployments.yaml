@@ -4038,6 +4038,21 @@ jobs:
           set -euo pipefail
           bash development/scripts/tests/test_e2e_compose_project.sh
 
+      # ci#1605: the `lw_rest_api_tool_init` private sim run aborted the whole
+      # private-composite round with "Bind for 127.0.0.1:18000 failed: port is
+      # already allocated" because the Little World stack published a *fixed*
+      # host port. Pin the shared decision logic: a per-run free 127.0.0.1 port
+      # that is persisted across hook processes, the published port resolved
+      # back via `docker compose port`, and one bounded retry (prune the
+      # project's orphans, re-pick the port) that still fails loudly on a
+      # repeated collision or a non-bind failure.
+      - name: Little World per-run host port unit tests (ci#1605)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/lw_host_port.sh
+          bash -n development/scripts/tests/test_lw_host_port.sh
+          bash development/scripts/tests/test_lw_host_port.sh
+
       - name: PR CI progress-comment target unit tests
         run: |
           set -euo pipefail
