@@ -28,7 +28,9 @@ docker compose up
 
 Self-hosting flags, environment variables and deployment notes live in
 [Self-hosting](/docs#self-hosting); the complete `open-chat` command reference
-is in [Server CLI](/docs#server-cli).
+is in [Server CLI](/docs#server-cli). A deployment is described by one
+[Open-Chat Configuration](/docs#open-chat-config) document — copy a complete
+deployment from [Configuration Examples](/docs#open-chat-config-examples).
 
 ## 2. Pick a client
 
@@ -38,14 +40,13 @@ is in [Server CLI](/docs#server-cli).
 | JavaScript / React | [`open-chat-go-js-client`](https://git.msgmate.io/msgmate-io/open-chat-go-js-client) | [JS client](/docs#js-client) |
 | Go | [`open-chat-go-golang-client`](https://git.msgmate.io/msgmate-io/open-chat-go-golang-client) | [Go client](/docs#go-client) |
 | Mobile / Android | [`open-chat-go-mobile`](https://git.msgmate.io/msgmate-io/open-chat-go-mobile) | [Mobile client](/docs#mobile-client) |
-| Terminal | private `tui` integration | Available when the `tui` integration is part of the build; see its integration docs |
 | REST / WebSocket | any HTTP client | [REST API](/docs#rest-api) · [WebSockets](/docs#websockets) |
 
 ## 3. Authenticate
 
 Server-to-server integrations use long-lived `ocat_` API tokens:
 
-```
+```http
 Authorization: Bearer ocat_xxxxxxxx
 ```
 
@@ -86,6 +87,8 @@ or open a [WebSocket](/docs#websockets) to stream the reply.
 
 ## Next steps
 
+- [Open-Chat Configuration](/docs#open-chat-config) — the YAML/JSON document, anchors, validation and integration settings.
+- [Configuration Examples](/docs#open-chat-config-examples) — complete deployments for users, bots, MCP, providers and a coding agent.
 - [Bots & Agents](/docs#bots-agents) — configure models, prompts and tools.
 - [Integrations & Tools](/docs#integrations) — extend bots with new capabilities.
 - [`/reference`](/reference) — interactive OpenAPI reference.

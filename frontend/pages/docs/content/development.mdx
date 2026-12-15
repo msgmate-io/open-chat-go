@@ -142,16 +142,16 @@ Components come from the `@open-chat-go/ui` package (see its
 `@/lib/utils` is still provided by the frontend app when the page set compiles
 inside the aggregator.
 
-Documentation pages are plain MDX files in `frontend/pages/docs/content/`; they
-are globbed automatically by `frontend/pages/docs/docs.ts`, so no route
-registration is needed. Frontmatter (`title`, `path`, `description`, `order`,
-`section`, optional `adminOnly`) drives the navigation. `visibility`
-(`public` | `authenticated` | `integration`) plus `integration` additionally
-gate pages that document a restricted integration: visitors without a session
-see *You have to sign in to view these docs*, signed-in visitors without access
-see *You don't have access to view this integration's docs*. Public pages only
-mention such an integration and link to its own docs — never inline its
-material.
+Documentation pages for the public surface are plain MDX files in
+`frontend/pages/docs/content/`; they are globbed automatically by
+`frontend/pages/docs/docs.ts`, so no route registration is needed. Frontmatter
+(`title`, `path`, `description`, `order`, `section`, optional `adminOnly`) drives
+the navigation. Public docs only cover the core and the public integration
+modules. A private integration owns its documentation in its own repository and
+registers it with `Definition.FrontendDocs` (route under
+`/integrations/<name>/`, `Public: false`, asset in its embedded
+`frontend_assets`); those pages are surfaced on the integration overview and are
+never added to the public docs content tree.
 
 ## Useful scripts
 

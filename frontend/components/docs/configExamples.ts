@@ -347,6 +347,62 @@ const customProvider: ConfigExample = {
   ],
 }
 
+const serverCliDeployment: ConfigExample = {
+  id: "server-cli-deployment",
+  title: "Deployment document for open-chat server",
+  summary:
+    "A complete YAML/JSON document for `open-chat server`: SQLite, the public origin, an admin and a 2FA-enabled user, and one bot. Point `OPEN_CHAT_CONFIG` at the file (or pass it with `--config`) instead of repeating the flags in the process environment.",
+  value: {
+    env: {
+      OPENROUTER_API_KEY: "sk-or-v1-...",
+      DB_BACKEND: "sqlite",
+      DB_PATH: "/var/lib/open-chat/data.db",
+      HOST: "0.0.0.0",
+      PORT: "1984",
+      PUBLIC_BASE_URL: "https://chat.example.com",
+      DEBUG: "false",
+    },
+    bootstrap: {
+      users: [
+        adminUser,
+        {
+          username: "mfa-user",
+          password: "$anchors.mfa_user_password",
+          email: "mfa-user@example.com",
+          two_factor_secret: "JBSWY3DPEHPK3PXP",
+          two_factor_recovery_codes: ["11111111", "22222222"],
+        },
+      ],
+      bots: [
+        {
+          primary_owner: "admin",
+          overwrite_if_exists: true,
+          bot: {
+            username: "assistant",
+            name: "Assistant",
+            email: "assistant@example.com",
+            password: "generated-by-the-platform1!",
+          },
+          default_shared_config: {
+            backend: "openrouter",
+            model: "deepseek/deepseek-v4.1-flash-1017",
+            endpoint: "https://openrouter.ai/api/v1",
+            system_prompt: "You are a helpful assistant.",
+          },
+        },
+      ],
+    },
+    anchors: {
+      mfa_user_password: "change-me-before-you-deploy1!",
+    },
+  },
+  outcome: [
+    "`open-chat server --config open-chat.yaml` seeds the admin, the 2FA user and the assistant bot.",
+    "The document is validated before the server starts; unknown top-level keys or integration settings fail fast.",
+    "Provider credentials stay in `env`/`anchors`, so the same document can be promoted between environments.",
+  ],
+}
+
 export const configExamples: Record<string, ConfigExample> = {
   [minimal.id]: minimal,
   [defaultUser.id]: defaultUser,
@@ -355,6 +411,115 @@ export const configExamples: Record<string, ConfigExample> = {
   [integrationSettings.id]: integrationSettings,
   [mcpServers.id]: mcpServers,
   [customProvider.id]: customProvider,
+  [serverCliDeployment.id]: serverCliDeployment,
 }
 
 export const configExampleList = Object.values(configExamples)
+
+/**
+ * Config fragments used by the guide pages. They render through the same
+ * YAML/JSON widget as the complete examples, but are intentionally not listed on
+ * the examples page because they are not complete documents.
+ */
+export const configSnippets: Record<string, ConfigExample> = {
+  "mfa-bootstrap-users": {
+    id: "mfa-bootstrap-users",
+    title: "Bootstrap users with 2FA",
+    summary:
+      "`bootstrap.users` accepts a TOTP secret and recovery codes; the bootstrap definition is authoritative and re-enables 2FA on restart.",
+    value: {
+      bootstrap: {
+        users: [
+          {
+            username: "mfa-user",
+            password: "$anchors.mfa_user_password",
+            email: "mfa-user@example.com",
+            two_factor_secret: "JBSWY3DPEHPK3PXP",
+            two_factor_recovery_codes: ["11111111", "22222222"],
+          },
+        ],
+      },
+    },
+  },
+  "bot-shared-config": {
+    id: "bot-shared-config",
+    title: "Bot shared generation config",
+    summary:
+      "The same object is accepted as JSON or YAML by `PUT /api/v1/bots/{identifier}/config`; `temperature` and `max_tokens` are optional generation limits.",
+    value: {
+      temperature: 0.7,
+      max_tokens: 4096,
+      model: "deepseek/deepseek-v4.1-flash-1017",
+      endpoint: "https://api.deepinfra.com/v1/openai",
+      backend: "deepinfra",
+      context: 10,
+      system_prompt: "You are a helpful assistant.",
+    },
+  },
+  "file-reference": {
+    id: "file-reference",
+    title: "Referencing a text file",
+    summary:
+      "`$file.<path>` reads a text file next to the config document. The marker must be the entire value; absolute paths, `../` escapes and missing or binary files fail the boot.",
+    value: {
+      env: {
+        SYSTEM_PROMPT: "$file.prompts/system.md",
+      },
+    },
+  },
+  "mcp-bootstrap-servers": {
+    id: "mcp-bootstrap-servers",
+    title: "MCP integration settings",
+    summary:
+      "`integrations.<name>.<key>` maps to a runtime variable the integration declares. Structured values stay nested; the loader JSON-encodes them for the integration.",
+    value: {
+      integrations: {
+        mcp: {
+          bootstrap_servers: [
+            {
+              name: "files",
+              transport: "stdio",
+              command: ["mcp-files"],
+            },
+          ],
+          bootstrap_default_owners: "admin",
+        },
+      },
+    },
+  },
+  "custom-provider-registration": {
+    id: "custom-provider-registration",
+    title: "Custom provider registration",
+    summary:
+      "Register a provider id without a code change. `api_key_env` and `api_host_env` are resolved at runtime; `requires_host` refuses an implicit local fallback.",
+    value: {
+      providers: {
+        "internal-gateway": {
+          base_url: "https://gateway.internal/v1",
+          api_key: "$anchors.gateway-key",
+          api_key_env: "INTERNAL_GATEWAY_API_KEY",
+          requires_host: true,
+        },
+      },
+    },
+  },
+  "self-hosting-providers": {
+    id: "self-hosting-providers",
+    title: "Self-hosted provider endpoints",
+    summary:
+      "Built-in and custom providers can be repointed or renamed from the document. Config entries win over built-ins of the same name.",
+    value: {
+      providers: {
+        custom1: {
+          api_key_env: "CUSTOM1_API_KEY",
+          api_host_env: "CUSTOM1_API_HOST",
+          base_url: "https://custom1.internal/v1",
+          requires_host: true,
+        },
+        openai: {
+          base_url: "https://openai-gateway.internal/v1",
+        },
+      },
+    },
+  },
+}

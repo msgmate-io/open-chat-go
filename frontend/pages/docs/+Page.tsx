@@ -3,6 +3,7 @@ import { DocsHeadingAnchor, reactNodeText, Text, TextTypes } from "@open-chat-go
 import { DocsLayout } from "@/components/docs/DocsLayout";
 import { ConfigExample } from "@/components/docs/ConfigExample";
 import { ConfigExampleSelector } from "@/components/docs/ConfigExampleSelector";
+import { DocsCodeBlock } from "@/components/docs/DocsCodeBlock";
 import { DocsIndex } from "@/components/docs/DocsIndex";
 import { DocsAccessNotice } from "@/components/docs/DocsAccessNotice";
 import { getDocGateReason, useDocsAccess } from "@/components/docs/useDocsAccess";
@@ -169,8 +170,12 @@ export default function Page() {
         <Text type={TextTypes.Body5} tag="li" color="muted" className="docs-li" {...props} />
       ),
       a: (props: React.ComponentProps<"a">) => <a className="docs-a" {...props} />,
-      code: (props: React.ComponentProps<"code">) => <code className="docs-code" {...props} />,
-      pre: (props: React.ComponentProps<"pre">) => <pre className="docs-pre" {...props} />,
+      code: ({ className, ...props }: React.ComponentProps<"code">) => (
+        <code className={["docs-code", className].filter(Boolean).join(" ")} {...props} />
+      ),
+      pre: (props: React.ComponentProps<"pre">) => (
+        <DocsCodeBlock className={props.className}>{props.children}</DocsCodeBlock>
+      ),
       table: (props: React.ComponentProps<"table">) => (
         <div className="docs-table-wrap">
           <table className="docs-table" {...props} />

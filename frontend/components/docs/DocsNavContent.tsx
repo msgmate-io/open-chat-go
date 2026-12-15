@@ -12,6 +12,7 @@ import {
 } from "@open-chat-go/ui"
 import { docs } from "@/pages/docs/docs"
 import { useCurrentUser } from "@open-chat-go/ui"
+import { isDocVisible, useDocsAccess } from "./useDocsAccess"
 import { ConnectedThemeSelector } from "@open-chat-go/ui"
 
 type DocsNavContentProps = {
@@ -22,12 +23,18 @@ type DocsNavContentProps = {
 
 export function DocsNavContent({ activeDocPath, onSelect, header }: DocsNavContentProps) {
   const { data: user } = useCurrentUser()
-  // Gated docs stay listed: selecting one renders the sign-in / no-access
-  // notice instead of the private content.
+  const docsAccess = useDocsAccess()
+  // Public docs list only pages the current visitor may read. Private
+  // integration docs stay out of the public navigation until the visitor is
+  // signed in and holds the integration grant; a direct hash still renders the
+  // access notice in the article, never the private content.
   const visibleDocs = useMemo(
-    () => docs.filter((doc) => !doc.adminOnly || !!user?.is_admin),
-    [user?.is_admin],
-  )
+    () =>
+      docs.filter(
+        (doc) => (!doc.adminOnly || !!user?.is_admin) && isDocVisible(doc, docsAccess),
+      ),
+    [docsAccess, user?.is_admin],
+  );
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string, typeof visibleDocs>()
