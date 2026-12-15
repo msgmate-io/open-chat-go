@@ -6,18 +6,21 @@
   glibc,
   zlib,
   openssl,
-  version ? "0.0.611",
-  releaseTag ? "open-chat-staging-0.0.610",
+  version ? "0.0.829",
+  releaseTag ? "open-chat-${version}",
 }:
 
 let
-  # SHA-256 hashes (SRI) of the official GitHub release assets.
+  # SHA-256 hashes (SRI) of the core release assets published on
+  # git.msgmate.io (Forgejo). `lib.fakeHash` marks a placeholder that has
+  # not been recorded yet: run `./nix/update.sh` to download the
+  # published assets and fill in real hashes (see ci#1620).
   # Update along with `version`/`releaseTag` above (see ./update.sh).
   hashes = {
-    x86_64-linux = "sha256-P19dykROTPv23uYWBw6zgMuDbVp7Bk9m7OlipfC2vNU=";
-    aarch64-linux = "sha256-N98MBuBDWAp2OUih/l0JUDv+6xPeVj1BowRoVHt9zDk=";
-    x86_64-darwin = "sha256-DeXzchXcUhhH5cNV0eGUWrI08WrCy8nUcyosOMEPmt8=";
-    aarch64-darwin = "sha256-eRaVrubZB0LEGlhAGa3biwesG1UHwN42KDSOua+hw68=";
+    x86_64-linux = lib.fakeHash;
+    aarch64-linux = lib.fakeHash;
+    x86_64-darwin = lib.fakeHash;
+    aarch64-darwin = lib.fakeHash;
   };
 
   platforms = {
@@ -50,7 +53,7 @@ stdenv.mkDerivation (finalAttrs: {
   inherit version;
 
   src = fetchurl {
-    url = "https://github.com/msgmate-io/open-chat-go/releases/download/${releaseTag}/${asset}";
+    url = "https://git.msgmate.io/open-chat/open-chat-go/releases/download/${releaseTag}/${asset}";
     hash = hashes.${system};
   };
 
@@ -85,8 +88,8 @@ stdenv.mkDerivation (finalAttrs: {
 
   meta = {
     description = "Self-hosted chat server with integrated AI bots and tool integrations";
-    homepage = "https://github.com/msgmate-io/open-chat-go";
-    changelog = "https://github.com/msgmate-io/open-chat-go/releases";
+    homepage = "https://git.msgmate.io/open-chat/open-chat-go";
+    changelog = "https://git.msgmate.io/open-chat/open-chat-go/releases";
     mainProgram = "open-chat";
     platforms = builtins.attrNames platforms;
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];

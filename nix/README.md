@@ -1,6 +1,6 @@
 # Nix
 
-First-class Nix packaging for [open-chat](https://github.com/msgmate-io/open-chat-go):
+First-class Nix packaging for [open-chat](https://git.msgmate.io/open-chat/open-chat-go):
 a flake exposing `packages.<system>.open-chat` (and `default`), `apps`, an
 overlay and a hardened NixOS module.
 
@@ -10,14 +10,14 @@ Supported systems: `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`,
 ## Run without installing
 
 ```bash
-nix run github:msgmate-io/open-chat-go
+nix run git+https://git.msgmate.io/open-chat/open-chat-go
 ```
 
 The server then answers on `http://127.0.0.1:1984`. On first start you must
 provide admin credentials, e.g.:
 
 ```bash
-ROOT_CREDENTIALS='admin:Str0ng!Pass' nix run github:msgmate-io/open-chat-go
+ROOT_CREDENTIALS='admin:Str0ng!Pass' nix run git+https://git.msgmate.io/open-chat/open-chat-go
 ```
 
 The database defaults to `data.db` in the current directory; Redis runs
@@ -27,7 +27,7 @@ no external Redis is reachable).
 ## Install
 
 ```bash
-nix profile install github:msgmate-io/open-chat-go#open-chat
+nix profile install git+https://git.msgmate.io/open-chat/open-chat-go#open-chat
 # or from a local checkout
 nix build .#open-chat
 ./result/bin/open-chat --help
@@ -37,7 +37,7 @@ With the overlay:
 
 ```nix
 {
-  inputs.open-chat.url = "github:msgmate-io/open-chat-go";
+  inputs.open-chat.url = "git+https://git.msgmate.io/open-chat/open-chat-go";
   outputs = { nixpkgs, open-chat, ... }: {
     nixpkgs.overlays = [ open-chat.overlays.default ];
     # pkgs.open-chat is now available
@@ -49,7 +49,7 @@ With the overlay:
 
 ```nix
 {
-  inputs.open-chat.url = "github:msgmate-io/open-chat-go";
+  inputs.open-chat.url = "git+https://git.msgmate.io/open-chat/open-chat-go";
 
   outputs = { nixpkgs, open-chat, ... }: {
     nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
@@ -104,12 +104,13 @@ directory and outbound network access.
 
 ## Why a prebuilt release binary?
 
-The flake packages the official GitHub release asset rather than building Go
-from source. The reason is structural:
+The flake packages the official core release asset published on
+[git.msgmate.io](https://git.msgmate.io/open-chat/open-chat-go) rather than
+building Go from source. The reason is structural:
 
 - `backend/go.mod` no longer hardcodes integrations; they resolve through the
-  generated `backend/go.work` workspace. A `nix run github:...` fetches a GitHub
-  tarball **without** submodules or the fetched integration checkouts, so a
+  generated `backend/go.work` workspace. A `nix run git+https://...` fetches a
+  Forgejo tarball **without** the fetched integration checkouts, so a
   source build would fail to resolve those modules.
 - The canonical build (`backend/full_build.sh`) additionally runs the Vike/npm
   frontend build, `swag init`, and the integration manager
@@ -128,12 +129,15 @@ public submodules initialised and the integrations fetched via
 
 ## Updating the pinned release
 
-`nix/update.sh` bumps `nix/package.nix` to a newer release and refreshes the
-per-system hashes:
+`nix/update.sh` bumps `nix/package.nix` to a newer core release published on
+git.msgmate.io and refreshes the per-system hashes. It talks to the
+`git.msgmate.io` API only (no `gh`, no GitHub access); set `FORGEJO_TOKEN` for
+the token-authenticated path:
 
 ```bash
-./nix/update.sh                       # latest GitHub release
-./nix/update.sh open-chat-staging-0.0.610 0.0.611
+export FORGEJO_TOKEN=...              # omit -> clear auth error from the API
+./nix/update.sh                       # latest non-draft, non-prerelease release
+./nix/update.sh open-chat-0.0.829     # an explicit tag
 ```
 
 Then rebuild:
@@ -141,3 +145,20 @@ Then rebuild:
 ```bash
 nix build .#open-chat
 ```
+
+## Verifying the pin
+
+`nix/verify-pin.sh` checks the pinned release without building it: it resolves
+`https://git.msgmate.io/open-chat/open-chat-go/releases/download/<tag>/<asset>`
+for every supported system, downloads the assets and compares their SHA-256 SRI
+hash with the ones recorded in `nix/package.nix`.
+
+```bash
+./nix/verify-pin.sh                # all four supported systems
+./nix/verify-pin.sh x86_64-linux   # a single system
+```
+
+The script only talks to the `git.msgmate.io` API and never touches GitHub;
+export `FORGEJO_TOKEN` when the repository or the assets are private. It runs in
+the Nix workflow as the `Verify pinned release assets` step, so a stale pin or a
+hash that drifted from the published asset fails PR CI.

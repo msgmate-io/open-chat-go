@@ -96,7 +96,7 @@ A flake provides `packages.<system>.open-chat`, an overlay and a hardened
 `nixosModules.open-chat` / `services.open-chat` module:
 
 ```bash
-nix run github:msgmate-io/open-chat-go
+nix run git+https://git.msgmate.io/open-chat/open-chat-go
 nix build .#open-chat
 ```
 

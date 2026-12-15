@@ -40,6 +40,13 @@ jobs:
             experimental-features = nix-command flakes
             access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
 
+      # The pinned release assets must exist on git.msgmate.io and match the
+      # hashes recorded in nix/package.nix (ci#1622).
+      - name: Verify pinned release assets
+        run: ./nix/verify-pin.sh
+        env:
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
+
       # Builds are not pushed to an external binary cache. The self-hosted
       # runners keep the Nix store warm between runs.
       - name: Check flake
