@@ -52,15 +52,19 @@ doc_section() {
   ' "$doc"
 }
 
+# Use a here-string rather than piping through `grep -q`: these scripts run
+# under `set -o pipefail`, and `grep -q` exits at the first match while the
+# producer can still be writing, which turns a successful match into a
+# SIGPIPE/141 failure on a slow or small-pipe runner (same class as ci#1611).
 expect_in() {
   local haystack="$1" needle="$2" what="$3"
-  printf '%s\n' "$haystack" | grep -Fqi -- "$needle" \
+  grep -Fqi -- "$needle" <<<"$haystack" \
     || fail "${what} must mention '${needle}'"
 }
 
 expect_absent() {
   local haystack="$1" needle="$2" what="$3"
-  if printf '%s\n' "$haystack" | grep -Fqi -- "$needle"; then
+  if grep -Fqi -- "$needle" <<<"$haystack"; then
     fail "${what} must not claim '${needle}'"
   fi
 }
@@ -96,13 +100,13 @@ expect_in "$section" 'not an achievable requirement' "the verifier section"
 # ---------------------------------------------------------------------------
 go_job="$(job_block run-pr-ci-go-tests)"
 [ -n "$go_job" ] || fail "the forge workflow must still define the run-pr-ci-go-tests job"
-printf '%s\n' "$go_job" | grep -Fq -- '--profile core-only' \
+grep -Fq -- '--profile core-only' <<<"$go_job" \
   || fail "run-pr-ci-go-tests must materialize the core-only profile"
 
 # A full (credentialed) profile in the public Go job would silently change the
 # decision: those packages still cannot compile, so the job would go red for a
 # reason that is not the PR's fault.
-if printf '%s\n' "$go_job" | grep -Eq -- '--profile (full|full-ci|full-android)\b'; then
+if grep -Eq -- '--profile (full|full-ci|full-android)\b' <<<"$go_job"; then
   fail "run-pr-ci-go-tests must not materialize a full profile; it has no credential for the private modules"
 fi
 
@@ -116,7 +120,7 @@ expect_in "$priv_job" 'full-profile' "the private dispatch job"
 
 # The guard must keep a feature/bugfix PR out of the private suite: that is the
 # other half of the decision (public PRs stay fast, the promotion PR verifies).
-printf '%s\n' "$priv_job" | grep -Fq "private_scope=\"false\"" \
+grep -Fq 'private_scope="false"' <<<"$priv_job" \
   || fail "the private dispatch must default private_scope to false"
 
 echo "ok: DEVELOPMENT.md and the forge workflow agree on the authoritative verifier (ci#1223)"

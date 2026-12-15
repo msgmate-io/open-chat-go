@@ -37,13 +37,13 @@ fail() {
 
 expect_in() {
   local haystack="$1" needle="$2" what="$3"
-  printf '%s\n' "$haystack" | grep -Fq -- "$needle" \
+  grep -Fq -- "$needle" <<<"$haystack" \
     || fail "${what} must mention '${needle}'"
 }
 
 expect_absent() {
   local haystack="$1" needle="$2" what="$3"
-  if printf '%s\n' "$haystack" | grep -Fqi -- "$needle"; then
+  if grep -Fqi -- "$needle" <<<"$haystack"; then
     fail "${what} must not mention '${needle}'"
   fi
 }
@@ -135,9 +135,9 @@ job_block() {
 
 go_job="$(job_block run-pr-ci-go-tests)"
 [ -n "$go_job" ] || fail "the forge workflow must still define the run-pr-ci-go-tests job"
-printf '%s\n' "$go_job" | grep -Fq -- 'development/scripts/pr-ci-go-coverage-note.sh' \
+grep -Fq -- 'development/scripts/pr-ci-go-coverage-note.sh' <<<"$go_job" \
   || fail "the public core-only Go job must emit the coverage note"
-printf '%s\n' "$go_job" | grep -Fq -- '--profile core-only' \
+grep -Fq -- '--profile core-only' <<<"$go_job" \
   || fail "run-pr-ci-go-tests must still materialize the core-only profile"
 
 defs="$(grep -c '^VERIFIER_JOB=' "$note")"

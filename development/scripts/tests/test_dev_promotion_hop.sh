@@ -73,8 +73,7 @@ extract_raw() { # <step name>
       if ($0 ~ /^[[:space:]]*$/) { print ""; next }
       match($0, /^ */)
       if (RLENGTH < 10) { exit }
-      line = $0
-      sub(/^ {10}/, "", line)
+      line = substr($0, 11)
       print line
     }
   ' "$workflow"
