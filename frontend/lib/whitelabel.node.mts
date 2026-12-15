@@ -70,6 +70,9 @@ test("unsafe logo URLs are rejected", () => {
   assert.equal(resolveWhitelabelLogoURL("data:image/png;base64,AAAA"), undefined)
   assert.equal(resolveWhitelabelLogoURL("//evil.example.com/a.png"), undefined)
   assert.equal(resolveWhitelabelLogoURL("logo.png"), undefined)
+  assert.equal(resolveWhitelabelLogoURL("https://example.com/a.png);background:url(//evil"), undefined)
+  assert.equal(resolveWhitelabelLogoURL('https://example.com/a"b.png'), undefined)
+  assert.equal(resolveWhitelabelLogoURL("https://example.com/a`b.png"), undefined)
   assert.equal(resolveWhitelabelLogoURL(42), undefined)
 })
 

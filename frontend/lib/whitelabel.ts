@@ -68,6 +68,11 @@ function nonEmptyString(value: unknown): string | undefined {
 export function resolveWhitelabelLogoURL(value: unknown): string | undefined {
   const url = nonEmptyString(value)
   if (!url) return undefined
+  // The URL is rendered inside a CSS url(...) by the logo component. Reject
+  // anything that could terminate that context (quotes, parentheses, backticks,
+  // angle brackets, backslashes, whitespace) even though the server already
+  // validates it.
+  if (/[\s\\"'()`<>]/.test(url)) return undefined
   if (url.startsWith("//")) return undefined
   if (url.startsWith("/")) return url
   return /^https?:\/\//i.test(url) ? url : undefined
