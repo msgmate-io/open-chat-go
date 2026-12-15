@@ -37,7 +37,11 @@ import { isMobileAppRuntime } from "@open-chat-go/ui";
 import { useWhitelabel } from "@/hooks/useWhitelabel";
 import {
     formatWhitelabelVersionLine,
+    shouldShowWhitelabelAttribution,
     whitelabelBrandName,
+    whitelabelHomeLinkHidden,
+    whitelabelHomeLinkLabel,
+    whitelabelHomeLinkURL,
     whitelabelLogoURL,
 } from "@/lib/whitelabel";
 import {
@@ -378,6 +382,16 @@ export function LandingHero({
     const whitelabel = useWhitelabel()
     const brandName = whitelabelBrandName(whitelabel, "Open-Chat")
     const logoUrl = whitelabelLogoURL(whitelabel)
+    // Corner quick link ("What can <brand> do?"). The integration may hide it
+    // outright or repoint/relabel it; absent/disabled overrides keep the stock
+    // /overview button, so every value above still falls back to the copy.
+    const homeLinkHidden = whitelabelHomeLinkHidden(whitelabel)
+    const homeLinkURL = whitelabelHomeLinkURL(whitelabel)
+    const homeLinkLabel = whitelabelHomeLinkLabel(whitelabel)
+    // The globally rendered attribution footer sits in the shell's bottom
+    // strip; lift the fixed landing action bar above it so the two never
+    // overlap while a logo override is effective.
+    const actionBarLift = shouldShowWhitelabelAttribution(whitelabel) ? "1.5rem" : "0px"
     const [isVideoOpen, setIsVideoOpen] = useState(false)
     const demoEmbedUrl = toYouTubeEmbedUrl(LANDING_DEMO_VIDEO_URL)
 
@@ -461,7 +475,7 @@ export function LandingHero({
         <div
             data-testid="landing-action-bar"
             className="pointer-events-none fixed bottom-0 left-0 right-0 z-50 flex items-center justify-between gap-2 px-3 md:right-1/3"
-            style={{ paddingBottom: "calc(0.75rem + var(--openchat-safe-bottom, 0px))" }}
+            style={{ paddingBottom: `calc(0.75rem + var(--openchat-safe-bottom, 0px) + ${actionBarLift})` }}
         >
             <Button
                 variant="ghost"
@@ -473,19 +487,40 @@ export function LandingHero({
                 <span className="hidden sm:inline">Documentation</span>
                 <span className="sm:hidden">Docs</span>
             </Button>
-            <div className="relative isolate">
-                <span aria-hidden="true" className="landing-video-glow hidden sm:block" />
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    className="pointer-events-auto relative h-7 select-none gap-1.5 rounded-full border border-border/60 bg-background/80 px-2.5 text-xs font-normal text-foreground shadow-sm backdrop-blur-sm hover:bg-accent hover:text-accent-foreground"
-                    onClick={() => navigateTo("/overview")}
-                >
-                    <Sparkles className="size-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">What can {brandName} do?</span>
-                    <span className="sm:hidden">Product</span>
-                </Button>
-            </div>
+            {!homeLinkHidden && (
+                <div className="relative isolate">
+                    <span aria-hidden="true" className="landing-video-glow hidden sm:block" />
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className="pointer-events-auto relative h-7 select-none gap-1.5 rounded-full border border-border/60 bg-background/80 px-2.5 text-xs font-normal text-foreground shadow-sm backdrop-blur-sm hover:bg-accent hover:text-accent-foreground"
+                        onClick={() => {
+                            if (!homeLinkURL) {
+                                navigateTo("/overview")
+                                return
+                            }
+                            // A same-origin path keeps client-side navigation; an
+                            // absolute URL (e.g. https://home.little-world.com)
+                            // leaves the app shell in the same tab.
+                            if (homeLinkURL.startsWith("/")) {
+                                navigateTo(homeLinkURL)
+                                return
+                            }
+                            window.location.assign(homeLinkURL)
+                        }}
+                    >
+                        <Sparkles className="size-3.5" aria-hidden="true" />
+                        {homeLinkLabel ? (
+                            <span data-whitelabel-skip="" className="max-w-[12rem] truncate">{homeLinkLabel}</span>
+                        ) : (
+                            <>
+                                <span className="hidden sm:inline">What can {brandName} do?</span>
+                                <span className="sm:hidden">Product</span>
+                            </>
+                        )}
+                    </Button>
+                </div>
+            )}
         </div>
         <Dialog open={isVideoOpen} onOpenChange={setIsVideoOpen}>
             <DialogContent className="max-w-3xl gap-0 overflow-hidden border-border/60 p-0 sm:max-w-3xl">

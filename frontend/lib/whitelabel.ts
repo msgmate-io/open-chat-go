@@ -25,6 +25,8 @@ export const WHITELABEL_MAX_REPLACEMENTS = 100
 export const WHITELABEL_MAX_FIND = 200
 /** Longest accepted replacement text (mirrors the integration's cap). */
 export const WHITELABEL_MAX_REPLACE = 400
+/** Longest accepted corner quick-link label (mirrors the integration's cap). */
+export const WHITELABEL_MAX_HOME_LINK_LABEL = 80
 
 export type WhitelabelTypewriterSlide = {
   model: string
@@ -42,11 +44,24 @@ export type WhitelabelLogo = {
   alt?: string
 }
 
+/**
+ * The landing page corner quick link ("What can <brand> do?"). `hidden` wins
+ * over the other fields: while it is true the button is not rendered at all.
+ * `url` and `label` are each optional and fall back to the stock `/overview`
+ * target and "What can <brand> do?" copy.
+ */
+export type WhitelabelHomeLink = {
+  hidden?: boolean
+  url?: string
+  label?: string
+}
+
 export type WhitelabelOverrides = {
   enabled: boolean
   brandName?: string
   versionLine?: string
   logo?: WhitelabelLogo
+  homeLink?: WhitelabelHomeLink
   typewriter?: WhitelabelTypewriterSlide[]
   textReplacements?: WhitelabelTextReplacement[]
 }
@@ -78,6 +93,20 @@ export function resolveWhitelabelLogoURL(value: unknown): string | undefined {
   return /^https?:\/\//i.test(url) ? url : undefined
 }
 
+/**
+ * Accepts only an absolute http(s) URL or a same-origin absolute path for the
+ * corner quick link. A `javascript:`/`data:`/protocol-relative target is never
+ * turned into a navigation destination. The server applies the same rule.
+ */
+export function resolveWhitelabelLinkURL(value: unknown): string | undefined {
+  const url = nonEmptyString(value)
+  if (!url) return undefined
+  if (/[\s\\"'<>]/.test(url)) return undefined
+  if (url.startsWith("//")) return undefined
+  if (url.startsWith("/")) return url
+  return /^https?:\/\//i.test(url) ? url : undefined
+}
+
 function parseTypewriter(raw: unknown): WhitelabelTypewriterSlide[] | undefined {
   if (!Array.isArray(raw)) return undefined
   const slides: WhitelabelTypewriterSlide[] = []
@@ -97,8 +126,7 @@ function parseTypewriter(raw: unknown): WhitelabelTypewriterSlide[] | undefined 
   return slides.length > 0 ? slides : undefined
 }
 
-function parseTextReplacements(raw: unknown): WhitelabelTextReplacement[] | undefined {
-  if (!Array.isArray(raw)) return undefined
+function parseTextReplacements(raw: unknown): WhitelabelTextReplacement[] | undefined {  if (!Array.isArray(raw)) return undefined
   const replacements: WhitelabelTextReplacement[] = []
   const seen = new Set<string>()
   for (const entry of raw) {
@@ -114,6 +142,22 @@ function parseTextReplacements(raw: unknown): WhitelabelTextReplacement[] | unde
     replacements.push({ find, replace })
   }
   return replacements.length > 0 ? replacements : undefined
+}
+
+function parseHomeLink(raw: unknown): WhitelabelHomeLink | undefined {
+  if (!raw || typeof raw !== "object") return undefined
+  const record = raw as Record<string, unknown>
+  if (record.hidden === true) return { hidden: true }
+
+  const homeLink: WhitelabelHomeLink = {}
+  const url = resolveWhitelabelLinkURL(record.url)
+  if (url) homeLink.url = url
+  const label = nonEmptyString(record.label)
+  if (label && label.length <= WHITELABEL_MAX_HOME_LINK_LABEL) {
+    homeLink.label = label
+  }
+  if (!homeLink.url && !homeLink.label) return undefined
+  return homeLink
 }
 
 /**
@@ -151,11 +195,15 @@ export function resolveWhitelabelOverrides(raw: unknown): WhitelabelOverrides {
   const replacements = parseTextReplacements(record.text_replacements)
   if (replacements) resolved.textReplacements = replacements
 
+  const homeLink = parseHomeLink(record.home_link)
+  if (homeLink) resolved.homeLink = homeLink
+
   // `enabled` without a single usable slot is still a no-op.
   if (
     !resolved.brandName &&
     !resolved.versionLine &&
     !resolved.logo &&
+    !resolved.homeLink &&
     !resolved.typewriter &&
     !resolved.textReplacements
   ) {
@@ -236,4 +284,42 @@ export function whitelabelLogoURL(overrides: WhitelabelOverrides): string | unde
  */
 export function whitelabelBrandName(overrides: WhitelabelOverrides, fallback: string): string {
   return overrides.enabled ? overrides.brandName ?? fallback : fallback
+}
+
+/** True only while the integration explicitly hides the corner quick link. */
+export function whitelabelHomeLinkHidden(overrides: WhitelabelOverrides): boolean {
+  return overrides.enabled === true && overrides.homeLink?.hidden === true
+}
+
+/**
+ * Configured corner quick-link destination, or `undefined` for the stock
+ * `/overview` target.
+ */
+export function whitelabelHomeLinkURL(overrides: WhitelabelOverrides): string | undefined {
+  return overrides.enabled ? overrides.homeLink?.url : undefined
+}
+
+/**
+ * Configured corner quick-link label, or `undefined` for the stock
+ * "What can <brand> do?" copy.
+ */
+export function whitelabelHomeLinkLabel(overrides: WhitelabelOverrides): string | undefined {
+  return overrides.enabled ? overrides.homeLink?.label : undefined
+}
+
+/** Destination of the "powered by" attribution that accompanies a logo override. */
+export const WHITELABEL_ATTRIBUTION_HREF = "https://msgmate.io"
+
+/** Copy of the "powered by" attribution shown while a logo override is effective. */
+export const WHITELABEL_ATTRIBUTION_LABEL = "Powered by open-source Open Chat"
+
+/**
+ * By the integration's contract the `logo` slot is present only while its own
+ * opt-in flag is on and it carries a usable value, so this predicate is exactly
+ * "the logo override is active". The attribution footer is deliberately tied to
+ * the logo slot and not merely to `enabled`: an admin who only changed the brand
+ * name or typewriter copy must not sprout a footer on the stock frontend.
+ */
+export function shouldShowWhitelabelAttribution(overrides: WhitelabelOverrides): boolean {
+  return overrides.enabled === true && Boolean(overrides.logo?.url)
 }

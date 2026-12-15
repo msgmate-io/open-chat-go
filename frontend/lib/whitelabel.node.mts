@@ -10,12 +10,19 @@ import assert from "node:assert/strict"
 
 import {
   NO_WHITELABEL_OVERRIDES,
+  WHITELABEL_ATTRIBUTION_HREF,
+  WHITELABEL_ATTRIBUTION_LABEL,
   formatWhitelabelVersionLine,
   isWhitelabelTextReplacementRoute,
   replaceWhitelabelText,
+  resolveWhitelabelLinkURL,
   resolveWhitelabelLogoURL,
   resolveWhitelabelOverrides,
+  shouldShowWhitelabelAttribution,
   whitelabelBrandName,
+  whitelabelHomeLinkHidden,
+  whitelabelHomeLinkLabel,
+  whitelabelHomeLinkURL,
   whitelabelLogoURL,
 } from "./whitelabel.ts"
 
@@ -126,8 +133,129 @@ test("the replacement layer only runs on public marketing routes", () => {
   assert.equal(isWhitelabelTextReplacementRoute(undefined), false)
 })
 
-test("brand and logo helpers fall back to the stock value", () => {
-  assert.equal(whitelabelBrandName(NO_WHITELABEL_OVERRIDES, "Open-Chat"), "Open-Chat")
+test("the attribution footer only appears while a logo override is effective", () => {
+  assert.equal(shouldShowWhitelabelAttribution(NO_WHITELABEL_OVERRIDES), false)
+  assert.equal(shouldShowWhitelabelAttribution({ enabled: true }), false)
+  assert.equal(shouldShowWhitelabelAttribution({ enabled: true, brandName: "Acme" }), false)
+  assert.equal(
+    shouldShowWhitelabelAttribution({ enabled: true, versionLine: "by Acme" }),
+    false,
+  )
+  assert.equal(
+    shouldShowWhitelabelAttribution({
+      enabled: true,
+      logo: { url: "/public/whitelabel/logo?v=1781560000" },
+    }),
+    true,
+  )
+  assert.equal(
+    shouldShowWhitelabelAttribution({
+      enabled: false,
+      logo: { url: "/public/whitelabel/logo?v=1781560000" },
+    }),
+    false,
+  )
+})
+
+test("a resolved payload with a logo override shows the attribution ahead of the stock value", () => {
+  const resolved = resolveWhitelabelOverrides({
+    enabled: true,
+    logo: { url: "https://cdn.example.com/acme.png", alt: "Acme" },
+  })
+  assert.equal(shouldShowWhitelabelAttribution(resolved), true)
+
+  // The stock logo URL is accepted, but it is still no override.
+  assert.equal(
+    shouldShowWhitelabelAttribution(resolveWhitelabelOverrides({ enabled: true, brand_name: "Acme" })),
+    false,
+  )
+})
+
+test("the attribution points at msgmate.io and keeps the stock copy", () => {
+  assert.equal(WHITELABEL_ATTRIBUTION_HREF, "https://msgmate.io")
+  assert.equal(WHITELABEL_ATTRIBUTION_LABEL, "Powered by open-source Open Chat")
+  // An admin replacement must never rewrite the attribution itself; the
+  // component carries `data-whitelabel-skip`, and the replacement function only
+  // applies to whole text nodes it is given, never to this constant.
+  assert.equal(
+    replaceWhitelabelText(WHITELABEL_ATTRIBUTION_LABEL, [
+      { find: "Open Chat", replace: "Acme" },
+    ]),
+    WHITELABEL_ATTRIBUTION_LABEL,
+  )
+})
+
+test("the corner quick link can be hidden, repointed or relabelled", () => {
+  const hidden = resolveWhitelabelOverrides({ enabled: true, home_link: { hidden: true } })
+  assert.deepEqual(hidden.homeLink, { hidden: true })
+  assert.equal(whitelabelHomeLinkHidden(hidden), true)
+  assert.equal(whitelabelHomeLinkURL(hidden), undefined)
+  assert.equal(whitelabelHomeLinkLabel(hidden), undefined)
+
+  const repointed = resolveWhitelabelOverrides({
+    enabled: true,
+    home_link: { url: "https://home.little-world.com", label: "Little World" },
+  })
+  assert.deepEqual(repointed.homeLink, {
+    url: "https://home.little-world.com",
+    label: "Little World",
+  })
+  assert.equal(whitelabelHomeLinkHidden(repointed), false)
+  assert.equal(whitelabelHomeLinkURL(repointed), "https://home.little-world.com")
+  assert.equal(whitelabelHomeLinkLabel(repointed), "Little World")
+
+  // A same-origin path is a valid destination too; a label-only override keeps
+  // the stock /overview target.
+  const labelOnly = resolveWhitelabelOverrides({ enabled: true, home_link: { label: "Home" } })
+  assert.deepEqual(labelOnly.homeLink, { label: "Home" })
+  assert.equal(whitelabelHomeLinkURL(labelOnly), undefined)
+  assert.equal(whitelabelHomeLinkLabel(labelOnly), "Home")
+  assert.equal(
+    whitelabelHomeLinkURL(resolveWhitelabelOverrides({ enabled: true, home_link: { url: "/home" } })),
+    "/home",
+  )
+})
+
+test("unsafe or empty quick-link values degrade to the stock button", () => {
+  assert.equal(resolveWhitelabelLinkURL("https://home.little-world.com"), "https://home.little-world.com")
+  assert.equal(resolveWhitelabelLinkURL("/overview"), "/overview")
+  assert.equal(resolveWhitelabelLinkURL("javascript:alert(1)"), undefined)
+  assert.equal(resolveWhitelabelLinkURL("data:text/html,<script>alert(1)</script>"), undefined)
+  assert.equal(resolveWhitelabelLinkURL("//evil.example.com"), undefined)
+  assert.equal(resolveWhitelabelLinkURL("home.little-world.com"), undefined)
+  assert.equal(resolveWhitelabelLinkURL('https://example.com/a"b'), undefined)
+  assert.equal(resolveWhitelabelLinkURL(42), undefined)
+
+  assert.deepEqual(
+    resolveWhitelabelOverrides({ enabled: true, home_link: { url: "javascript:alert(1)" } }),
+    NO_WHITELABEL_OVERRIDES,
+  )
+  assert.deepEqual(
+    resolveWhitelabelOverrides({ enabled: true, home_link: { hidden: false } }),
+    NO_WHITELABEL_OVERRIDES,
+  )
+  // At least one usable slot keeps the payload alive when the quick link is the
+  // only override.
+  const onlyQuickLink = resolveWhitelabelOverrides({
+    enabled: true,
+    home_link: { url: "https://home.little-world.com" },
+  })
+  assert.equal(onlyQuickLink.enabled, true)
+  assert.equal(whitelabelHomeLinkURL(onlyQuickLink), "https://home.little-world.com")
+})
+
+test("quick-link helpers are inert while the integration is disabled", () => {
+  const disabled = resolveWhitelabelOverrides({
+    enabled: false,
+    home_link: { url: "https://home.little-world.com", label: "Home" },
+  })
+  assert.equal(disabled.homeLink, undefined)
+  assert.equal(whitelabelHomeLinkHidden(disabled), false)
+  assert.equal(whitelabelHomeLinkURL(disabled), undefined)
+  assert.equal(whitelabelHomeLinkLabel(disabled), undefined)
+})
+
+test("brand and logo helpers fall back to the stock value", () => {  assert.equal(whitelabelBrandName(NO_WHITELABEL_OVERRIDES, "Open-Chat"), "Open-Chat")
   assert.equal(whitelabelBrandName({ enabled: true, brandName: "Acme" }, "Open-Chat"), "Acme")
   assert.equal(whitelabelBrandName({ enabled: true }, "Open-Chat"), "Open-Chat")
   assert.equal(
