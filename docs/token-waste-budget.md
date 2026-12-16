@@ -69,7 +69,16 @@ part of the document, which keeps the report safe to paste on a ticket.
 
 Per-interaction counters are derived from the usage envelope rows; the
 tool-call counters come from the tool-call audit trail. Both are aggregated, not
-raw:
+raw.
+
+> **Note on names.** The repository does not persist a usage-envelope table: the
+> per-turn token accounting is emitted by `backend/usageobs` and summarised by
+> `backend/coderperf`, while tool-call detail lives with the message records
+> (`backend/database/message_tool_calls.go`). The statement below is therefore a
+> *template*: map `usage_envelopes` / `tool_call_audit` onto whatever export the
+> deployment actually has (log-derived table, analytics replica or a
+> `coderperf` dump) and keep the projection — the column set is what
+> `tokenwaste.Interaction` consumes.
 
 ```sql
 -- One row per coding interaction (chat turn) over the last 14 days.
