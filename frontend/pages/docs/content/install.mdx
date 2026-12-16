@@ -96,7 +96,7 @@ A flake provides `packages.<system>.open-chat`, an overlay and a hardened
 `nixosModules.open-chat` / `services.open-chat` module:
 
 ```bash
-nix run github:msgmate-io/open-chat-go
+nix run git+https://git.msgmate.io/open-chat/open-chat-go
 nix build .#open-chat
 ```
 
@@ -153,7 +153,7 @@ development frontend and Redis on `http://localhost:1984`.
 
 Every release attaches self-contained `linux`, `darwin` and `windows` binaries
 (for `amd64` and `arm64`) to the
-[GitHub Releases](https://git.msgmate.io/open-chat/open-chat-go/releases) page.
+[release page](https://git.msgmate.io/open-chat/open-chat-go/releases).
 Download the asset for your platform, make it executable and run it directly:
 
 ```bash
