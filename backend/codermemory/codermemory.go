@@ -268,6 +268,15 @@ func (i *Index) Stats() Stats {
 	return i.stats
 }
 
+// Remote returns the hive-mind side installed on the index (nil when the lane
+// runs offline). The bind layer uses it to rebuild the index when the
+// integration re-installs its remote.
+func (i *Index) Remote() Remote {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.remote
+}
+
 // Record validates, normalises and stores one completion record, then publishes
 // it to the hive mind. A remote failure is counted but does not lose the local
 // record, so a later lookup still answers.
