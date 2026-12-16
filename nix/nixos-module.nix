@@ -171,7 +171,7 @@ in
 
     systemd.services.open-chat = {
       description = "Open Chat server";
-      documentation = [ "https://github.com/msgmate-io/open-chat-go" ];
+      documentation = [ "https://git.msgmate.io/open-chat/open-chat-go" ];
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];

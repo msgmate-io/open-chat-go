@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ci#1283: tool-call arguments and results are the largest and most numerous
@@ -236,11 +237,8 @@ func StoreMessageToolCallDetails(tx *gorm.DB, messageID uint, raw []json.RawMess
 	if err := tx.Unscoped().Where("message_id = ?", messageID).Delete(&MessageToolCallDetail{}).Error; err != nil {
 		return err
 	}
-	for i := range details {
-		details[i].MessageId = messageID
-	}
-	if err := tx.Create(&details).Error; err != nil {
-		return fmt.Errorf("failed to store tool-call details for message %d: %w", messageID, err)
+	if err := upsertToolCallDetails(tx, messageID, details); err != nil {
+		return err
 	}
 
 	encoded, err := json.Marshal(summary)
@@ -318,4 +316,31 @@ func (MessageToolCallDetailMigration) Migrate(db *gorm.DB) error {
 			}
 			return nil
 		}).Error
+}
+
+// upsertToolCallDetails writes the detail rows of one message and keeps the
+// write idempotent (ci#1581).
+//
+// StoreMessageToolCallDetails hard-deletes the previous rows first, but
+// delete-then-insert is not atomic against a second writer: two pods replaying
+// the boot migration during a rolling restart (or a replay racing a live
+// update) can both pass the delete and one of them then hits
+// `idx_message_tool_call_ordinal` with SQLSTATE 23505, which crash-looped the
+// backend at boot. The index does not include `deleted_at`, so a soft-deleted
+// tombstone occupies the (message_id, ordinal) slot as well.
+//
+// ON CONFLICT (message_id, ordinal) DO UPDATE makes the write converge instead
+// of failing, and clears `deleted_at` (UpdateAll maps every non-PK column to
+// the incoming row) so a tombstone is resurrected rather than left invisible.
+func upsertToolCallDetails(tx *gorm.DB, messageID uint, details []MessageToolCallDetail) error {
+	for i := range details {
+		details[i].MessageId = messageID
+	}
+	if err := tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "message_id"}, {Name: "ordinal"}},
+		UpdateAll: true,
+	}).Create(&details).Error; err != nil {
+		return fmt.Errorf("failed to store tool-call details for message %d: %w", messageID, err)
+	}
+	return nil
 }

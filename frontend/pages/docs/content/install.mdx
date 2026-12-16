@@ -30,7 +30,7 @@ sudo apt-get install open-chat
 
 The package creates an `open-chat` system user, installs a systemd unit and
 starts the server on `127.0.0.1:1984`. State lives in `/var/lib/open-chat`
-(`data.db`) and configuration in `/etc/open-chat/open-chat.json`.
+(`data.db`) and configuration in `/etc/open-chat/open-chat.yaml` (or `open-chat.json`).
 
 On first start a random admin password is generated and written to the journal:
 
@@ -50,7 +50,7 @@ Upgrades arrive through `apt upgrade`. `apt remove open-chat` keeps the
 database; `apt purge open-chat` removes `/var/lib/open-chat`.
 
 Maintainer documentation for building and signing packages lives in
-[`development/ci/packaging/README.md`](https://git.msgmate.io/msgmate-io/open-chat-go-ci/blob/main/packaging/README.md).
+[`development/ci/packaging/README.md`](https://git.msgmate.io/msgmate-io/open-chat-go-ci/src/branch/main/packaging/README.md).
 
 ## Linux (portable AppImage)
 
@@ -73,7 +73,7 @@ AppImage again while the server is up just reopens the UI instead of starting a
 second instance. Pass `--appimage-extract-and-run` on hosts without FUSE.
 
 Maintainer build and usage details for the AppImage live in
-[`development/ci/packaging/appimage`](https://git.msgmate.io/msgmate-io/open-chat-go-ci/blob/main/packaging/appimage).
+[`development/ci/packaging/appimage`](https://git.msgmate.io/msgmate-io/open-chat-go-ci/src/branch/main/packaging/appimage).
 
 ## macOS (Homebrew)
 
@@ -87,7 +87,7 @@ open-chat status
 
 Data and logs live under `$(brew --prefix)/var/open-chat` and
 `$(brew --prefix)/var/log`. See the Homebrew
-[maintainer guide](https://git.msgmate.io/msgmate-io/open-chat-go-ci/blob/main/homebrew/README.md)
+[maintainer guide](https://git.msgmate.io/msgmate-io/open-chat-go-ci/src/branch/main/homebrew/README.md)
 for details.
 
 ## Nix / NixOS
@@ -96,12 +96,12 @@ A flake provides `packages.<system>.open-chat`, an overlay and a hardened
 `nixosModules.open-chat` / `services.open-chat` module:
 
 ```bash
-nix run github:msgmate-io/open-chat-go
+nix run git+https://git.msgmate.io/open-chat/open-chat-go
 nix build .#open-chat
 ```
 
 The flake packages the official release binary. See the
-[Nix guide](https://git.msgmate.io/open-chat/open-chat-go/blob/main/nix/README.md)
+[Nix guide](https://git.msgmate.io/open-chat/open-chat-go/src/branch/dev/nix/README.md)
 for the NixOS module options.
 
 ## Windows
@@ -130,7 +130,7 @@ Windows SCM. Because the service runs that copied binary, re-run
 `open-chat install --force` from an elevated shell after every
 `winget upgrade`/`scoop update` so the service picks up the new version.
 
-See the [Windows guide](https://git.msgmate.io/msgmate-io/open-chat-go-ci/blob/main/windows/README.md)
+See the [Windows guide](https://git.msgmate.io/msgmate-io/open-chat-go-ci/src/branch/main/windows/README.md)
 for the full channel comparison and upgrade runbook.
 
 ## Docker
@@ -153,7 +153,7 @@ development frontend and Redis on `http://localhost:1984`.
 
 Every release attaches self-contained `linux`, `darwin` and `windows` binaries
 (for `amd64` and `arm64`) to the
-[GitHub Releases](https://git.msgmate.io/open-chat/open-chat-go/releases) page.
+[release page](https://git.msgmate.io/open-chat/open-chat-go/releases).
 Download the asset for your platform, make it executable and run it directly:
 
 ```bash

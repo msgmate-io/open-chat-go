@@ -42,11 +42,26 @@ jobs:
 
       # Builds are not pushed to an external binary cache. The self-hosted
       # runners keep the Nix store warm between runs.
+      - name: Verify pinned release assets
+        id: pin
+        # Proves the pinned git.msgmate.io asset URL resolves and that the SRI
+        # hashes match. Skips (published=false) while the core release job has
+        # not produced assets yet, see ci#1620.
+        run: nix/verify-pin.sh
+        env:
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
+
+      - name: Report unpublished pin
+        if: steps.pin.outputs.published != 'true'
+        run: echo "::warning::open-chat core release assets are not published on git.msgmate.io yet (ci#1620); skipping nix build .#open-chat and the binary smoke test."
+
       - name: Check flake
         run: nix flake check --print-build-logs
 
       - name: Build default package
+        if: steps.pin.outputs.published == 'true'
         run: nix build .#open-chat --print-build-logs
 
       - name: Smoke test binary
+        if: steps.pin.outputs.published == 'true'
         run: ./result/bin/open-chat --version || ./result/bin/open-chat --help

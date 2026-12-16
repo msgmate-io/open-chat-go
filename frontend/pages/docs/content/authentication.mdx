@@ -8,11 +8,15 @@ section: API
 
 Open Chat Go supports three ways to authenticate to the API.
 
+Deployments that include an identity-provider integration can also sign users in
+through OIDC; its configuration is documented on the integration overview at
+`/integrations/identity_provider`.
+
 ## Session cookies
 
 Browser clients sign in through the frontend, which calls:
 
-```
+```http
 POST /api/v1/user/login
 Content-Type: application/json
 
@@ -34,7 +38,7 @@ bundled clients. Create and manage them under **Profile → API Tokens** or via:
 
 Send the token as a bearer header:
 
-```
+```http
 Authorization: Bearer ocat_xxxxxxxx
 ```
 
@@ -61,28 +65,14 @@ Users can enable TOTP-based 2FA:
 ### Pre-configuring 2FA for bootstrap users
 
 TOTP can be provisioned declaratively for users declared under
-`bootstrap.users` in `open-chat.json` / `open-chat.yaml`. When the server
+`bootstrap.users` in `open-chat.yaml` / `open-chat.json`. When the server
 starts it normalizes and stores the secret, enables 2FA and, if provided,
 seeds the recovery codes (bcrypt-hashed) exactly like the interactive
 `confirm` endpoint. The bootstrap definition is authoritative: changing
 `two_factor_secret` rotates the secret and invalidates previously issued
 recovery codes.
 
-```json
-{
-  "bootstrap": {
-    "users": [
-      {
-        "username": "mfa-user",
-        "password": "$anchors.mfa_user_password",
-        "email": "mfa-user@example.com",
-        "two_factor_secret": "JBSWY3DPEHPK3PXP",
-        "two_factor_recovery_codes": ["11111111", "22222222"]
-      }
-    ]
-  }
-}
-```
+<ConfigExample id="mfa-bootstrap-users" />
 
 A `two_factor_secret` is a credential: prefer referencing a secret from your
 config anchor/vault block (`$anchors.<name>`) rather than committing it inline.
