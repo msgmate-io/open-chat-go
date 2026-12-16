@@ -389,7 +389,12 @@ def audit_tile(
         record.add("bad-metadata", "error", f"sidecar metadata is not valid JSON: {meta['__invalid__']}")
         meta = {}
     elif not meta:
-        record.add("no-metadata", "error", "clip has no .clip.json provenance sidecar")
+        if clip_path.suffix.lower() in VIDEO_SUFFIXES:
+            record.add("no-metadata", "error", "clip has no .clip.json provenance sidecar")
+        else:
+            # Poster stills are static images rendered inside a tile; only
+            # moving clips are required to carry provenance metadata.
+            record.add("poster-only", "info", "still poster - no provenance sidecar required")
     else:
         record.run_id = _run_id(meta)
         record.theme = _theme(meta)
@@ -570,7 +575,7 @@ def render_markdown(audits: Iterable[TileAudit], *, title: str = "Landing simula
         "",
         f"Tiles audited: **{len(audits)}** - errors: **{errors}** - warnings: **{warnings}**",
         "",
-        "| scenario | old issue | new run id | new clip | QA status |",
+        "| scenario | findings | run id (provenance) | clip | QA status |",
         "| --- | --- | --- | --- | --- |",
     ]
     for record in audits:
