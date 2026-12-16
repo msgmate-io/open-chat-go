@@ -105,12 +105,13 @@ directory and outbound network access.
 ## Why a prebuilt release binary?
 
 The flake packages the official core release asset published on
-[git.msgmate.io](https://git.msgmate.io/open-chat/open-chat-go) rather than
-building Go from source. The reason is structural:
+`https://git.msgmate.io/open-chat/open-chat-go/releases` rather than building Go
+from source. The reason is structural:
 
 - `backend/go.mod` no longer hardcodes integrations; they resolve through the
-  generated `backend/go.work` workspace. A `nix run git+https://...` fetches a
-  Forgejo tarball **without** the fetched integration checkouts, so a
+  generated `backend/go.work` workspace. A flake ref such as
+  `git+https://git.msgmate.io/open-chat/open-chat-go` fetches a plain source
+  tarball **without** submodules or the fetched integration checkouts, so a
   source build would fail to resolve those modules.
 - The canonical build (`backend/full_build.sh`) additionally runs the Vike/npm
   frontend build, `swag init`, and the integration manager
@@ -129,36 +130,34 @@ public submodules initialised and the integrations fetched via
 
 ## Updating the pinned release
 
-`nix/update.sh` bumps `nix/package.nix` to a newer core release published on
-git.msgmate.io and refreshes the per-system hashes. It talks to the
-`git.msgmate.io` API only (no `gh`, no GitHub access); set `FORGEJO_TOKEN` for
-the token-authenticated path:
+`nix/update.sh` bumps `nix/package.nix` to a newer release published on
+`git.msgmate.io` and refreshes the per-system SRI hashes. It talks to the
+Forgejo API only — no `gh` and no GitHub access is required:
 
 ```bash
-export FORGEJO_TOKEN=...              # omit -> clear auth error from the API
-./nix/update.sh                       # latest non-draft, non-prerelease release
-./nix/update.sh open-chat-0.0.829     # an explicit tag
+./nix/update.sh                                 # newest published release
+./nix/update.sh open-chat-staging-0.0.846       # explicit release tag
+./nix/update.sh open-chat-staging-0.0.846 0.0.847   # tag + asset version
 ```
+
+Authentication (only needed for private repositories / rate limits):
+
+```bash
+export FORGEJO_TOKEN=...   # git.msgmate.io token with repository read access
+```
+
+Without a token, an API request that requires authentication aborts with an
+explicit `unauthenticated:` error instead of silently keeping a stale pin.
+
+`nix/verify-pin.sh` checks that the pinned tag actually has assets on
+`git.msgmate.io` and that the pinned hashes match them (the Nix workflow runs it
+as the "Verify pinned release assets" step). While the core release job
+(ci#1620) has not produced assets yet, the script reports
+`published=false` and the workflow skips `nix build .#open-chat`; use
+`./nix/verify-pin.sh --strict` to make an unpublished pin a hard failure.
 
 Then rebuild:
 
 ```bash
 nix build .#open-chat
 ```
-
-## Verifying the pin
-
-`nix/verify-pin.sh` checks the pinned release without building it: it resolves
-`https://git.msgmate.io/open-chat/open-chat-go/releases/download/<tag>/<asset>`
-for every supported system, downloads the assets and compares their SHA-256 SRI
-hash with the ones recorded in `nix/package.nix`.
-
-```bash
-./nix/verify-pin.sh                # all four supported systems
-./nix/verify-pin.sh x86_64-linux   # a single system
-```
-
-The script only talks to the `git.msgmate.io` API and never touches GitHub;
-export `FORGEJO_TOKEN` when the repository or the assets are private. It runs in
-the Nix workflow as the `Verify pinned release assets` step, so a stale pin or a
-hash that drifted from the published asset fails PR CI.

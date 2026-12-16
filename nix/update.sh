@@ -1,218 +1,200 @@
 #!/usr/bin/env bash
-# Update nix/package.nix to a core release published on git.msgmate.io (Forgejo).
+# Update nix/package.nix to a new open-chat release published on git.msgmate.io.
 #
-# No GitHub CLI and no GitHub access are required: releases, assets and asset
-# hashes are resolved through the git.msgmate.io API.
+# The canonical source of truth for open-chat core releases is
+# https://git.msgmate.io/open-chat/open-chat-go (the GitHub repository is a
+# read-only mirror and carries no release assets), so this script talks to the
+# Forgejo API only. `gh` / GitHub access are not needed.
 #
 # Usage:
-#   ./nix/update.sh                   # newest published non-draft core release
-#   ./nix/update.sh <tag>             # an explicit tag, e.g. open-chat-0.0.829
-#   ./nix/update.sh <tag> <version>   # explicit asset version override
+#   ./nix/update.sh                          # newest published release
+#   ./nix/update.sh <release-tag> [asset-version]
 #
-# Environment:
-#   FORGEJO_TOKEN   token used for the git.msgmate.io API and asset downloads.
-#                   Required for private repositories; the script exits with a
-#                   clear error when access is rejected and no token is set.
-#   FORGEJO_HOST    defaults to git.msgmate.io
-#   OPENCHAT_REPO   defaults to open-chat/open-chat-go
-#   PKG_FILE        defaults to nix/package.nix next to this script
+# The release tag and the version embedded in the binary asset names can
+# differ (the build bumps the version before packaging), so the script accepts
+# an explicit asset version as the second argument:
+#   ./nix/update.sh open-chat-staging-0.0.846 0.0.847
+#
+# Authentication:
+#   export FORGEJO_TOKEN=...        # or MSGMATE_TOKEN, or OPEN_CHAT_TOKEN
+# The token is only needed for private repositories / rate limited setups. If
+# the API rejects an anonymous request the script aborts with an explicit
+# "unauthenticated" error instead of falling back to a stale pin.
+#
+# Overrides:
+#   FORGEJO_HOST=https://git.msgmate.io   (API root, default https://git.msgmate.io)
+#   OPEN_CHAT_REPO=open-chat/open-chat-go (default)
+#   RELEASE_BASE_URL=...                  (asset download base, default
+#                                          https://git.msgmate.io/open-chat/open-chat-go/releases/download)
 set -euo pipefail
 
-HOST="${FORGEJO_HOST:-git.msgmate.io}"
-REPO="${OPENCHAT_REPO:-open-chat/open-chat-go}"
-API="https://${HOST}/api/v1/repos/${REPO}"
+API_HOST="${FORGEJO_HOST:-https://git.msgmate.io}"
+API_HOST="${API_HOST%/}"
+REPO="${OPEN_CHAT_REPO:-open-chat/open-chat-go}"
+RELEASE_BASE_URL="${RELEASE_BASE_URL:-${API_HOST}/${REPO}/releases/download}"
 PKG_FILE="${PKG_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/package.nix}"
-TOKEN="${FORGEJO_TOKEN:-${GITEA_TOKEN:-}}"
 
-die() {
-  echo "error: $*" >&2
-  exit 1
+TOKEN="${FORGEJO_TOKEN:-${MSGMATE_TOKEN:-${OPEN_CHAT_TOKEN:-}}}"
+
+SYSTEMS=(x86_64-linux aarch64-linux x86_64-darwin aarch64-darwin)
+
+die() { echo "error: $*" >&2; exit 1; }
+info() { echo ":: $*"; }
+
+for tool in curl python3; do
+  command -v "$tool" >/dev/null 2>&1 || die "required tool '$tool' not found in PATH"
+done
+
+# sha256_sri <file> -> prints the SRI SHA-256 (`sha256-<base64>`) of the file.
+# Uses `nix hash to-sri` when nix is available (identical output) and otherwise
+# computes it with python3, so no openssl/nix installation is required.
+sha256_sri() {
+  local file="$1"
+  if command -v nix >/dev/null 2>&1; then
+    nix hash to-sri --type sha256 "$file"
+  else
+    python3 - "$file" <<'PY'
+import base64, hashlib, sys
+with open(sys.argv[1], "rb") as fh:
+    print("sha256-" + base64.b64encode(hashlib.sha256(fh.read()).digest()).decode())
+PY
+  fi
 }
 
-command -v curl >/dev/null 2>&1 || die "curl is required"
-command -v python3 >/dev/null 2>&1 || die "python3 is required"
-[[ -f "$PKG_FILE" ]] || die "package file not found: $PKG_FILE"
+# forgejo_get <api-path> -> prints the JSON body, dies on failure.
+forgejo_get() {
+  local path="$1" body code
+  local -a auth=()
+  [[ -n "$TOKEN" ]] && auth=(-H "Authorization: token ${TOKEN}")
 
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+  body="$(curl -sS -L -w '\n%{http_code}' "${auth[@]}" \
+    -H 'Accept: application/json' "${API_HOST}/api/v1${path}")" || die "request to ${API_HOST}/api/v1${path} failed"
+  code="${body##*$'\n'}"
+  body="${body%$'\n'*}"
 
-# api_fetch <url> <dest>: download a Forgejo API/asset response, failing with a
-# clear message when the request is unauthenticated or the resource is missing.
-api_fetch() {
-  local url="$1" dest="$2" http
-  local args=(-sS -o "$dest" -w '%{http_code}')
-  if [[ -n "$TOKEN" ]]; then
-    args+=(-H "Authorization: token ${TOKEN}")
-  fi
-  http="$(curl "${args[@]}" "$url" || true)"
-  case "$http" in
-    200) return 0 ;;
-    401 | 403)
-      if [[ -z "$TOKEN" ]]; then
-        die "authentication required for ${url} (HTTP ${http}).
-git.msgmate.io releases are not readable without a token. Re-run with:
-  export FORGEJO_TOKEN=<token>
-  ./nix/update.sh"
-      fi
-      die "authentication failed for ${url} (HTTP ${http}); check FORGEJO_TOKEN."
-      ;;
+  case "$code" in
+    200|201) printf '%s' "$body" ;;
+    401|403)
+      die "unauthenticated: ${API_HOST}/api/v1${path} returned HTTP ${code}. Set FORGEJO_TOKEN (a git.msgmate.io token with repository read access) and retry." ;;
     404)
-      if [[ -z "$TOKEN" ]]; then
-        die "not found: ${url} (HTTP 404).
-The repository may be private: export FORGEJO_TOKEN=<token> and re-run."
-      fi
-      die "not found: ${url} (HTTP 404); check OPENCHAT_REPO=${REPO} and the tag name."
-      ;;
+      die "not found: ${API_HOST}/api/v1${path} returned HTTP 404. Check OPEN_CHAT_REPO (currently '${REPO}'); no Forgejo releases/asset is published for it yet." ;;
     *)
-      die "unexpected HTTP ${http} from ${url}"
-      ;;
+      die "unexpected HTTP ${code} from ${API_HOST}/api/v1${path}" ;;
   esac
 }
 
+# ---------------------------------------------------------------------------
+# 1. Resolve the release tag.
+# ---------------------------------------------------------------------------
 TAG="${1:-}"
-if [[ -n "$TAG" ]]; then
-  api_fetch "${API}/releases/tags/${TAG}" "$work/release.json"
-else
-  api_fetch "${API}/releases?limit=50" "$work/releases.json"
+VERSION="${2:-}"
+
+if [[ -z "$TAG" ]]; then
+  info "querying ${API_HOST} for the newest published ${REPO} release"
+  releases="$(forgejo_get "/repos/${REPO}/releases?limit=50")"
+  TAG="$(python3 - "$releases" <<'PY'
+import json, sys
+try:
+    releases = json.loads(sys.argv[1])
+except json.JSONDecodeError:
+    print("error: could not parse the Forgejo releases response", file=sys.stderr)
+    raise SystemExit(2)
+if not isinstance(releases, list):
+    print("error: unexpected Forgejo releases payload", file=sys.stderr)
+    raise SystemExit(2)
+usable = [r for r in releases if not r.get("draft") and not r.get("prerelease")]
+if not usable:
+    print("error: no published (non-draft, non-prerelease) release found; "
+          "core release assets are tracked in ci#1620", file=sys.stderr)
+    raise SystemExit(3)
+print(usable[0]["tag_name"])
+PY
+)" || die "no published release available on ${API_HOST}/${REPO} (see ci#1620)"
+  info "using latest published release tag: ${TAG}"
 fi
 
-# Select the newest published (non-draft, non-prerelease) core release.
-# Staging/pr-alpha tags are ignored on purpose: the flake pins released builds.
-PICKED_TAG="$(
-  python3 - "$work" <<'PY'
-import json
-import os
-import re
-import sys
-
-work = sys.argv[1]
-single = os.path.join(work, "release.json")
-if os.path.exists(single):
-    releases = [json.load(open(single))]
-else:
-    releases = json.load(open(os.path.join(work, "releases.json")))
-
-core = re.compile(r"^open-chat-(\d+\.\d+\.\d+)$")
-candidates = []
-for rel in releases:
-    if rel.get("draft") or rel.get("prerelease"):
-        continue
-    match = core.match(rel.get("tag_name") or "")
-    if not match:
-        continue
-    candidates.append((tuple(int(p) for p in match.group(1).split(".")), rel))
-
-if not candidates:
-    sys.stderr.write(
-        "error: no published non-draft core release found on the API.\n"
-        "Core release binaries are tracked in msgmate-io/open-chat-go-ci#1620;\n"
-        "publish a release (or pass an explicit tag) and re-run.\n"
-    )
-    sys.exit(3)
-
-candidates.sort(key=lambda item: item[0])
-chosen = candidates[-1][1]
-json.dump(chosen, open(os.path.join(work, "chosen.json"), "w"))
-print(chosen["tag_name"])
+# ---------------------------------------------------------------------------
+# 2. Resolve the asset version.
+# ---------------------------------------------------------------------------
+if [[ -z "$VERSION" ]]; then
+  release_json="$(forgejo_get "/repos/${REPO}/releases/tags/${TAG}")"
+  VERSION="$(python3 - "$release_json" "$TAG" <<'PY'
+import json, re, sys
+raw, tag = sys.argv[1], sys.argv[2]
+data = json.loads(raw)
+assets = [a.get("name", "") for a in data.get("assets", [])]
+pattern = re.compile(r"^open-chat-(\d+\.\d+\.\d+)-linux-amd64$")
+for name in assets:
+    match = pattern.match(name)
+    if match:
+        print(match.group(1))
+        raise SystemExit(0)
+# Fall back to the tag suffix: open-chat-staging-0.0.846 -> 0.0.846
+suffix = re.search(r"(\d+\.\d+\.\d+)$", tag)
+if suffix:
+    print(suffix.group(1))
+    raise SystemExit(0)
+print(f"error: cannot derive the asset version for release {tag}; "
+      f"pass it as the second argument", file=sys.stderr)
+raise SystemExit(2)
 PY
-)"
-
-VERSION="${2:-${PICKED_TAG#open-chat-}}"
-if [[ -z "$PICKED_TAG" || -z "$VERSION" ]]; then
-  die "could not determine the release tag/asset version; pass them as arguments"
+)" || die "could not resolve the asset version for ${TAG}"
+  info "resolved asset version: ${VERSION}"
 fi
 
-declare -A PLATFORMS=(
-  [x86_64-linux]="linux-amd64"
-  [aarch64-linux]="linux-arm64"
-  [x86_64-darwin]="darwin-amd64"
-  [aarch64-darwin]="darwin-arm64"
-)
-SYSTEMS=(x86_64-linux aarch64-linux x86_64-darwin aarch64-darwin)
-
-# The release must actually carry every asset the flake references.
-python3 - "$work/chosen.json" "$PICKED_TAG" "$VERSION" "${PLATFORMS[@]}" <<'PY'
-import json
-import sys
-
-chosen, tag, version = sys.argv[1], sys.argv[2], sys.argv[3]
-platforms = sys.argv[4:]
-names = {asset["name"] for asset in json.load(open(chosen)).get("assets", [])}
-missing = [
-    "open-chat-%s-%s" % (version, platform)
-    for platform in platforms
-    if "open-chat-%s-%s" % (version, platform) not in names
-]
-if missing:
-    sys.stderr.write(
-        "error: release %s does not publish: %s\n"
-        "available assets: %s\n" % (tag, ", ".join(missing), ", ".join(sorted(names)) or "(none)")
-    )
-    sys.exit(4)
-PY
-
-echo "updating ${PKG_FILE} to ${PICKED_TAG} (asset version ${VERSION})"
+# ---------------------------------------------------------------------------
+# 3. Download the release assets and compute their SRI hashes.
+# ---------------------------------------------------------------------------
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
 
 declare -A HASHES=()
-for system in "${SYSTEMS[@]}"; do
-  asset="open-chat-${VERSION}-${PLATFORMS[${system}]}"
-  url="https://${HOST}/${REPO}/releases/download/${PICKED_TAG}/${asset}"
-  api_fetch "$url" "$work/${asset}"
-  # SRI (sha256-<base64>) of the downloaded asset; no nix binary needed.
-  HASHES[${system}]="$(
-    python3 - "$work/${asset}" <<'PY'
-import base64
-import hashlib
-import sys
 
-digest = hashlib.sha256()
-with open(sys.argv[1], "rb") as handle:
-    for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-        digest.update(chunk)
-print("sha256-" + base64.b64encode(digest.digest()).decode())
-PY
-  )"
-  echo "  ${system} -> ${asset} (${HASHES[${system}]})"
+asset_os() { case "$1" in *-linux) echo linux ;; *-darwin) echo darwin ;; esac; }
+asset_arch() {
+  case "$1" in x86_64-*) echo amd64 ;; aarch64-*) echo arm64 ;; esac
+}
+
+for system in "${SYSTEMS[@]}"; do
+  asset="open-chat-${VERSION}-$(asset_os "$system")-$(asset_arch "$system")"
+  url="${RELEASE_BASE_URL}/${TAG}/${asset}"
+  info "fetching ${url}"
+  curl -fsSL --retry 2 -o "${tmp}/${asset}" \
+    ${TOKEN:+-H "Authorization: token ${TOKEN}"} "$url" \
+    || die "could not download ${url} (is the release published? see ci#1620)"
+  HASHES[$system]="$(sha256_sri "${tmp}/${asset}")"
+  echo "   ${system}: ${HASHES[$system]}"
 done
 
-python3 - "$PKG_FILE" "$VERSION" "${HASHES[x86_64-linux]}" "${HASHES[aarch64-linux]}" \
+# ---------------------------------------------------------------------------
+# 4. Rewrite the pin in package.nix.
+# ---------------------------------------------------------------------------
+python3 - "$PKG_FILE" "$VERSION" "$TAG" "$RELEASE_BASE_URL" \
+  "${HASHES[x86_64-linux]}" "${HASHES[aarch64-linux]}" \
   "${HASHES[x86_64-darwin]}" "${HASHES[aarch64-darwin]}" <<'PY'
-import re
-import sys
+import re, sys
 
-path, version = sys.argv[1], sys.argv[2]
-new_hashes = dict(
-    zip(
-        ("x86_64-linux", "aarch64-linux", "x86_64-darwin", "aarch64-darwin"),
-        sys.argv[3:7],
-    )
-)
+pkg_file, version, tag, base_url, *hashes = sys.argv[1:]
+keys = ["x86_64-linux", "aarch64-linux", "x86_64-darwin", "aarch64-darwin"]
+text = open(pkg_file, encoding="utf-8").read()
 
-text = open(path).read()
-updated, count = re.subn(
-    r'(\bversion \? ")[^"]*(")',
-    lambda m: m.group(1) + version + m.group(2),
-    text,
-)
-if count != 1:
-    sys.stderr.write("error: could not update the version pin in %s\n" % path)
-    sys.exit(5)
-text = updated
+text, n1 = re.subn(r'^(\s*)version \? "[^"]*",$', lambda m: f'{m.group(1)}version ? "{version}",', text, count=1, flags=re.M)
+text, n2 = re.subn(r'^(\s*)releaseTag \? "[^"]*",$', lambda m: f'{m.group(1)}releaseTag ? "{tag}",', text, count=1, flags=re.M)
+text, n3 = re.subn(r'^(\s*)releaseBaseUrl \? "[^"]*",$', lambda m: f'{m.group(1)}releaseBaseUrl ? "{base_url}",', text, count=1, flags=re.M)
 
-for system, value in new_hashes.items():
-    # Accept both a recorded SRI string and a `lib.fakeHash` placeholder, so the
-    # first run after a release is published can fill in the real hashes.
-    updated, count = re.subn(
-        r'(\b%s\s*=\s*)(?:"[^"]*"|lib\.fakeHash)' % re.escape(system),
-        lambda m, v=value: m.group(1) + '"' + v + '"',
-        text,
-    )
-    if count != 1:
-        sys.stderr.write("error: could not update the %s hash in %s\n" % (system, path))
-        sys.exit(5)
-    text = updated
+if not (n1 and n2):
+    sys.exit(f"error: could not locate the version/releaseTag defaults in {pkg_file}")
+if not n3:
+    sys.exit(f"error: could not locate the releaseBaseUrl default in {pkg_file}")
 
-open(path, "w").write(text)
+for key, digest in zip(keys, hashes):
+    pattern = re.compile(rf'^(\s*){re.escape(key)} = "sha256-[^"]*",$', re.M)
+    text, count = pattern.subn(lambda m: f'{m.group(1)}{key} = "{digest}",', text, count=1)
+    if not count:
+        sys.exit(f"error: could not locate the {key} hash in {pkg_file}")
+
+open(pkg_file, "w", encoding="utf-8").write(text)
+print(f"updated {pkg_file}: version={version} releaseTag={tag}")
 PY
 
-echo "done. verify with: nix build .#open-chat && nix flake check"
+info "done. Review the diff and run: nix build .#open-chat && nix flake check"

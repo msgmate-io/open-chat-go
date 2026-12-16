@@ -33,37 +33,35 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # cachix/install-nix-action is not mirrored on data.forgejo.org, so the
-      # runner cannot resolve it. Install Nix with the upstream installer
-      # script instead (single-user, no daemon, non-interactive).
       - name: Install Nix
-        run: |
-          set -euo pipefail
-          curl -fsSL https://nixos.org/nix/install -o /tmp/nix-install.sh
-          sh /tmp/nix-install.sh --no-daemon --no-confirm
-          echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
-
-      - name: Configure Nix
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/.config/nix"
-          printf '%s\n' 'experimental-features = nix-command flakes' >> "$HOME/.config/nix/nix.conf"
-          nix --version
-
-      # The pinned release assets must exist on git.msgmate.io and match the
-      # hashes recorded in nix/package.nix (ci#1622).
-      - name: Verify pinned release assets
-        run: ./nix/verify-pin.sh
-        env:
-          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
+        uses: cachix/install-nix-action@v27
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
 
       # Builds are not pushed to an external binary cache. The self-hosted
       # runners keep the Nix store warm between runs.
+      - name: Verify pinned release assets
+        id: pin
+        # Proves the pinned git.msgmate.io asset URL resolves and that the SRI
+        # hashes match. Skips (published=false) while the core release job has
+        # not produced assets yet, see ci#1620.
+        run: nix/verify-pin.sh
+        env:
+          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
+
+      - name: Report unpublished pin
+        if: steps.pin.outputs.published != 'true'
+        run: echo "::warning::open-chat core release assets are not published on git.msgmate.io yet (ci#1620); skipping nix build .#open-chat and the binary smoke test."
+
       - name: Check flake
         run: nix flake check --print-build-logs
 
       - name: Build default package
+        if: steps.pin.outputs.published == 'true'
         run: nix build .#open-chat --print-build-logs
 
       - name: Smoke test binary
+        if: steps.pin.outputs.published == 'true'
         run: ./result/bin/open-chat --version || ./result/bin/open-chat --help

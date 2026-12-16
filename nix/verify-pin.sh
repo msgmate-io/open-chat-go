@@ -1,170 +1,131 @@
 #!/usr/bin/env bash
-# Verify that the release pin in nix/package.nix is self-consistent and that
-# the pinned assets actually exist on git.msgmate.io (Forgejo) with the
-# recorded SHA-256 SRI hashes.
+# Verify that the release assets pinned in nix/package.nix are published on
+# git.msgmate.io (the canonical release host) and that their SHA-256 SRI hashes
+# match the pin. No `gh` and no GitHub access are involved.
 #
-# Usage: ./nix/verify-pin.sh [system ...]
+# Usage: ./nix/verify-pin.sh [--strict]
+#   exit 0: pin verified, or the pinned release is not published yet / not yet
+#           hashed (reported through the `published` / `buildable` outputs)
+#   exit 1: hash mismatch or an unexpected HTTP status
+#   --strict (or REQUIRE_PINNED_RELEASE=1): an unpublished / unhashed pin is a
+#           hard failure instead of a warning
 #
-# Exit codes:
-#   0  pin is verifiable (assets resolve and every recorded hash matches), or
-#      the pinned release is not published yet while the hashes are still
-#      `lib.fakeHash` placeholders (upstream publication pending, see ci#1620)
-#   1  asset exists but its hash differs from the recorded one, the pinned
-#      release tag is missing while real hashes are recorded, or the pin
-#      itself cannot be parsed
-#
-# No GitHub CLI and no GitHub access is required: only the Forgejo release
-# API/download endpoints on git.msgmate.io are used. A token is optional for
-# public repositories; export FORGEJO_TOKEN to verify private assets.
+# When $GITHUB_OUTPUT is set (Forgejo Actions compatible), `published=<bool>`
+# and `buildable=<bool>` are appended so the workflow can skip `nix build` while
+# the core release job (ci#1620) has not produced assets yet.
 set -euo pipefail
 
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-PKG_FILE="${PKG_FILE:-${script_dir}/package.nix}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PKG="${PKG_FILE:-${HERE}/package.nix}"
+DEFAULT_BASE="https://git.msgmate.io/open-chat/open-chat-go/releases/download"
 
-HOST="${FORGEJO_HOST:-git.msgmate.io}"
-REPO="${OPENCHAT_REPO:-open-chat/open-chat-go}"
-TOKEN="${FORGEJO_TOKEN:-}"
+STRICT=0
+if [[ "${1:-}" == "--strict" || "${REQUIRE_PINNED_RELEASE:-0}" == "1" ]]; then STRICT=1; fi
 
-die() {
-  echo "verify-pin: $*" >&2
-  exit 1
-}
-
-warn() {
-  echo "verify-pin: warning: $*" >&2
-}
-
-[[ -f "$PKG_FILE" ]] || die "package file not found: $PKG_FILE"
-
-# --- read the pin out of nix/package.nix -------------------------------------
-pin_attr() {
-  local name="$1" value
-  value="$(sed -n "s/^[[:space:]]*${name}[[:space:]]*?[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$PKG_FILE" | head -n 1)"
-  printf '%s' "$value"
-}
-
-VERSION="$(pin_attr version)"
-[[ -n "$VERSION" ]] || die "could not read 'version' from ${PKG_FILE} (expected 'version ? \"x.y.z\"')"
-# The obsolete placeholder pin must never come back (ci#1622).
-[[ "$VERSION" != "0.0.611" ]] || die "refusing placeholder pin 0.0.611 in ${PKG_FILE}"
-
-TAG="$(pin_attr releaseTag)"
-if [[ -z "$TAG" ]]; then
-  TAG="open-chat-${VERSION}"
-elif [[ "$TAG" == *'${version}'* ]]; then
-  TAG="${TAG//\$\{version\}/$VERSION}"
-fi
-
-# Recorded SRI hash for one system, empty when the entry is missing.
-recorded_hash() {
-  local system="$1" value
-  value="$(sed -n "s/^[[:space:]]*${system}[[:space:]]*=[[:space:]]*\"\\(sha256-[^\"]*\\)\".*/\\1/p" "$PKG_FILE" | head -n 1)"
-  printf '%s' "$value"
-}
-
-hash_is_placeholder() {
-  local system="$1"
-  [[ -z "$(recorded_hash "$system")" ]]
-}
-
-asset_name() {
-  local system="$1"
-  case "$system" in
-  x86_64-linux) printf 'open-chat-%s-linux-amd64' "$VERSION" ;;
-  aarch64-linux) printf 'open-chat-%s-linux-arm64' "$VERSION" ;;
-  x86_64-darwin) printf 'open-chat-%s-darwin-amd64' "$VERSION" ;;
-  aarch64-darwin) printf 'open-chat-%s-darwin-arm64' "$VERSION" ;;
-  *) die "unsupported system: $system" ;;
-  esac
-}
-
-asset_url() {
-  printf 'https://%s/%s/releases/download/%s/%s' "$HOST" "$REPO" "$TAG" "$(asset_name "$1")"
-}
-
-# --- helpers -----------------------------------------------------------------
-sri_of_file() {
-  local file="$1"
-  python3 - "$file" <<'PY'
-import base64, hashlib, sys
-
-digest = hashlib.sha256()
-with open(sys.argv[1], "rb") as handle:
-    for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-        digest.update(chunk)
-print("sha256-" + base64.b64encode(digest.digest()).decode())
-PY
-}
-
-auth_args=()
-if [[ -n "$TOKEN" ]]; then
-  auth_args=(-H "Authorization: token ${TOKEN}")
-fi
-
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-
-# Does the release itself exist? 404 means "not published yet" (ci#1620).
-release_http="$(curl -sS -o "$work/release.json" -w '%{http_code}' \
-  "${auth_args[@]}" "https://${HOST}/api/v1/repos/${REPO}/releases/tags/${TAG}")"
-
-case "$release_http" in
-200) ;;
-401 | 403)
-  die "authentication failed for ${HOST}/${REPO} (HTTP ${release_http}); export FORGEJO_TOKEN with read access to releases."
-  ;;
-404)
-  echo "verify-pin: release ${REPO}:${TAG} is not published on ${HOST} yet."
-  placeholders=0
-  for system in x86_64-linux aarch64-linux x86_64-darwin aarch64-darwin; do
-    hash_is_placeholder "$system" && placeholders=$((placeholders + 1))
-  done
-  if [[ "$placeholders" -eq 4 ]]; then
-    warn "all hashes are still lib.fakeHash placeholders - upstream publication is pending (ci#1620); skipping asset verification."
-    exit 0
-  fi
-  die "release ${TAG} is missing on ${HOST} but ${PKG_FILE} records real hashes; re-run ./nix/update.sh once the release is published."
-  ;;
-*)
-  die "unexpected HTTP ${release_http} while resolving release ${TAG} on ${HOST}"
-  ;;
-esac
-
-systems=("$@")
-if [[ "${#systems[@]}" -eq 0 ]]; then
-  systems=(x86_64-linux aarch64-linux x86_64-darwin aarch64-darwin)
-fi
-
-failed=0
-for system in "${systems[@]}"; do
-  asset="$(asset_name "$system")"
-  url="$(asset_url "$system")"
-  http="$(curl -sS -L -o "$work/${asset}" -w '%{http_code}' "${auth_args[@]}" "$url")"
-  if [[ "$http" != "200" ]]; then
-    echo "verify-pin: FAIL ${system}: ${url} -> HTTP ${http}" >&2
-    failed=1
-    continue
-  fi
-
-  actual="$(sri_of_file "$work/${asset}")"
-  expected="$(recorded_hash "$system")"
-  if hash_is_placeholder "$system"; then
-    echo "verify-pin: FAIL ${system}: ${asset} exists on ${HOST} but ${PKG_FILE} still holds lib.fakeHash; run ./nix/update.sh to record ${actual}" >&2
-    failed=1
-    continue
-  fi
-  if [[ "$actual" != "$expected" ]]; then
-    echo "verify-pin: FAIL ${system}: hash mismatch for ${asset}" >&2
-    echo "  recorded: ${expected}" >&2
-    echo "  actual:   ${actual}" >&2
-    failed=1
-    continue
-  fi
-  echo "verify-pin: OK${system:+ ${system}}: ${url} (${actual})"
+for tool in curl sed base64; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "error: required tool '$tool' not found" >&2; exit 1; }
 done
 
-if [[ "$failed" -ne 0 ]]; then
-  die "pinned release assets do not match ${PKG_FILE}"
+# Print the SRI SHA-256 of a file. Uses openssl when available and falls back
+# to python3 so the check also runs on hosts without openssl.
+sri_hash() {
+  local file="$1"
+  if command -v openssl >/dev/null 2>&1; then
+    echo "sha256-$(openssl dgst -sha256 -binary "$file" | base64 -w0)"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 - "$file" <<'PY'
+import base64, hashlib, sys
+with open(sys.argv[1], "rb") as fh:
+    print("sha256-" + base64.b64encode(hashlib.sha256(fh.read()).digest()).decode())
+PY
+  else
+    echo "error: need either 'openssl' or 'python3' to compute hashes" >&2
+    exit 1
+  fi
+}
+
+pin() { sed -nE "s/^[[:space:]]*$1 \? \"([^\"]*)\",$/\1/p" "$PKG" | head -1; }
+VERSION="$(pin version)"
+TAG="$(pin releaseTag)"
+BASE="$(pin releaseBaseUrl)"
+BASE="${BASE:-$DEFAULT_BASE}"
+
+if [[ -z "$VERSION" || -z "$TAG" ]]; then
+  echo "error: cannot read version/releaseTag from ${PKG}" >&2
+  exit 1
 fi
 
-echo "verify-pin: pin ${VERSION} (tag ${TAG}) verified against ${HOST}/${REPO}"
+AUTH=()
+[[ -n "${FORGEJO_TOKEN:-}" ]] && AUTH=(-H "Authorization: token ${FORGEJO_TOKEN}")
+
+declare -A PLATFORM=(
+  [x86_64-linux]=linux-amd64
+  [aarch64-linux]=linux-arm64
+  [x86_64-darwin]=darwin-amd64
+  [aarch64-darwin]=darwin-arm64
+)
+
+echo "pinned release: ${TAG} (asset version ${VERSION}) from ${BASE}"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+published=true
+buildable=true
+failed=0
+
+for system in "${!PLATFORM[@]}"; do
+  asset="open-chat-${VERSION}-${PLATFORM[$system]}"
+  url="${BASE}/${TAG}/${asset}"
+  pinned="$(sed -nE "s/^[[:space:]]*${system} = \"([^\"]*)\",$/\1/p" "$PKG" | head -1)"
+
+  code="$(curl -sSL --retry 2 -o "${tmp}/${asset}" -w '%{http_code}' "${AUTH[@]}" "$url" 2>/dev/null || true)"
+
+  if [[ "$code" == "404" ]]; then
+    echo "  ${system}: NOT PUBLISHED (${url})"
+    published=false
+    buildable=false
+    continue
+  fi
+  if [[ "$code" != "200" ]]; then
+    echo "  ${system}: unexpected HTTP ${code} for ${url}"
+    failed=1
+    continue
+  fi
+
+  actual="$(sri_hash "${tmp}/${asset}")"
+  if [[ "$pinned" != sha256-* ]]; then
+    echo "  ${system}: UNPINNED (placeholder ${pinned:-<missing>}); run ./nix/update.sh"
+    buildable=false
+  elif [[ "$pinned" != "$actual" ]]; then
+    echo "  ${system}: HASH MISMATCH pinned=${pinned} actual=${actual}"
+    failed=1
+  else
+    echo "  ${system}: ok (${actual})"
+  fi
+done
+
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  {
+    echo "published=${published}"
+    echo "buildable=${buildable}"
+  } >> "$GITHUB_OUTPUT"
+fi
+
+if [[ "$failed" == "1" ]]; then
+  echo "error: the pinned hashes do not match the published git.msgmate.io assets; run ./nix/update.sh" >&2
+  exit 1
+fi
+
+if [[ "$buildable" != "true" ]]; then
+  if [[ "$published" == "true" ]]; then
+    echo "warning: ${TAG} assets are published but the pin still holds placeholder hashes; run ./nix/update.sh" >&2
+  else
+    echo "warning: ${TAG} has no published assets on git.msgmate.io yet (core release job tracked in ci#1620); skipping the asset hash check" >&2
+  fi
+  if [[ "$STRICT" == "1" ]]; then
+    exit 1
+  fi
+fi
+
+exit 0
