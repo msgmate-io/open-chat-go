@@ -4301,8 +4301,18 @@ jobs:
       # (ci#600/#601): materialise the pinned tree and build it, so a lock bump
       # cannot merge a workspace that does not compile.
       - name: Check the pinned workspace still builds
+        env:
+          PIN_CHECK_TOKEN: ${{ secrets.PIN_CHECK_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
         run: |
           set -uo pipefail
+          # Re-configure the credential in this same step: the helper lives
+          # under RUNNER_TEMP and Forgejo does not reliably propagate env
+          # between steps. Also drop any ambient extraheader left by
+          # actions/checkout, which would override the helper with a token
+          # that cannot read the private pins (403 User permission denied).
+          source development/scripts/git-credentials.sh configure "${PIN_CHECK_TOKEN:-}" ""
+          git config --global --unset-all 'http.https://git.msgmate.io/.extraheader' 2>/dev/null || true
+          git config --local --unset-all 'http.https://git.msgmate.io/.extraheader' 2>/dev/null || true
           PYTHON="python3"
           if [ -x ".venv/bin/python" ]; then
             PYTHON=".venv/bin/python"
