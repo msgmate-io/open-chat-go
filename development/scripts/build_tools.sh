@@ -60,11 +60,27 @@ fi
 
 rm -rf "$VENV"
 if ! "$PY" -m venv "$VENV" >&2; then
-  log "ERROR: '$PY -m venv $VENV' failed; install python3-venv/python3-pip in the runner image"
-  exit 1
+  # ci#1620: several runner images ship the `venv` module but no `ensurepip`,
+  # which makes plain `-m venv` fail. Retry without pip and bootstrap pip
+  # separately instead of failing the whole build.
+  log "'$PY -m venv' failed (ensurepip likely missing); retrying with --without-pip"
+  rm -rf "$VENV"
+  if ! "$PY" -m venv --without-pip "$VENV" >&2; then
+    log "ERROR: '$PY -m venv $VENV' failed; install python3-venv/python3-pip in the runner image"
+    exit 1
+  fi
 fi
 
 PIP="$VENV/bin/pip"
+if [ ! -x "$PIP" ]; then
+  if "$VENV/bin/python" -m ensurepip --upgrade --default-pip >/dev/null 2>&1; then
+    :
+  elif command -v curl >/dev/null 2>&1 &&
+    curl -fsSL https://bootstrap.pypa.io/get-pip.py -o "$VENV/get-pip.py" >/dev/null 2>&1 &&
+    "$VENV/bin/python" "$VENV/get-pip.py" --quiet >/dev/null 2>&1; then
+    rm -f "$VENV/get-pip.py"
+  fi
+fi
 if [ ! -x "$PIP" ]; then
   log "ERROR: venv at $VENV has no pip (ensurepip missing); install python3-venv in the runner image"
   exit 1

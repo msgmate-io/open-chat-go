@@ -92,6 +92,22 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.target_ref || github.sha }}
           submodules: recursive
 
+      # ci#1620: the build-tools bootstrap needs a working `python3 -m venv`
+      # (ensurepip). Install it best-effort so the release job does not die
+      # before compiling anything on images that ship python3 without venv.
+      - name: Ensure python3 venv/pip support
+        run: |
+          set -uo pipefail
+          if python3 -m venv --help >/dev/null 2>&1 &&
+            python3 -c 'import ensurepip' >/dev/null 2>&1; then
+            echo "python3 venv/ensurepip already available"
+            exit 0
+          fi
+          if command -v apt-get >/dev/null 2>&1; then
+            sudo apt-get update -qq >/dev/null 2>&1 || true
+            sudo apt-get install -y -qq --no-install-recommends python3-venv python3-pip >/dev/null 2>&1 || true
+          fi
+
       - name: Materialize core-only integrations
         run: |
           set -euo pipefail
