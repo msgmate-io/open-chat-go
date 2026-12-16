@@ -13,8 +13,8 @@ import {
   Text,
   TextTypes,
   clearPendingMobileSharedItems,
-  isMobileAppRuntime,
-  readMobileAppConfig,
+  isNativeAppRuntime,
+  loadNativeAppConfig,
   readPendingMobileSharedFileBase64,
   readPendingMobileSharedItems,
   resolveMobileServerAuthSelection,
@@ -119,30 +119,33 @@ export default function Page() {
   }, []);
 
   useEffect(() => {
-    if (!isMobileAppRuntime()) {
+    if (!isNativeAppRuntime()) {
       navigate("/chat/new");
       return;
     }
 
-    const result = readPendingMobileSharedItems();
-    if (!result.ok || result.items.length === 0) {
-      clearPendingMobileSharedItems();
-      navigate("/chat/new");
-      return;
-    }
+    const bootstrap = async () => {
+      const result = await readPendingMobileSharedItems();
+      if (!result.ok || result.items.length === 0) {
+        void clearPendingMobileSharedItems();
+        navigate("/chat/new");
+        return;
+      }
 
-    setItems(result.items);
+      setItems(result.items);
 
-    // Detect already-authenticated servers. `isAuthenticated` comes from the
-    // native host reading the persisted session cookie, so a server that was
-    // logged in during a previous session is recognised too. When the active
-    // server is not authenticated but another configured one is, the UI offers
-    // to switch to it (see below), so sharing goes through without a new login.
-    setAuthSelection(resolveMobileServerAuthSelection(readMobileAppConfig()));
+      // Detect already-authenticated servers. `isAuthenticated` comes from the
+      // native host reading the persisted session cookie, so a server that was
+      // logged in during a previous session is recognised too. When the active
+      // server is not authenticated but another configured one is, the UI offers
+      // to switch to it (see below), so sharing goes through without a new login.
+      setAuthSelection(resolveMobileServerAuthSelection(await loadNativeAppConfig()));
 
-    void prepareItems(result.items);
-    void probeActiveSession();
-    void loadBots();
+      void prepareItems(result.items);
+      void probeActiveSession();
+      void loadBots();
+    };
+    void bootstrap();
 
     // The share sheet can resume after the sign-in WebView or a server switch;
     // re-probe and re-read the config whenever the page regains focus.
@@ -150,7 +153,9 @@ export default function Page() {
       if (document.visibilityState !== "visible") {
         return;
       }
-      setAuthSelection(resolveMobileServerAuthSelection(readMobileAppConfig()));
+      void loadNativeAppConfig().then((config) => {
+        setAuthSelection(resolveMobileServerAuthSelection(config));
+      });
       void probeActiveSession();
       void loadBots();
     };
@@ -190,7 +195,7 @@ export default function Page() {
         continue;
       }
 
-      const content = readPendingMobileSharedFileBase64(item.index, MAX_UPLOAD_BYTES);
+      const content = await readPendingMobileSharedFileBase64(item.index, MAX_UPLOAD_BYTES);
       if (!content.ok || !content.data) {
         errors.push(`${item.name}: ${content.message || "could not read file"}`);
         continue;
@@ -298,12 +303,12 @@ export default function Page() {
     navigate(`/login?${query}`);
   };
 
-  const switchToRecommendedServer = () => {
+  const switchToRecommendedServer = async () => {
     const target = authSelection?.recommended;
     if (!target) {
       return;
     }
-    const result = setActiveMobileServer(target.id);
+    const result = await setActiveMobileServer(target.id);
     if (!result.ok) {
       setStatus(result.message || "Failed to switch server");
       return;
@@ -324,7 +329,7 @@ export default function Page() {
   }, [botContacts, query]);
 
   const cancel = () => {
-    clearPendingMobileSharedItems();
+    void clearPendingMobileSharedItems();
     navigate("/chat/new");
   };
 
@@ -334,7 +339,7 @@ export default function Page() {
     }
     setIsStarting(true);
     setPendingMobileShare({ attachments, note: note.trim() });
-    clearPendingMobileSharedItems();
+    void clearPendingMobileSharedItems();
     navigate(`/chat/new/${encodeURIComponent(contactToken)}`);
   };
 
