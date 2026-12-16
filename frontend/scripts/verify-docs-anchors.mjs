@@ -12,7 +12,7 @@
  *
  * Run from `frontend/`: `npm run verify:docs` (or `node scripts/verify-docs-anchors.mjs`).
  */
-import { readFileSync } from "node:fs"
+import { readFileSync, readdirSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { dirname, resolve } from "node:path"
 import { compile, evaluate } from "@mdx-js/mdx"
@@ -175,7 +175,7 @@ const checkExamplesPage = async () => {
 }
 
 const checkNoStringifiedJson = async () => {
-  const { configExampleList } = await import("../components/docs/configExamples.ts")
+  const { configExampleList, configSnippets } = await import("../components/docs/configExamples.ts")
 
   const isJsonDocument = (value) => {
     const trimmed = value.trim()
@@ -228,12 +228,57 @@ const checkNoStringifiedJson = async () => {
     }
   }
 
+  for (const snippet of Object.values(configSnippets)) {
+    walk(snippet.value, snippet.id)
+  }
+
   notes.push(`examples checked: ${configExampleList.map((example) => example.id).join(", ")}`)
+}
+
+/**
+ * Every `ConfigExample` id must resolve to a complete example or a registered
+ * snippet, and every fenced block must name a language so the docs renderer can
+ * highlight it instead of silently falling back to plain text.
+ */
+const checkConfigWidgetsAndCodeFences = async () => {
+  const { configExamples, configSnippets } = await import("../components/docs/configExamples.ts")
+  const known = new Set([...Object.keys(configExamples), ...Object.keys(configSnippets)])
+  const files = readdirSync(contentDir).filter((name) => name.endsWith(".mdx"))
+
+  for (const file of files) {
+    const source = readDoc(file)
+    for (const match of source.matchAll(/<ConfigExample\s+id="([^"]+)"/g)) {
+      if (!known.has(match[1])) {
+        failures.push(`${file} renders unknown ConfigExample id ${match[1]}`)
+      }
+    }
+
+    const lines = source.split("\n")
+    let inFence = false
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index]
+      if (!line.startsWith("```")) continue
+      if (!inFence) {
+        inFence = true
+        if (!line.slice(3).trim()) {
+          failures.push(`${file}:${index + 1} opening code fence has no language`)
+        }
+      } else {
+        inFence = false
+      }
+    }
+    if (inFence) {
+      failures.push(`${file} has an unclosed code fence`)
+    }
+  }
+
+  notes.push(`config widgets checked: ${known.size} registered example/snippet ids`)
 }
 
 await checkGuideAnchors()
 await checkExamplesPage()
 await checkNoStringifiedJson()
+await checkConfigWidgetsAndCodeFences()
 
 for (const note of notes) console.log(`note: ${note}`)
 if (failures.length > 0) {

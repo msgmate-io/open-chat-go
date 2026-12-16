@@ -29,7 +29,7 @@ While generating, a bot may request a tool call. If the tool is marked
 `requires_confirmation`, the interaction pauses and exposes a confirmation
 prompt. The client approves or rejects it and, on approval, executes it with:
 
-```
+```http
 POST /api/v1/chats/{chat_uuid}/messages/{message_uuid}/confirm-actions/{action_id}/execute
 ```
 
@@ -131,7 +131,7 @@ stopped, `auto_continue_stop_reason` (`completed`, `needs_human`,
 
 Any interaction can be published as a **shared interaction**:
 
-```
+```http
 POST /api/chat/{chat_uuid}/publish
 POST /api/chat/{chat_uuid}/unpublish
 ```

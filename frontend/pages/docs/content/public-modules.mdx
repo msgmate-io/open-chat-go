@@ -22,9 +22,14 @@ profile system.
 
 | Module | Repository | Source directory | Purpose |
 | --- | --- | --- | --- |
+| Community coder | [`open-chat-go-community-coder-integration`](https://git.msgmate.io/open-chat/open-chat-go-community-coder-integration) | `clients/integrations/community_coder_integration` | The public coding agent: `coder_*` workspace tools, plan/build modes and the `open-chat code` alias. |
 | MCP | [`open-chat-go-mcp-integration`](https://git.msgmate.io/msgmate-io/open-chat-go-mcp-integration) | `clients/integrations/mcp_integration` | Connect Model Context Protocol servers and expose their tools to bots. |
 | Go client | [`open-chat-go-golang-client`](https://git.msgmate.io/msgmate-io/open-chat-go-golang-client) | `clients/integrations/go_client_integration` | Typed Go client and higher-level helpers for the Open Chat API. |
 | REST API tools | [`open-chat-go-rest-api-tool-integration`](https://git.msgmate.io/msgmate-io/open-chat-go-rest-api-tool-integration) | `clients/integrations/rest_api_tool_integration` | Define tools from arbitrary REST APIs with JSON schemas. |
+
+Private integrations are not listed here. They are installed by the deployment
+profile, appear in `/integrations` only to users with access, and document their
+own configuration on their integration overview page.
 
 ## Inspecting modules at runtime
 

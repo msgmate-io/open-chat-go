@@ -13,19 +13,12 @@ decide how replies are generated.
 ## Bot configuration
 
 The shared config (`PUT /api/v1/bots/{identifier}/config`) accepts model and
-generation settings, for example:
+generation settings. The API accepts the same object as JSON or YAML:
 
-```json
-{
-  "temperature": 0.7,
-  "max_tokens": 4096,
-  "model": "deepseek/deepseek-v4.1-flash-1017",
-  "endpoint": "https://api.deepinfra.com/v1/openai",
-  "backend": "deepinfra",
-  "context": 10,
-  "system_prompt": "You are a helpful assistant."
-}
-```
+<ConfigExample id="bot-shared-config" />
+
+See [Bots preconfigured for a backend](/docs#open-chat-config-examples?example=bot-backend)
+for the complete bootstrap form.
 
 ## Managing bots
 
@@ -58,98 +51,31 @@ behaves as an agent: the queue worker runs tool calls, optionally asking for
 confirmation before executing them. See [Interactions](/docs#interactions) for
 the confirmation flow.
 
-## Default repository bot collection
+## Default bot collections
 
-Integrations can ship a **default bot collection**: bots that are registered
-automatically on startup and can be applied to a resource with one click, so a
-fresh install does not need hand-picked bots and per-trigger wiring.
+An integration can ship a **default bot collection**: bots it registers
+automatically on startup so a deployment does not need hand-picked bots and
+per-trigger wiring. The core applies the collection at boot, exposes it as
+`default_bots` on `GET /api/v1/integrations/{integration_name}/overview`, and
+lets the owner apply it to a resource with one click.
 
-The git integration (`git`) is the reference implementation. Its repository bot
-catalog is the single source of truth for the trigger wiring and applies to
-**any** repository:
+A collection entry is a `BotBootstrapConfig`:
 
-| Role | Bot (runtime name) | Trigger slot |
-| --- | --- | --- |
-| `chooser` | `git_repo_chooser_bot` | every event (plan + plan-only) |
-| `indexer` | `git_repo_indexer_bot` | none — suggested by the chooser |
-| `plan` | `git_repo_plan_bot` | read-only planning (`coder_mode: plan`, no writer) |
-| `development` | `msgmate-coder-bot` | coding |
-| `review` | `git_repo_review_bot` | review |
-| `lead` | `git_repo_development_lead_bot` | coordination (hive-mind) |
-| `merge_update` | `git_repo_merge_update_bot` | merge queue + sub-repo ref refresh (no push to `main`) |
-| `migration_reconcile` | `git_repo_migration_reconcile_bot` | explicit migration-conflict reconciliation (no push to `main`) |
+| Field | Purpose |
+| --- | --- |
+| `primary_owner` | The account that owns the bot (overridden by the host's bootstrap admin when the configured owner does not exist). |
+| `bot` | The bot identity: `username`, `name`, `email`, optional password, description, public/active flags. |
+| `default_shared_config` | The model, tools, system prompt and integration-specific keys every chat with the bot inherits. |
+| `overwrite_if_exists` | Whether a restart replaces an existing bot with this definition. |
+| `inherit_default_bot_models` | Whether the bot inherits the deployment's default model selection. |
 
-Notes on the collection:
+The mechanism is integration-owned: a public integration can ship a collection
+without a core schema change, and an integration that is not compiled into the
+build contributes nothing. The [Integration Development](/docs#integration-development)
+guide documents the `Definition.BotBootstrapConfigs` field and the bootstrap
+flow; each integration's own README and integration overview document the roles
+it ships.
 
-- Each bot the integration owns is registered as a default bot bootstrap
-  config, with its tool set and a role system prompt, and is created on
-  startup. The `development` role is deliberately *referenced* rather than
-  duplicated: it is the msgmate coder integration's own default bot.
-- The chooser ships generated
-  `tool_init.git_propose_interaction_runtime.choices`, so routing an event to
-  the right agent works out of the box; the indexer is the default suggestion.
-- Repo context is indexed separately: an agent can read a bounded markdown
-  summary of the repository (`git_repo_index_read`, `git_repo_index_status`)
-  before scanning the code itself.
-- Plan → implementation handoff: when a planning dispatch carries a
-  `plan_auto_implement` post-action, the core posts the finished plan to the
-  issue and then dispatches the implementation agent into its own interaction.
-  Once the plan is posted the implementation proceeds without a separate human
-  approval message, unless the issue title carries the `[WIP]` marker (the
-  dispatch waits for an explicit human approval then) or the action sets
-  `require_confirmation`. Agents should finish their work instead of leaving
-  `[WIP]` in a title to park an issue.
-
-Related tools and routes:
-
-| Kind | Name / Path | Description |
-| --- | --- | --- |
-| Tool | `git_repo_bot_catalog` | Read the catalog: roles, bots, trigger slots, installed/missing. |
-| Tool | `git_repo_apply_default_bots` | Confirmable, idempotent: wire the catalog bots to their trigger slots. |
-| Tool | `git_repo_index_status` | Whether a repository index exists and whether it is stale. |
-| Tool | `git_repo_index_read` | Read the repository index (summary + bounded content). |
-| `GET` | `/api/v1/integrations/git/repositories/{repo_uuid}/bots` | Per-role installed/missing list for a repository. |
-| `POST` | `/api/v1/integrations/git/repositories/{repo_uuid}/bots/apply-defaults` | Apply the default bots to a repository. |
-
-Applying the defaults keeps an existing polling token, enables
-`review_requested`, and reports `applied_roles` / `missing_roles` instead of
-inventing a bot that is not installed. The repository details page in the
-frontend exposes the same flow as a "Default repository bots" card with a
-one-click **Apply default bots** button.
-
-An integration that wants the same behaviour declares its bots in its
-`Definition.BotBootstrapConfigs`; the core applies them at startup and surfaces
-them as `default_bots` on `GET /api/v1/integrations/{integration_name}/overview`.
-
-### Merge and update-refs bots (ci#1138)
-
-The `merge_update` and `migration_reconcile` roles are the two "housekeeping"
-agents of a repository. They are deliberately separate bots:
-
-| Role | Bot | What it does | What it must never do |
-| --- | --- | --- | --- |
-| `merge_update` | `git_repo_merge_update_bot` | Merges a PR into the integration branch, then refreshes the sub-repo gitlinks through `development/scripts/update_subrepo_refs.sh`. | Push, force-push or merge into `main`, `master` or `dev`. |
-| `migration_reconcile` | `git_repo_migration_reconcile_bot` | Reconciles conflicting Django migrations on a PR branch through `development/scripts/migration_reconcile.sh`. | Delete a migration that `main` already owns, or commit the deletion to `main`. |
-
-- The migration reconcile is an **explicit** call, never an automatic follow-up
-  of a ref update: deleting a migration rewrites an environment's history and
-  always needs a human-visible dispatch.
-- The ref refresh has exactly one owner,
-  `development/scripts/update_subrepo_refs.sh`. Nothing hand-edits `.gitmodules`
-  or a gitlink: the script resolves, per gitlink, whether the pin is the
-  sub-repo `main` tip (no-op), belongs to an open sub-repo PR branch (refresh
-  that branch against its `main`), or is simply behind (fast-forward), then
-  stages only the moved gitlinks and refreshes `integrations.lock.json`.
-- Both bots carry a push policy in their bootstrap config: a
-  `policy.protected_branches` / `policy.push_denylist` block that may only
-  *narrow* what they are allowed to push. `default_shared_config.policy`
-  receives the merged effective list, and `gittooling.ValidatePushTarget` refuses
-  a refspec, a `--force` or a `+refspec` targeting a protected branch. GitHub
-  rulesets on `main` remain the authoritative guarantee; the in-repo validator
-  is defence in depth.
-- The protected default set is `main`, `master`, `dev`. Bot YAMLs for these
-  roles live in the deployment environment (`ADD_BOT_FROM_CONFIG`), not in the
-  public repo defaults.
-
-See [Integrations & Tools](/docs#integrations) and
-[Integration Development](/docs#integration-development).
+See also [Integrations & Tools](/docs#integrations),
+[Tool catalogue](/docs#tools-catalog) and
+[Interactions](/docs#interactions).
