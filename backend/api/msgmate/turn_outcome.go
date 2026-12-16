@@ -158,6 +158,15 @@ func ResolveTerminalAssistantText(text string, toolCalls int, cancelled bool, st
 	if trimmed != "" {
 		return trimmed
 	}
+	// ci#1651: a turn that is merely parked on a pending tool confirmation
+	// is not a finished turn. The confirmation prompt renders from the
+	// tool-call metadata on the same assistant turn, so injecting the ci#709
+	// fallback here would split one continuous turn into several visible bot
+	// messages. Genuine terminal stops (time limit, budget, cap) still explain
+	// themselves because they are not a confirmation park.
+	if IsConfirmationParkedOutcome(outcome) && !cancelled && streamErr == nil {
+		return ""
+	}
 	guidance := terminalTextGuidance(streamErr, outcome)
 	if toolCalls > 0 {
 		// The turn demonstrably did work: say so, and how to keep going.
@@ -400,4 +409,16 @@ func newToolCallCapError(kind string, max, consumedTotal, consumedFailed int) *t
 		consumedTotal:  consumedTotal,
 		consumedFailed: consumedFailed,
 	}
+}
+
+// IsConfirmationParkedOutcome reports whether a turn ended only because it is
+// parked on a pending tool confirmation (ci#1651). The tool-call card carries
+// the pending state and the turn resumes inside the same assistant flow, so
+// such a turn must stay quiet instead of surfacing an "ended without a final
+// summary" interruption.
+func IsConfirmationParkedOutcome(outcome *TurnOutcome) bool {
+	if outcome == nil {
+		return false
+	}
+	return outcome.reason() == TurnEndedConfirmablePause
 }
