@@ -307,7 +307,7 @@ jobs:
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile full-ci
 
-      - name: Login to GHCR
+      - name: Login to Forgejo package registry (git.msgmate.io)
         if: inputs.backend_image == ''
         run: |
           set -euo pipefail
@@ -417,7 +417,7 @@ jobs:
           echo "image_url=git.msgmate.io/${IMAGE_REPO}:sandbox-${HASH}" >> "$GITHUB_OUTPUT"
           echo "sandbox image content hash: ${HASH}"
 
-      - name: Login to GHCR
+      - name: Login to Forgejo package registry (git.msgmate.io)
         if: inputs.sandbox_image_url == ''
         run: |
           set -euo pipefail
@@ -596,7 +596,7 @@ jobs:
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile full-ci
 
-      - name: Login to GHCR for backend image pull
+      - name: Login to Forgejo package registry (git.msgmate.io) for backend image pull
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail

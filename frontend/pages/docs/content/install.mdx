@@ -135,7 +135,10 @@ for the full channel comparison and upgrade runbook.
 
 ## Docker
 
-Container images are published to GitHub Container Registry:
+Container images are published to the Forgejo package registry on
+`git.msgmate.io` - the same registry that carries the per-variant coding
+sandbox images (`git.msgmate.io/open-chat/open-chat-go:sandbox-<variant>-latest`).
+Nothing is pulled from GitHub Container Registry any more:
 
 ```bash
 docker run -d --name open-chat \
@@ -143,7 +146,7 @@ docker run -d --name open-chat \
   -e ROOT_CREDENTIALS=admin:change-me \
   -e DB_PATH=/data/data.db \
   -v open-chat-data:/data \
-  ghcr.io/msgmate-io/open-chat-go:latest
+  git.msgmate.io/open-chat/open-chat-go:latest
 ```
 
 From a checkout, `docker compose up` runs the server together with the
