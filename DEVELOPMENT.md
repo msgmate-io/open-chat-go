@@ -967,7 +967,7 @@ set:
     value: 10
 ```
 
-The bounded tool budget keeps a planning run from fanning out indefinitely.
+A bounded execution allowance keeps a planning run from fanning out indefinitely.
 `msgmate-coder-repl-bot`, `msgmate-coder-review-bot` and the development lead
 are deliberately **not** in the delta and stay on the implementation model.
 
