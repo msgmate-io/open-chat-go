@@ -583,6 +583,88 @@ process to render per request.
   `frontend/scripts/ensure-extensions-gen.mjs` creates an empty placeholder
   before install/dev/build.
 
+## Portable Linux .AppImage packaging
+
+Every release ships a portable `.AppImage` next to the `.deb`/`.rpm` and the
+tarballs (see the "Linux (portable AppImage)" section of the install docs):
+
+```
+open-chat-<version>-x86_64.AppImage    # amd64
+open-chat-<version>-aarch64.AppImage   # arm64
+```
+
+The build itself is *not* in this repository. `packaging/` lives in the private
+CI repository (`msgmate-io/open-chat-go-ci`) and is materialised at
+`development/ci/packaging/` by the `full-ci` profile
+(`./.forgejo/actions/profile-setup` driven by `profile_setup.yaml`). Since
+ci#1118 nothing may reference the retired `development/packaging/...`
+location; `development/scripts/tests/test_appimage_packaging.sh` guards that
+invariant in PR CI.
+
+Packaging is run by `.forgejo/workflows/build.yaml` (`package-appimage`) in two
+places:
+
+- the public core release (`Build and Release`, `workflow_dispatch`), which
+  builds the `core-only` profile binary with `CGO_ENABLED=0` and packages both
+  `amd64` and `arm64`, attaching both `.AppImage` files to the Forgejo core
+  release through the Forgejo release API step;
+- the private full release (`.forgejo/workflows/build-full-release.yaml`), whose
+  assets keep the `-full` naming.
+
+Concretely, the `package-appimage` job:
+
+1. checks out the repository and materialises the private profile tree,
+2. downloads the `open-chat-<version>-linux-<goarch>` build artifact, derives
+   `<version>` from that filename,
+3. runs `development/ci/packaging/appimage/build-appimage.sh` with
+   `ARCH`, `VERSION`, `BIN` and `OUT_DIR=appimage-out`, failing fast (with a
+   readable error and a `development/ci` listing) when the profile did not
+   materialise the script,
+4. asserts that `open-chat-*-<x86_64|aarch64>.AppImage` was actually produced
+   before uploading the `open-chat-appimage-<goarch>` artifact,
+5. on `amd64` only, runs the no-FUSE smoke test below.
+
+The `AppRun` wrapper inside the AppImage resolves portable XDG directories
+(`OPEN_CHAT_DATA_DIR` / `OPEN_CHAT_CONFIG_DIR` override the defaults below
+`$XDG_DATA_HOME` / `$XDG_CONFIG_HOME`), generates the first-run credentials
+(`$XDG_CONFIG_HOME/open-chat/root-credentials`) and SQLite database, honours
+`OPEN_CHAT_OPEN_BROWSER` (never opening a browser on a headless host), and takes
+the already-running single-instance path instead of starting a second server on
+the same port.
+
+### Smoke test
+
+Runner images have no FUSE, so the workflow exercises the documented
+`--appimage-extract-and-run` fallback: it launches the freshly built
+`amd64` AppImage with a scratch `HOME`/`XDG_*` tree, polls
+`http://127.0.0.1:1984/` for up to 90 seconds waiting for HTTP 200, and then
+asserts that the first-run credentials file and the SQLite database exist under
+the XDG dirs. The same command works on a clean host:
+
+```bash
+mkdir -p /tmp/appimage-smoke && HOME=/tmp/appimage-smoke \
+  ./open-chat-<version>-x86_64.AppImage --appimage-extract-and-run
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:1984/
+```
+
+### External downloads and reproducibility
+
+`build-appimage.sh` is not fully hermetic: it fetches two helpers from GitHub
+releases because AppImage tooling is not in the distribution packages:
+
+| Download | Source | Handling |
+| --- | --- | --- |
+| `appimagetool-<arch>.AppImage` | `github.com/AppImage/appimagetool` releases | version pinned by `APPIMAGETOOL_VERSION`, cached in `CACHE_DIR`, no checksum |
+| `runtime-<arch>` (type 2 runtime) | `github.com/AppImage/type2-runtime` releases | version pinned by `RUNTIME_VERSION`, cached in `CACHE_DIR`, no checksum |
+
+Both are version-pinned (not tip-following), which is what keeps repeat builds
+bit-identical apart from the bundled binary. They are still an external
+dependency of the release path, so a mirror under `git.msgmate.io` plus SHA-256
+verification is the recommended follow-up if GitHub becomes a supply-chain or
+availability risk; until then the pins are the reproducibility contract and the
+`Pin Freshness Gate` is not expected to track them (they are not listed in
+`pin-policy.yaml`).
+
 ## Dependency-surface baseline
 
 `integrations.dep-surface.json` records integrations whose shipped packages no
@@ -798,3 +880,55 @@ This complements, and does not replace, the per-task prompt-cache gate above:
 the shell gate proves the *prefix* is stable within one sandbox test, the
 `coderperf` gate checks the aggregate hit ratio and volume metrics across a
 whole coder chat.
+
+
+## .AppImage packaging (ci#1621)
+
+The portable Linux `.AppImage` is built by `packaging/appimage/build-appimage.sh`,
+which lives in the **private** `msgmate-io/open-chat-go-ci` repository and is
+materialised into `development/ci/` by the `full-ci` profile
+(`profile_setup.yaml` + `.forgejo/actions/profile-setup`). Both workflows call the
+post-migration path `development/ci/packaging/appimage/build-appimage.sh`; the old
+`development/packaging/appimage/...` path must never come back.
+
+* Public core release: `.forgejo/workflows/build.yaml`, job `package-appimage`
+  (matrix `amd64`/`arm64`), assets `open-chat-<version>-x86_64.AppImage` and
+  `open-chat-<version>-aarch64.AppImage`, built from the static `CGO_ENABLED=0`
+  binary produced by the `build` job.
+* Private full release: `.forgejo/workflows/build-full-release.yaml` keeps the
+  `-full` asset naming.
+
+The `package-appimage` job fails fast when the packaging tree is missing, asserts
+the expected asset name, and runs two amd64 verifications without FUSE
+(`--appimage-extract-and-run`): an HTTP 200 check on `127.0.0.1:1984` with first-run
+credentials/SQLite assertions, plus a check that `OPEN_CHAT_DATA_DIR`,
+`OPEN_CHAT_CONFIG_DIR`, `OPEN_CHAT_OPEN_BROWSER` are honoured and that a second
+launch takes the already-running single-instance path.
+
+### External downloads (pinning / mirroring)
+
+`build-appimage.sh` still downloads two tools at build time:
+
+| tool | source | pinned |
+| --- | --- | --- |
+| `appimagetool` | GitHub release `AppImage/appimagetool` | yes, via `APPIMAGETOOL_VERSION` in the script |
+| `type2-runtime` | GitHub release `AppImage/type2-runtime` | yes, via `RUNTIME_VERSION` in the script |
+
+Both are fetch-once into `${XDG_CACHE_HOME:-$HOME/.cache}/open-chat-appimage` and
+verified by the AppImage magic bytes, but they are **not** checksum-verified and
+they are **not** mirrored inside `git.msgmate.io`. A GitHub outage or a rewritten
+upstream release therefore breaks release builds. Recommended follow-up (private
+CI repo, folded into ci#1621 rather than a separate ticket): mirror both artefacts
+on the Forgejo instance (or a MinIO bucket), verify sha256 against the pinned
+digests, and add `APPIMAGETOOL_URL` / `APPIMAGE_RUNTIME_URL` overrides so CI can
+point at the mirror.
+
+### Verifying a published AppImage
+
+```bash
+curl -fLO "https://git.msgmate.io/open-chat/open-chat-go/releases/download/<tag>/open-chat-<version>-x86_64.AppImage"
+chmod +x open-chat-<version>-x86_64.AppImage
+./open-chat-<version>-x86_64.AppImage --appimage-extract-and-run server
+# expect: HTTP 200 on http://127.0.0.1:1984 and first-run credentials under
+# ${XDG_CONFIG_HOME:-~/.config}/open-chat/
+```

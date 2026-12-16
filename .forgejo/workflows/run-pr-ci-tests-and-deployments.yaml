@@ -3834,6 +3834,16 @@ jobs:
           set -euo pipefail
           bash -n development/scripts/tests/test_deploy_flow_doc.sh
           bash development/scripts/tests/test_deploy_flow_doc.sh
+
+      # ci#1621: the portable `.AppImage` is a primary Linux delivery path, but
+      # its packaging script lives in the private CI tree (ci#1118). Pin the
+      # materialisation path, the asset names, the no-FUSE smoke-test contract
+      # and the documented external downloads so none of them silently regress.
+      - name: .AppImage packaging self-test (ci#1621)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_appimage_packaging.sh
+          bash development/scripts/tests/test_appimage_packaging.sh
       # ci#1223: the coverage note is the deliverable, not the run's exit code.
       # Pin it hermetically (no Go toolchain, no network) so a later edit cannot
       # drop the verifier's name or the touched-but-unverified package list.
