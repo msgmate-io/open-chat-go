@@ -745,6 +745,35 @@ markdown produced by the two commands above. `development/scripts/tests/test_lan
 pins the behavior hermetically (no token, no network, no sandbox) and runs in
 `integration-module-ci`.
 
+### Deterministic record plan (record-run matrix)
+
+`development/scripts/landing_record_plan.py` turns a landing scenario suite plus
+a tag/scenario filter into the exact recording matrix a record run must produce,
+so a re-run cannot invent new paths or ordering:
+
+```bash
+# whole landing profile: both themes + side-by-side assets, one record run
+python3 development/scripts/landing_record_plan.py plan \
+    --suite landing/suite.yaml --profile landing \
+    --out build/record-plan.json --matrix-out build/record-matrix.json
+
+# narrow a record run to a tag or a single scenario (both themes still emitted)
+python3 development/scripts/landing_record_plan.py plan \
+    --suite landing/suite.yaml --tags forgejo --out build/record-plan.json
+python3 development/scripts/landing_record_plan.py plan \
+    --suite landing/suite.yaml --scenario multi-app-training --out build/record-plan.json
+```
+
+Plan guarantees: scenario order, theme order (`dark`, `light`), clip paths
+(`<profile>/<scenario>/<theme>.mp4`) and side-by-side paths
+(`<profile>/<scenario>/<theme>.sbs.mp4`) are derived from the plan only, never
+from input or filesystem ordering. The `--matrix-out` document is the CI matrix
+the recorder shards on (`scenario`, `theme`, `clip`, `side_by_side`), so an
+unchanged scenario reproduces the same clip path and sha256 and the publish step
+reports it as `unchanged` instead of churning the grid. The recorder pairs it
+with the diff/consistency commands above; an empty filter exits non-zero unless
+`--allow-empty` is passed, so a typo cannot silently publish zero clips.
+
 ## Confirmable confirmation stalls (ci#1172 / ci#1177 / ci#1178)
 
 Symptom: a long coder test (or an interactive chat) is left `state=active` with
