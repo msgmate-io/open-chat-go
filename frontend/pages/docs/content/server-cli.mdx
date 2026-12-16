@@ -59,6 +59,15 @@ The config document is read **before** flags are parsed, so its `env` and
 `integrations` sections are written into the process environment. Existing
 environment variables are preserved unless `--config-override-env` is set.
 
+<ConfigExampleSelector />
+
+The same document can be written as `open-chat.yaml` or `open-chat.json`; the
+widget above switches between the two representations. The full field
+reference, defaults and validation rules live in
+[Open-Chat Configuration](/docs#open-chat-config), and the deployment
+walk-through that renders this file on a server is in
+[Self-Hosting](/docs#self-hosting).
+
 | Global flag | Environment variable | Purpose |
 | --- | --- | --- |
 | `--config` | `OPEN_CHAT_CONFIG` | Inline YAML/JSON document or path to a config file. |
