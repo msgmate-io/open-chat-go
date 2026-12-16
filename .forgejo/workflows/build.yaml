@@ -572,6 +572,12 @@ jobs:
             exit 1
           fi
           TPL_DEPLOY_STEP="- [x] \`(3) deploy\` [\`url=${DEPLOY_URL}\`](${DEPLOY_URL})"
+          DEPLOY_FULL_URL="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // ""' <<< "$comments_json" | sed -n 's/.*`(3\.1) deploy full` \[`url=[^`]*`\](\(https:[^)]*\)).*/\1/p')"
+          if [ -n "$DEPLOY_FULL_URL" ]; then
+            TPL_STEP_DEPLOY_FULL="- [x] \`(3.1) deploy full\` [\`url=${DEPLOY_FULL_URL}\`](${DEPLOY_FULL_URL})"
+          else
+            TPL_STEP_DEPLOY_FULL='- [ ] ~~`(3.1) deploy full` `skipped`~~'
+          fi
           existing_step_test="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select(.user.login == $bot_user and (.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // "" | split("\n") | map(select(startswith("- [") and contains("`(4) test`"))) | .[0] // ""' <<< "$comments_json")"
           if [ -n "$existing_step_test" ]; then
             TPL_STEP_TEST="$existing_step_test"
@@ -593,7 +599,7 @@ jobs:
             TPL_STEP_ANDROID_RELEASE='- [ ] ~~`(6) android release` `skipped`~~'
           fi
 
-          export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_TEST TPL_STEP_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_BUILD TPL_STEP_ANDROID_RELEASE
           python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/007-release-complete.md > /tmp/pr_comment_body.md
 
           payload="$(jq -Rs '{body: .}' < /tmp/pr_comment_body.md)"
