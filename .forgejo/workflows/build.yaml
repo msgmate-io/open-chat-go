@@ -371,6 +371,10 @@ jobs:
           export OPEN_CHAT_DATA_DIR="$RUN_DIR/explicit-data"
           export OPEN_CHAT_CONFIG_DIR="$RUN_DIR/explicit-config"
           export OPEN_CHAT_OPEN_BROWSER=0
+          # Do not reuse 1984: a stale server from another job on this
+          # self-hosted runner would make both launches take the
+          # already-running path and skip the explicit-dir assertions.
+          export PORT="$((19840 + RANDOM % 1000))"
           mkdir -p "$HOME" "$OPEN_CHAT_DATA_DIR" "$OPEN_CHAT_CONFIG_DIR"
 
           "$APPIMAGE" --appimage-extract-and-run server >"$RUN_DIR/first.log" 2>&1 &
@@ -380,12 +384,12 @@ jobs:
 
           status=""
           for _ in $(seq 1 90); do
-            status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:1984/ || true)"
+            status="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT}/" || true)"
             [ "$status" = "200" ] && break
             sleep 1
           done
           if [ "$status" != "200" ]; then
-            echo "::error::AppImage did not serve HTTP 200 with OPEN_CHAT_DATA_DIR set (last: ${status:-none})"
+            echo "::error::AppImage did not serve HTTP 200 on port ${PORT} with OPEN_CHAT_DATA_DIR set (last: ${status:-none})"
             cat "$RUN_DIR/first.log" || true
             exit 1
           fi
@@ -434,13 +438,20 @@ jobs:
           export HOME="$(mktemp -d)"
           export XDG_DATA_HOME="$HOME/.local/share"
           export XDG_CONFIG_HOME="$HOME/.config"
+          # Never reuse the default 1984 port: a leftover server from an earlier
+          # job on this self-hosted runner would answer the probe, and the
+          # AppImage under test would then exit "already running" before it ever
+          # wrote its XDG credentials/database - exactly the false positive that
+          # failed package-appimage (amd64). AppRun honours PORT from the
+          # environment.
+          export PORT="$((19840 + RANDOM % 1000))"
           # FUSE is unavailable on GitHub-hosted runners, so exercise the
           # documented --appimage-extract-and-run fallback.
           "$APPIMAGE" --appimage-extract-and-run >"$HOME/appimage.log" 2>&1 &
           APP_PID=$!
           status=""
           for _ in $(seq 1 90); do
-            status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:1984/ || true)"
+            status="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT}/" || true)"
             if [ "$status" = "200" ]; then
               break
             fi
@@ -448,11 +459,11 @@ jobs:
           done
           kill "$APP_PID" 2>/dev/null || true
           if [ "$status" != "200" ]; then
-            echo "::error::AppImage server did not become reachable (last status: ${status:-none})"
+            echo "::error::AppImage server did not become reachable on port ${PORT} (last status: ${status:-none})"
             tail -50 "$HOME/appimage.log" || true
             exit 1
           fi
-          echo "AppImage server reachable at http://127.0.0.1:1984 (HTTP ${status})"
+          echo "AppImage server reachable at http://127.0.0.1:${PORT} (HTTP ${status})"
           test -f "$XDG_CONFIG_HOME/open-chat/root-credentials" || {
             echo "::error::expected generated root credentials under the XDG config dir"
             exit 1
