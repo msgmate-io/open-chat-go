@@ -60,6 +60,10 @@ func (host) Users() integrationinterface.UsersService       { return usersAdapte
 // HostVersion 5: the generic tool loop an integration-owned agent drives.
 func (host) Agent() integrationinterface.Agent { return agentAdapter{} }
 
+// HostVersion 6: short-lived, user-scoped session minting for integrations that
+// act outside an HTTP request (scheduled controllers, background workers).
+func (host) Sessions() integrationinterface.Sessions { return sessionsAdapter{} }
+
 // config adapts the resolved runtime configuration (backend/runtimecfg) to the
 // stable Config surface.
 type config struct{}
