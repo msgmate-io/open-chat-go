@@ -54,6 +54,32 @@ func (h *Host) hostAPIHandler() http.Handler {
 	return h.authMiddleware(mux)
 }
 
+// runAsync acknowledges a mutation that restarts the active runtime and runs
+// it after the response is on the wire. Restarting inside the handler would
+// deadlock: http.Server.Shutdown waits for the very request that asked for it.
+func (h *hostAPI) runAsync(w http.ResponseWriter, serverID string, op func() error) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pending": true})
+	go func() {
+		if err := op(); err != nil {
+			h.host.RecordRuntimeError(serverID, "host-api", err)
+		}
+	}()
+}
+
+// runServerOp keeps non-restarting edits synchronous and defers the ones that
+// restart the active server.
+func (h *hostAPI) runServerOp(w http.ResponseWriter, serverID string, op func() error) {
+	if h.host.ActiveServerID() == serverID {
+		h.runAsync(w, serverID, op)
+		return
+	}
+	if err := op(); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (h *Host) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := r.Header.Get("X-OpenChat-Host-Token")
@@ -119,35 +145,30 @@ func (h *hostAPI) updateServer(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &payload) {
 		return
 	}
-	if err := h.host.UpdateServer(serverID, payload.Label, payload.URL, payload.routeProxy(), payload.RuntimeEnv); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	h.runServerOp(w, serverID, func() error {
+		return h.host.UpdateServer(serverID, payload.Label, payload.URL, payload.routeProxy(), payload.RuntimeEnv)
+	})
 }
 
 func (h *hostAPI) removeServer(w http.ResponseWriter, r *http.Request) {
-	if err := h.host.RemoveServer(r.PathValue("id")); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	serverID := r.PathValue("id")
+	h.runServerOp(w, serverID, func() error {
+		return h.host.RemoveServer(serverID)
+	})
 }
 
 func (h *hostAPI) activateServer(w http.ResponseWriter, r *http.Request) {
-	if err := h.host.SetActiveServer(r.PathValue("id")); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	serverID := r.PathValue("id")
+	h.runAsync(w, serverID, func() error {
+		return h.host.SetActiveServer(serverID)
+	})
 }
 
 func (h *hostAPI) restartServer(w http.ResponseWriter, r *http.Request) {
-	if err := h.host.RestartServer(r.PathValue("id")); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	serverID := r.PathValue("id")
+	h.runAsync(w, serverID, func() error {
+		return h.host.RestartServer(serverID)
+	})
 }
 
 func (h *hostAPI) serverLogs(w http.ResponseWriter, r *http.Request) {
@@ -173,20 +194,18 @@ func (h *hostAPI) setRuntimeEnv(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := h.host.SetRuntimeEnv(r.PathValue("id"), env); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	serverID := r.PathValue("id")
+	h.runServerOp(w, serverID, func() error {
+		return h.host.SetRuntimeEnv(serverID, env)
+	})
 }
 
 func (h *hostAPI) pickOpencodeConfig(w http.ResponseWriter, r *http.Request) {
-	path, err := h.host.PickOpencodeConfig(r.PathValue("id"))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": path, "fileName": baseName(path)})
+	serverID := r.PathValue("id")
+	h.runServerOp(w, serverID, func() error {
+		_, err := h.host.PickOpencodeConfig(serverID)
+		return err
+	})
 }
 
 func (h *hostAPI) setOpencodeConfig(w http.ResponseWriter, r *http.Request) {
@@ -196,19 +215,17 @@ func (h *hostAPI) setOpencodeConfig(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &payload) {
 		return
 	}
-	if err := h.host.SetOpencodeConfig(r.PathValue("id"), payload.Path); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	serverID := r.PathValue("id")
+	h.runServerOp(w, serverID, func() error {
+		return h.host.SetOpencodeConfig(serverID, payload.Path)
+	})
 }
 
 func (h *hostAPI) clearOpencodeConfig(w http.ResponseWriter, r *http.Request) {
-	if err := h.host.ClearOpencodeConfig(r.PathValue("id")); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	serverID := r.PathValue("id")
+	h.runServerOp(w, serverID, func() error {
+		return h.host.ClearOpencodeConfig(serverID)
+	})
 }
 
 func (h *hostAPI) readOpencodeConfig(w http.ResponseWriter, r *http.Request) {
@@ -227,24 +244,18 @@ func (h *hostAPI) readOpencodeConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *hostAPI) backupServer(w http.ResponseWriter, r *http.Request) {
-	path, err := h.host.BackupServer(r.PathValue("id"))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"path":    path,
-		"message": "Backup written to " + path,
+	serverID := r.PathValue("id")
+	h.runServerOp(w, serverID, func() error {
+		_, err := h.host.BackupServer(serverID)
+		return err
 	})
 }
 
 func (h *hostAPI) resetServer(w http.ResponseWriter, r *http.Request) {
-	if err := h.host.ResetServer(r.PathValue("id")); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Server data reset"})
+	serverID := r.PathValue("id")
+	h.runServerOp(w, serverID, func() error {
+		return h.host.ResetServer(serverID)
+	})
 }
 
 func (h *hostAPI) getRuntimeError(w http.ResponseWriter, _ *http.Request) {
@@ -257,12 +268,11 @@ func (h *hostAPI) clearRuntimeError(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *hostAPI) retry(w http.ResponseWriter, _ *http.Request) {
-	err := h.host.RetryActiveServer()
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Server restarted"})
+	serverID := h.host.ActiveServerID()
+	h.host.ClearRuntimeError()
+	h.runAsync(w, serverID, func() error {
+		return h.host.RetryActiveServer()
+	})
 }
 
 func (h *hostAPI) pendingItems(w http.ResponseWriter, _ *http.Request) {
@@ -362,16 +372,4 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func writeErr(w http.ResponseWriter, status int, err error) {
 	writeJSON(w, status, map[string]any{"ok": false, "message": err.Error()})
-}
-
-func baseName(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return ""
-	}
-	path = strings.ReplaceAll(path, "\\", "/")
-	if index := strings.LastIndex(path, "/"); index >= 0 {
-		return path[index+1:]
-	}
-	return path
 }

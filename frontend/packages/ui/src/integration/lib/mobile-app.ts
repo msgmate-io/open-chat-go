@@ -231,7 +231,7 @@ function reloadDesktopWindow(): void {
   if (typeof window === "undefined") {
     return;
   }
-  window.setTimeout(() => window.location.reload(), 80);
+  window.setTimeout(() => window.location.reload(), 250);
 }
 
 // loadNativeAppConfig refreshes the cached configuration. Mobile reads its
@@ -409,6 +409,14 @@ function parseMobileAppConfigPayload(parsed: Partial<MobileAppConfig>): MobileAp
           ) {
             return null;
           }
+          const opencodeConfigName =
+            typeof (candidate as { opencodeConfigName?: unknown }).opencodeConfigName === "string"
+              ? String((candidate as { opencodeConfigName?: string }).opencodeConfigName).trim()
+              : "";
+          const opencodeConfigPath =
+            typeof (candidate as { opencodeConfigPath?: unknown }).opencodeConfigPath === "string"
+              ? String((candidate as { opencodeConfigPath?: string }).opencodeConfigPath).trim()
+              : "";
           return {
             id: candidate.id.trim(),
             label: candidate.label.trim() || candidate.upstreamUrl.trim(),
@@ -422,11 +430,8 @@ function parseMobileAppConfigPayload(parsed: Partial<MobileAppConfig>): MobileAp
             hasOpencodeConfig:
               typeof (candidate as { hasOpencodeConfig?: unknown }).hasOpencodeConfig === "boolean"
                 ? Boolean((candidate as { hasOpencodeConfig?: unknown }).hasOpencodeConfig)
-                : undefined,
-            opencodeConfigName:
-              typeof (candidate as { opencodeConfigName?: unknown }).opencodeConfigName === "string"
-                ? String((candidate as { opencodeConfigName?: string }).opencodeConfigName).trim()
-                : undefined,
+                : Boolean(opencodeConfigName || opencodeConfigPath),
+            opencodeConfigName: opencodeConfigName || undefined,
             opencodeConfigUpdatedAtUnix:
               typeof (candidate as { opencodeConfigUpdatedAtUnix?: unknown }).opencodeConfigUpdatedAtUnix === "number"
                 ? Number((candidate as { opencodeConfigUpdatedAtUnix?: number }).opencodeConfigUpdatedAtUnix)

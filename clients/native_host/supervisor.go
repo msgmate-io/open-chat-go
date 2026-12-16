@@ -71,6 +71,7 @@ type Host struct {
 	runtimeErr *RuntimeError
 	pending    *PendingSharedFiles
 	token      string
+	onError    func(*RuntimeError)
 }
 
 // NewHost creates a host rooted at opts.DataDir.
@@ -499,6 +500,42 @@ func (h *Host) RuntimeError() *RuntimeError {
 	}
 	copy := *h.runtimeErr
 	return &copy
+}
+
+// SetRuntimeErrorHandler installs a callback for failures reported by async
+// host-API operations. The shell uses it to surface a native dialog when a
+// restart fails after the HTTP response has already been sent.
+func (h *Host) SetRuntimeErrorHandler(fn func(*RuntimeError)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.onError = fn
+}
+
+// RecordRuntimeError stores an asynchronous failure and notifies the shell.
+// The callback runs without the host lock: it may open a native dialog.
+func (h *Host) RecordRuntimeError(serverID string, source string, err error) {
+	if err == nil {
+		return
+	}
+	h.mu.Lock()
+	server, _ := h.config.Find(serverID)
+	if server.ID == "" {
+		server.ID = serverID
+	}
+	state := &RuntimeError{
+		Source:       source,
+		Message:      err.Error(),
+		ServerID:     server.ID,
+		ServerLabel:  server.Label,
+		UpstreamURL:  server.UpstreamURL,
+		HappenedAtMs: time.Now().UnixMilli(),
+	}
+	h.runtimeErr = state
+	handler := h.onError
+	h.mu.Unlock()
+	if handler != nil {
+		handler(state)
+	}
 }
 
 // ClearRuntimeError forgets the last failure.
