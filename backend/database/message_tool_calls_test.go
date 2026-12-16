@@ -202,6 +202,55 @@ func TestCapJSONBlobKeepsSmallPayloads(t *testing.T) {
 	}
 }
 
+// TestStoreMessageToolCallDetailsTwiceIsIdempotent is the ci#1581 regression
+// guard. The boot migration re-stores the details of every message that still
+// carries inline `arguments`/`result` blobs. The unique index on
+// (message_id, ordinal) does not include deleted_at, so detail rows removed by
+// a previous store kept occupying the index as soft-deleted tombstones and the
+// re-insert died with SQLSTATE 23505, crash-looping the restarted pod on
+// message 49402. Re-storing the same message must therefore stay collision
+// free and leave no tombstones behind.
+func TestStoreMessageToolCallDetailsTwiceIsIdempotent(t *testing.T) {
+	DB := toolCallDetailTestDB(t)
+
+	// Mirror the production constraint: a soft-deleted row still occupies the
+	// unique index, which is what made the second store collide.
+	if err := DB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_message_tool_call_ordinal ON message_tool_call_details (message_id, ordinal)").Error; err != nil {
+		t.Fatalf("create unique index: %v", err)
+	}
+
+	raw := legacyToolCalls(t)
+	message := seedToolCallMessage(t, DB, raw)
+
+	for attempt := 1; attempt <= 3; attempt++ {
+		if err := StoreMessageToolCallDetails(DB, message.ID, raw); err != nil {
+			t.Fatalf("store attempt %d: %v", attempt, err)
+		}
+	}
+
+	var live []MessageToolCallDetail
+	if err := DB.Where("message_id = ?", message.ID).Find(&live).Error; err != nil {
+		t.Fatalf("load details: %v", err)
+	}
+	// legacyToolCalls holds two tool calls; repeated stores must not duplicate
+	// or drop either of them.
+	if len(live) != 2 {
+		t.Fatalf("want 2 detail rows after repeated stores, got %d", len(live))
+	}
+
+	// A tombstone left behind would keep occupying the unique index and make
+	// the next restart's re-store collide again.
+	var tombstones int64
+	if err := DB.Unscoped().Model(&MessageToolCallDetail{}).
+		Where("message_id = ? AND deleted_at IS NOT NULL", message.ID).
+		Count(&tombstones).Error; err != nil {
+		t.Fatalf("count tombstones: %v", err)
+	}
+	if tombstones != 0 {
+		t.Fatalf("store left %d soft-deleted detail row(s) behind", tombstones)
+	}
+}
+
 func repeatByte(c byte, n int) string {
 	buf := make([]byte, n)
 	for i := range buf {
