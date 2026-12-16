@@ -2,7 +2,6 @@ package nativehost
 
 import (
 	"encoding/json"
-	"fmt"
 	"net"
 	"net/url"
 	"strconv"
@@ -249,11 +248,4 @@ func (p *PendingSharedFiles) Snapshot() []PendingSharedItem {
 	out := make([]PendingSharedItem, len(p.Items))
 	copy(out, p.Items)
 	return out
-}
-
-func fmtImportError(err error) string {
-	if err == nil {
-		return ""
-	}
-	return fmt.Sprintf("%v", err)
 }
