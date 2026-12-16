@@ -123,6 +123,7 @@ type Contact struct {
 	ContactToken  string `json:"contact_token" gorm:"index"`
 	OwningUserId  uint   `json:"-" gorm:"index"`
 	ContactUserId uint   `json:"-" gorm:"index"`
+	IsFavorite    bool   `json:"is_favorite" gorm:"default:false"`
 	OwningUser    User   `json:"-" gorm:"foreignKey:OwningUserId;references:ID;constraint:OnUpdate:CASCADE,OnDelete:NO ACTION;"`
 	ContactUser   User   `json:"contact_user" gorm:"foreignKey:ContactUserId;references:ID;constraint:OnUpdate:CASCADE,OnDelete:NO ACTION;"`
 }
