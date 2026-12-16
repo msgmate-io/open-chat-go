@@ -46,6 +46,31 @@ type OpenChatBootstrap struct {
 	GitTriggerSpecs            []string
 	MCPDefaultOwners           []string
 	MCPServerSpecs             []string
+	// IntegrationBootstrap holds raw `bootstrap.<integration>` sections that
+	// are not core-owned typed specs (e.g. bootstrap.code_factory). Passing
+	// them through lets integrations own their bootstrap decoding.
+	IntegrationBootstrap map[string]map[string]interface{}
+	// IntegrationConfig mirrors the raw `integrations.<name>` sections for
+	// integration bootstrap hooks that read their own configuration.
+	IntegrationConfig map[string]map[string]interface{}
+}
+
+func cloneSectionMap(in map[string]map[string]interface{}) map[string]map[string]interface{} {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]map[string]interface{}, len(in))
+	for name, section := range in {
+		if section == nil {
+			continue
+		}
+		copied := make(map[string]interface{}, len(section))
+		for key, value := range section {
+			copied[key] = value
+		}
+		out[name] = copied
+	}
+	return out
 }
 
 func SetAll(next map[string]Value) {
@@ -162,6 +187,8 @@ func SetOpenChatBootstrap(next OpenChatBootstrap) {
 		GitTriggerSpecs:            append([]string(nil), next.GitTriggerSpecs...),
 		MCPDefaultOwners:           append([]string(nil), next.MCPDefaultOwners...),
 		MCPServerSpecs:             append([]string(nil), next.MCPServerSpecs...),
+		IntegrationBootstrap:       cloneSectionMap(next.IntegrationBootstrap),
+		IntegrationConfig:          cloneSectionMap(next.IntegrationConfig),
 	}
 }
 
@@ -188,5 +215,7 @@ func GetOpenChatBootstrap() OpenChatBootstrap {
 		GitTriggerSpecs:            append([]string(nil), openChatBootstrap.GitTriggerSpecs...),
 		MCPDefaultOwners:           append([]string(nil), openChatBootstrap.MCPDefaultOwners...),
 		MCPServerSpecs:             append([]string(nil), openChatBootstrap.MCPServerSpecs...),
+		IntegrationBootstrap:       cloneSectionMap(openChatBootstrap.IntegrationBootstrap),
+		IntegrationConfig:          cloneSectionMap(openChatBootstrap.IntegrationConfig),
 	}
 }

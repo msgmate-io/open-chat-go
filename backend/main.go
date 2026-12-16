@@ -90,6 +90,75 @@ type openChatBootstrapConfig struct {
 	DockerSandbox *openChatDockerSandboxBootstrapConfig `json:"docker_sandbox,omitempty"`
 	Git           *openChatGitBootstrapConfig           `json:"git,omitempty"`
 	MCP           *openChatMCPBootstrapConfig           `json:"mcp,omitempty"`
+	// Extra carries integration-owned bootstrap sections (for example
+	// bootstrap.code_factory) verbatim so each integration's Bootstrap hook can
+	// decode them without the core schema knowing every integration.
+	Extra map[string]map[string]interface{} `json:"-"`
+}
+
+// UnmarshalJSON keeps the core-owned sections typed and passes every other
+// object-valued bootstrap section through in Extra.
+func (b *openChatBootstrapConfig) UnmarshalJSON(raw []byte) error {
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for key, value := range fields {
+		trimmed := bytes.TrimSpace(value)
+		if len(trimmed) == 0 || string(trimmed) == "null" {
+			continue
+		}
+		switch key {
+		case "users":
+			if err := json.Unmarshal(trimmed, &b.Users); err != nil {
+				return fmt.Errorf("bootstrap.users: %w", err)
+			}
+		case "bots":
+			if err := json.Unmarshal(trimmed, &b.Bots); err != nil {
+				return fmt.Errorf("bootstrap.bots: %w", err)
+			}
+		case "ssh":
+			var section openChatSSHBootstrapConfig
+			if err := json.Unmarshal(trimmed, &section); err != nil {
+				return fmt.Errorf("bootstrap.ssh: %w", err)
+			}
+			b.SSH = &section
+		case "opencode":
+			var section openChatOpencodeBootstrapConfig
+			if err := json.Unmarshal(trimmed, &section); err != nil {
+				return fmt.Errorf("bootstrap.opencode: %w", err)
+			}
+			b.Opencode = &section
+		case "docker_sandbox":
+			var section openChatDockerSandboxBootstrapConfig
+			if err := json.Unmarshal(trimmed, &section); err != nil {
+				return fmt.Errorf("bootstrap.docker_sandbox: %w", err)
+			}
+			b.DockerSandbox = &section
+		case "git":
+			var section openChatGitBootstrapConfig
+			if err := json.Unmarshal(trimmed, &section); err != nil {
+				return fmt.Errorf("bootstrap.git: %w", err)
+			}
+			b.Git = &section
+		case "mcp":
+			var section openChatMCPBootstrapConfig
+			if err := json.Unmarshal(trimmed, &section); err != nil {
+				return fmt.Errorf("bootstrap.mcp: %w", err)
+			}
+			b.MCP = &section
+		default:
+			var section map[string]interface{}
+			if err := json.Unmarshal(trimmed, &section); err != nil || section == nil {
+				return fmt.Errorf("bootstrap.%s: expected an object", key)
+			}
+			if b.Extra == nil {
+				b.Extra = map[string]map[string]interface{}{}
+			}
+			b.Extra[key] = section
+		}
+	}
+	return nil
 }
 
 type openChatDockerSandboxBootstrapConfig struct {
@@ -1030,6 +1099,18 @@ func toOpenChatBootstrapRuntime(cfg openChatConfig) runtimecfg.OpenChatBootstrap
 
 		if len(bytes.TrimSpace(cfg.Bootstrap.MCP.Servers)) > 0 {
 			out.MCPServerSpecs = append(out.MCPServerSpecs, string(bytes.TrimSpace(cfg.Bootstrap.MCP.Servers)))
+		}
+	}
+	if len(cfg.Bootstrap.Extra) > 0 {
+		out.IntegrationBootstrap = make(map[string]map[string]interface{}, len(cfg.Bootstrap.Extra))
+		for name, section := range cfg.Bootstrap.Extra {
+			out.IntegrationBootstrap[name] = section
+		}
+	}
+	if len(cfg.Integrations) > 0 {
+		out.IntegrationConfig = make(map[string]map[string]interface{}, len(cfg.Integrations))
+		for name, section := range cfg.Integrations {
+			out.IntegrationConfig[name] = section
 		}
 	}
 
