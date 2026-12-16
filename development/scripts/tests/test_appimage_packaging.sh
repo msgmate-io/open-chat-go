@@ -61,8 +61,10 @@ grep -Fq 'open-chat-*-"${ASSET_ARCH}".AppImage' "$BUILD_WORKFLOW" \
 # 4. The amd64 no-FUSE smoke test keeps its contract.
 grep -Fq -- '--appimage-extract-and-run' "$BUILD_WORKFLOW" \
   || fail "smoke test no longer uses --appimage-extract-and-run"
-grep -Fq '127.0.0.1:1984' "$BUILD_WORKFLOW" \
-  || fail "smoke test no longer probes 127.0.0.1:1984"
+grep -Fq 'PORT="$((19840 + RANDOM % 1000))"' "$BUILD_WORKFLOW" \
+  || fail "smoke test no longer picks a randomised non-1984 port"
+grep -Fq '127.0.0.1:${PORT}' "$BUILD_WORKFLOW" \
+  || fail "smoke test no longer probes 127.0.0.1:\${PORT}"
 grep -Fq 'root-credentials' "$BUILD_WORKFLOW" \
   || fail "smoke test no longer asserts first-run XDG credentials"
 grep -Fq 'sqlite' "$BUILD_WORKFLOW" \
