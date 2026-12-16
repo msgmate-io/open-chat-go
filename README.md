@@ -14,7 +14,7 @@ GitHub mirror is read-only.
 - Getting started: [`msgmate.io/docs#getting-started`](https://msgmate.io/docs#getting-started)
 - Development: [`msgmate.io/docs#development`](https://msgmate.io/docs#development)
 - API Docs: [`msgmate.io/reference`](https://msgmate.io/reference)
-- Design System: [`msgmate-io.github.io/open-chat-go`](https://msgmate-io.github.io/open-chat-go/)
+- Design System: [`frontend/packages/ui`](https://git.msgmate.io/open-chat/open-chat-go/src/branch/dev/frontend/packages/ui)
 
 ### Integrations & tools
 
@@ -24,6 +24,23 @@ integration, and how to add a custom one:
 
 - [Integration development guide](https://msgmate.io/docs#integration-development)
 - [Integrations & Tools reference](https://msgmate.io/docs#integrations)
+
+### Core build binaries
+
+Prebuilt core binaries, `.deb` packages and portable AppImages are published on
+the Forgejo release page:
+[`git.msgmate.io/open-chat/open-chat-go/releases`](https://git.msgmate.io/open-chat/open-chat-go/releases).
+
+All binaries are built from the public `core-only` integration profile (see
+`profiles.core-only` in [`integrations.yaml`](integrations.yaml)). Assets follow
+`open-chat-<version>-<os>-<arch>` (`.exe` on Windows) plus
+`open-chat-<version>-x86_64.AppImage`, `open-chat-<version>-aarch64.AppImage`
+and `open-chat_<version>_{amd64,arm64}.deb`.
+
+Installation, AppImage usage and the Nix flake are documented in
+[`docs#install`](https://msgmate.io/docs#install) and
+[`nix/README.md`](nix/README.md). GitHub is a read-only mirror: use
+`git.msgmate.io` for downloads, issues and pull requests.
 
 ### Releases
 
