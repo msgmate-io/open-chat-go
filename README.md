@@ -14,7 +14,7 @@ GitHub mirror is read-only.
 - Getting started: [`msgmate.io/docs#getting-started`](https://msgmate.io/docs#getting-started)
 - Development: [`msgmate.io/docs#development`](https://msgmate.io/docs#development)
 - API Docs: [`msgmate.io/reference`](https://msgmate.io/reference)
-- Design System: [`msgmate-io.github.io/open-chat-go`](https://msgmate-io.github.io/open-chat-go/)
+- Design System: [`frontend/packages/ui`](https://git.msgmate.io/open-chat/open-chat-go/src/branch/dev/frontend/packages/ui)
 
 ### Integrations & tools
 
