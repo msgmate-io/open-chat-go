@@ -2509,6 +2509,7 @@ jobs:
           SOURCE_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}
           PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           BOT_USER: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
           # Explicit `sandbox-test:<tag>` labels select the private suites. An
           # EMPTY tag set means the whole suite: it is what a plain
@@ -2539,6 +2540,14 @@ jobs:
           # need a privileged k3s container the runner cannot provide, so a
           # promotion could never be green. Request those explicitly with
           # `sandbox-test:class2` / `sandbox-test:infra`.
+          # Dev-targeting PRs (feature PRs and `chore/consolidate-*`) only run
+          # the short curated `dev-gate` set that proves basic private
+          # integration functionality; the FULL private suite is the
+          # `main <- dev` promotion gate. Explicit `sandbox-test:<tag>` labels
+          # still win because LABEL_TAGS is already non-empty for them.
+          if [ -z "${LABEL_TAGS:-}" ] && [ "${BASE_REF:-}" = "dev" ]; then
+            LABEL_TAGS="dev-gate"
+          fi
           if [ -z "${LABEL_TAGS:-}" ]; then
             LABEL_TAGS="lw"
           fi
