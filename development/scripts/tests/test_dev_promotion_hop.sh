@@ -144,11 +144,13 @@ assert_missing "$job_block" "apt-get install -y -qq docker" \
 # handful of passing checks (observed in CI on 2026-12-14). Clearing the flag
 # stops the printing at the same line without killing the producer.
 job_if="$(
-  printf '%s\n' "$job_block" | awk '
+  # here-string, not a pipe: awk exits early and would SIGPIPE the writer,
+  # which pipefail turns into a fatal 141 (ci#1611).
+  awk '
     /^    if: \|/ { cond = 1; next }
     cond && /^    [A-Za-z_-]+:/ { cond = 0 }
     cond { print }
-  '
+  ' <<<"$job_block"
 )"
 if [ -n "$job_if" ]; then
   pass "promotion job-level if block extracted"
@@ -207,11 +209,12 @@ else
   fail "divergence guard job block extracted from the workflow (anchor moved?)"
 fi
 guard_if="$(
-  printf '%s\n' "$guard_job" | awk '
+  # here-string, not a pipe (ci#1611): early awk exit must not SIGPIPE.
+  awk '
     /^    if: \|/ { cond = 1; next }
     cond && /^    [A-Za-z_-]+:/ { cond = 0 }
     cond { print }
-  '
+  ' <<<"$guard_job"
 )"
 if [ -n "$guard_if" ]; then
   pass "guard job-level if block extracted"
@@ -506,6 +509,20 @@ assert_missing "$log" "PATCH " \
   "converge never closes the promotion PR it just found"
 assert_contains "$log" "GET https://ci.invalid/api/v1/repos/open-chat/open-chat-go/pulls/12" \
   "converge re-reads the surviving promotion PR"
+
+# --- no SIGPIPE-prone extraction (ci#1611) -----------------------------------
+# The job-block and guard-block extractions feed awk through a here-string. An
+# early-exiting awk on the right of a pipeline instead makes the writer die of
+# SIGPIPE, which pipefail turns into a fatal 141 *after* a green assertion -
+# the extraction must never regress to that shape.
+awk_sep='|'
+# Comment lines are skipped: the explanation above quotes the bad shape.
+pipe_into_awk="$(
+  grep -v -e '^[[:space:]]*#' "$script_dir/test_dev_promotion_hop.sh" \
+    | grep -c -- "$awk_sep *awk" || true
+)"
+assert_eq 0 "$pipe_into_awk" \
+  "block extraction never pipes into an early-exiting awk (ci#1611)"
 
 # --- verdict ----------------------------------------------------------------
 if [ "$failures" -gt 0 ]; then

@@ -252,6 +252,12 @@ jobs:
             exit 1
           fi
           TPL_DEPLOY_STEP="- [x] \`(3) deploy\` [\`url=${DEPLOY_URL}\`](${DEPLOY_URL})"
+          DEPLOY_FULL_URL="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // ""' <<< "$comments_json" | sed -n 's/.*`(3\.1) deploy full` \[`url=[^`]*`\](\(https:[^)]*\)).*/\1/p')"
+          if [ -n "$DEPLOY_FULL_URL" ]; then
+            TPL_STEP_DEPLOY_FULL="- [x] \`(3.1) deploy full\` [\`url=${DEPLOY_FULL_URL}\`](${DEPLOY_FULL_URL})"
+          else
+            TPL_STEP_DEPLOY_FULL='- [ ] ~~`(3.1) deploy full` `skipped`~~'
+          fi
           existing_step_test="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // "" | split("\n") | map(select(startswith("- [") and contains("`(4) test`"))) | .[0] // ""' <<< "$comments_json")"
           if [ -n "$existing_step_test" ]; then
             TPL_STEP_TEST="$existing_step_test"
@@ -273,7 +279,7 @@ jobs:
             TPL_STEP_ANDROID_RELEASE='- [ ] ~~`(6) android release` `skipped`~~'
           fi
 
-          export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_TEST TPL_STEP_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/007-release-complete.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           forgejo_comment_edit "${SOURCE_REPOSITORY}" "$comment_id" "$(jq -r .body <<< "$payload")" >/dev/null
@@ -865,10 +871,11 @@ jobs:
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ steps.context.outputs.should_deploy != '' && '- [ ] `(2) build` `running`' || '- [ ] ~~`(2) build` `skipped`~~' }}'
           TPL_STEP_DEPLOY='${{ steps.context.outputs.should_deploy != '' && format('- [ ] `(3) deploy` [`url={0}`]({0}) [`deploy run`]({1})', steps.context.outputs.pr_deploy_url, format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id)) || '- [ ] ~~`(3) deploy` `skipped`~~' }}'
+          TPL_STEP_DEPLOY_FULL='${{ steps.context.outputs.should_deploy != '' && steps.context.outputs.pr_deploy_url_full != '' && format('- [ ] `(3.1) deploy full` [`url={0}`]({0})', steps.context.outputs.pr_deploy_url_full) || '- [ ] ~~`(3.1) deploy full` `skipped`~~' }}'
           TPL_STEP_TEST='${{ (steps.context.outputs.should_test != '' || steps.context.outputs.should_e2e_test != '') && format('- [ ] `(4) test` `go={3}`', steps.context.outputs.pr_deploy_url, github.run_id, steps.context.outputs.pr_number, steps.context.outputs.should_test != '' && 'running' || 'skipped') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ steps.context.outputs.should_build != '' && '- [ ] `(5) release build`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
           TPL_STEP_ANDROID_RELEASE='${{ steps.context.outputs.should_release_android != '' && '- [ ] `(6) android release` `queued`' || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/002-progress-initial.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
@@ -909,10 +916,11 @@ jobs:
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ steps.context.outputs.should_deploy != '' && format('- [x] `(2) build` `image={0}`', steps.image.outputs.image_url) || '- [ ] ~~`(2) build` `skipped`~~' }}'
           TPL_STEP_DEPLOY='${{ steps.context.outputs.should_deploy != '' && format('- [ ] `(3) deploy` [`url={0}`]({0}) [`deploy run`]({1})', steps.context.outputs.pr_deploy_url, format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id)) || '- [ ] ~~`(3) deploy` `skipped`~~' }}'
+          TPL_STEP_DEPLOY_FULL='${{ steps.context.outputs.should_deploy != '' && steps.context.outputs.pr_deploy_url_full != '' && format('- [ ] `(3.1) deploy full` [`url={0}`]({0})', steps.context.outputs.pr_deploy_url_full) || '- [ ] ~~`(3.1) deploy full` `skipped`~~' }}'
           TPL_STEP_TEST='${{ (steps.context.outputs.should_test != '' || steps.context.outputs.should_e2e_test != '') && format('- [ ] `(4) test` `go={3}`', steps.context.outputs.pr_deploy_url, github.run_id, steps.context.outputs.pr_number, steps.context.outputs.should_test != '' && 'running' || 'skipped') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ steps.context.outputs.should_build != '' && '- [ ] `(5) release build`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
           TPL_STEP_ANDROID_RELEASE='${{ steps.context.outputs.should_release_android != '' && '- [ ] `(6) android release` `queued`' || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/003-progress-after-build.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
@@ -939,10 +947,11 @@ jobs:
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ steps.context.outputs.should_deploy != '' && format('- [x] `(2) build` `image={0}`', steps.image.outputs.image_url) || '- [ ] ~~`(2) build` `skipped`~~' }}'
           TPL_STEP_DEPLOY='${{ steps.context.outputs.should_deploy != '' && format('- [ ] `(3) deploy` [`url={0}`]({0}) [`deploy run`]({1})', steps.context.outputs.pr_deploy_url, format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id)) || '- [ ] ~~`(3) deploy` `skipped`~~' }}'
+          TPL_STEP_DEPLOY_FULL='${{ steps.context.outputs.should_deploy != '' && steps.context.outputs.pr_deploy_url_full != '' && format('- [ ] `(3.1) deploy full` [`url={0}`]({0})', steps.context.outputs.pr_deploy_url_full) || '- [ ] ~~`(3.1) deploy full` `skipped`~~' }}'
           TPL_STEP_TEST='${{ (steps.context.outputs.should_test != '' || steps.context.outputs.should_e2e_test != '') && format('- [ ] `(4) test` `go={3}`', steps.context.outputs.pr_deploy_url, github.run_id, steps.context.outputs.pr_number, steps.context.outputs.should_test != '' && 'running' || 'skipped') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ steps.context.outputs.should_build != '' && '- [ ] `(5) release build`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
           TPL_STEP_ANDROID_RELEASE='${{ steps.context.outputs.should_release_android != '' && format('- [x] `(6) android release` [`dispatched`]({0})', steps.android_release_dispatch.outputs.android_release_run_url) || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/004-progress-after-dispatch.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
@@ -2500,6 +2509,7 @@ jobs:
           SOURCE_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}
           PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           BOT_USER: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
           # Explicit `sandbox-test:<tag>` labels select the private suites. An
           # EMPTY tag set means the whole suite: it is what a plain
@@ -2530,6 +2540,14 @@ jobs:
           # need a privileged k3s container the runner cannot provide, so a
           # promotion could never be green. Request those explicitly with
           # `sandbox-test:class2` / `sandbox-test:infra`.
+          # Dev-targeting PRs (feature PRs and `chore/consolidate-*`) only run
+          # the short curated `dev-gate` set that proves basic private
+          # integration functionality; the FULL private suite is the
+          # `main <- dev` promotion gate. Explicit `sandbox-test:<tag>` labels
+          # still win because LABEL_TAGS is already non-empty for them.
+          if [ -z "${LABEL_TAGS:-}" ] && [ "${BASE_REF:-}" = "dev" ]; then
+            LABEL_TAGS="dev-gate"
+          fi
           if [ -z "${LABEL_TAGS:-}" ]; then
             LABEL_TAGS="lw"
           fi
@@ -2743,6 +2761,7 @@ jobs:
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' && format('- [x] `(2) build` `image={0}`', needs.run-pr-ci-tests-and-deployments.outputs.image_url) || '- [ ] ~~`(2) build` `skipped`~~' }}'
           TPL_STEP_DEPLOY='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' && format('- [ ] `(3) deploy` [`url={0}`]({0}) [`deploy run`]({1})', needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url, format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id)) || '- [ ] ~~`(3) deploy` `skipped`~~' }}'
+          TPL_STEP_DEPLOY_FULL='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' && needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url_full != '' && format('- [ ] `(3.1) deploy full` [`url={0}`]({0})', needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url_full) || '- [ ] ~~`(3.1) deploy full` `skipped`~~' }}'
           # ci#833 follow-up: this step runs last and now renders the suite
           # results instead of the dispatch-era literals, so a test-only PR no
           # longer sticks at `go=running`. The go/ai-mock mapping
@@ -2756,7 +2775,7 @@ jobs:
           TPL_STEP_TEST='${{ (needs.run-pr-ci-go-tests.result != 'skipped' || needs.run-pr-ci-e2e-tests.result != 'skipped') && format('- [x] `(4) test` `go={0}`', needs.run-pr-ci-go-tests.result == 'success' && 'passed' || (needs.run-pr-ci-go-tests.result == 'skipped' && 'skipped' || 'failed')) || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && '- [ ] `(5) release build`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
           TPL_STEP_ANDROID_RELEASE='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_release_android != '' && format('- [x] `(6) android release` [`dispatched`]({0})', needs.run-pr-ci-tests-and-deployments.outputs.android_release_run_url) || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/004-progress-after-dispatch.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$({
@@ -3834,6 +3853,16 @@ jobs:
           set -euo pipefail
           bash -n development/scripts/tests/test_deploy_flow_doc.sh
           bash development/scripts/tests/test_deploy_flow_doc.sh
+
+      # ci#1621: the portable `.AppImage` is a primary Linux delivery path, but
+      # its packaging script lives in the private CI tree (ci#1118). Pin the
+      # materialisation path, the asset names, the no-FUSE smoke-test contract
+      # and the documented external downloads so none of them silently regress.
+      - name: .AppImage packaging self-test (ci#1621)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_appimage_packaging.sh
+          bash development/scripts/tests/test_appimage_packaging.sh
       # ci#1223: the coverage note is the deliverable, not the run's exit code.
       # Pin it hermetically (no Go toolchain, no network) so a later edit cannot
       # drop the verifier's name or the touched-but-unverified package list.
@@ -4037,6 +4066,21 @@ jobs:
         run: |
           set -euo pipefail
           bash development/scripts/tests/test_e2e_compose_project.sh
+
+      # ci#1605: the `lw_rest_api_tool_init` private sim run aborted the whole
+      # private-composite round with "Bind for 127.0.0.1:18000 failed: port is
+      # already allocated" because the Little World stack published a *fixed*
+      # host port. Pin the shared decision logic: a per-run free 127.0.0.1 port
+      # that is persisted across hook processes, the published port resolved
+      # back via `docker compose port`, and one bounded retry (prune the
+      # project's orphans, re-pick the port) that still fails loudly on a
+      # repeated collision or a non-bind failure.
+      - name: Little World per-run host port unit tests (ci#1605)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/lw_host_port.sh
+          bash -n development/scripts/tests/test_lw_host_port.sh
+          bash development/scripts/tests/test_lw_host_port.sh
 
       - name: PR CI progress-comment target unit tests
         run: |
@@ -5031,13 +5075,16 @@ jobs:
         run: |
           set -euo pipefail
           line='- [x] `(3) deploy`'
+          full_line='- [x] `(3.1) deploy full`'
           case ",${VARIANTS:-core}," in
             *,core,*) [ -n "${CORE_URL:-}" ] && line="$line [\`core=${CORE_URL}\`](${CORE_URL})" ;;
           esac
           case ",${VARIANTS:-core}," in
-            *,full,*) [ -n "${FULL_URL:-}" ] && line="$line [\`full=${FULL_URL}\`](${FULL_URL})" ;;
+            *,full,*) if [ -n "${FULL_URL:-}" ]; then full_line="$full_line [\`url=${FULL_URL}\`](${FULL_URL})"; else full_line='- [ ] ~~`(3.1) deploy full` `skipped`~~'; fi ;;
+            *) full_line='- [ ] ~~`(3.1) deploy full` `skipped`~~' ;;
           esac
           printf 'DEPLOY_STEP_MARKDOWN=%s\n' "$line" >> "$GITHUB_ENV"
+          printf 'DEPLOY_FULL_STEP_MARKDOWN=%s\n' "$full_line" >> "$GITHUB_ENV"
 
       - name: Update progress comment after deploy dispatch
         if: steps.guard.outputs.should_run == 'true'
@@ -5052,11 +5099,12 @@ jobs:
           set -euo pipefail
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.image_url != '' && format('- [x] `(2) build` `image={0}`', needs.run-pr-ci-tests-and-deployments.outputs.image_url) || '- [ ] ~~`(2) build` `skipped`~~' }}'
-          TPL_STEP_DEPLOY: ${{ env.DEPLOY_STEP_MARKDOWN }}
+          TPL_STEP_DEPLOY="${DEPLOY_STEP_MARKDOWN:?missing DEPLOY_STEP_MARKDOWN}"
+          TPL_STEP_DEPLOY_FULL="${DEPLOY_FULL_STEP_MARKDOWN:-'- [ ] ~~`(3.1) deploy full` `skipped`~~'}"
           TPL_STEP_TEST='${{ needs.run-pr-ci-go-tests.result != 'skipped' && format('- [x] `(4) test` `go={3}`', needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url, github.run_id, needs.run-pr-ci-tests-and-deployments.outputs.pr_number, needs.run-pr-ci-go-tests.result == 'success' && 'passed' || 'failed') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && '- [x] `(5) release build` `dispatched`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
           TPL_STEP_ANDROID_RELEASE='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_release_android != '' && format('- [x] `(6) android release` [`dispatched`]({0})', needs.run-pr-ci-tests-and-deployments.outputs.android_release_run_url) || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/006-progress-after-approved-dispatch.md)"
           printf '%s' "$body" > "${RUNNER_TEMP}/pr-ci-progress-comment-body.md"
           development/ci/scripts/ci-flows/upsert_pr_ci_progress_comment.sh \
@@ -6165,40 +6213,22 @@ jobs:
             curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
-      - name: Reuse the PR-built image (skip the production rebuild)
-        if: steps.guard.outputs.should_run == 'true'
-        id: built_image
-        env:
-          GH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          IMAGE_REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
-          SHORT_SHA="${HEAD_SHA:0:12}"
-          IMAGE_URL="git.msgmate.io/${IMAGE_REPO}:pr-${PR_NUMBER}-${SHORT_SHA}"
-          # The PR CI already builds this image for tests; a squash merge has the
-          # same tree, so deploy it instead of rebuilding the full production image.
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin >/dev/null 2>&1 || true
-          if docker manifest inspect "$IMAGE_URL" >/dev/null 2>&1; then
-            echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
-            echo "Reusing PR-built image: $IMAGE_URL"
-          else
-            echo "image_url=" >> "$GITHUB_OUTPUT"
-            echo "No PR-built image at $IMAGE_URL; the deploy will build it."
-          fi
-
       - name: Dispatch deployment workflow in CI repository
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           source development/scripts/forgejo-api.sh
+          # A merged deployment never hands over an image. The PR CI image
+          # (`pr-<n>-<sha>`) is a core-only build with no private integrations,
+          # and deploying it dropped every landing page on msgmate.io. The
+          # private deploy selects the provenance-bound full-profile image for
+          # the merged tree (or builds it) and refuses any handed-over image
+          # whose tag cannot prove a full-profile build.
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \
               --arg mergeTarget "${{ needs.resolve-merged-deployment.outputs.merge_target }}" \
               --arg targetRef "${{ needs.resolve-merged-deployment.outputs.target_ref }}" \
-              --arg imageUrl "${{ steps.built_image.outputs.image_url }}" \
               --arg sourceRepository "${{ github.repository }}" \
               --arg botUser "$DEPLOY_BOT_USER" \
               --arg dispatchRunId "$DISPATCH_RUN_ID" \
@@ -6208,7 +6238,7 @@ jobs:
                   TRIGGER: "merged",
                   BASE_REF: $mergeTarget,
                   TARGET_REF: $targetRef,
-                  BUILT_IMAGE_URL: $imageUrl,
+                  BUILT_IMAGE_URL: "",
                   SOURCE_REPOSITORY: $sourceRepository,
                   BOT_USER: $botUser,
                   DISPATCH_RUN_ID: $dispatchRunId

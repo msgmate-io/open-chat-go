@@ -1,6 +1,6 @@
 # Nix
 
-First-class Nix packaging for [open-chat](https://github.com/msgmate-io/open-chat-go):
+First-class Nix packaging for [open-chat](https://git.msgmate.io/open-chat/open-chat-go):
 a flake exposing `packages.<system>.open-chat` (and `default`), `apps`, an
 overlay and a hardened NixOS module.
 
@@ -10,14 +10,14 @@ Supported systems: `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`,
 ## Run without installing
 
 ```bash
-nix run github:msgmate-io/open-chat-go
+nix run git+https://git.msgmate.io/open-chat/open-chat-go
 ```
 
 The server then answers on `http://127.0.0.1:1984`. On first start you must
 provide admin credentials, e.g.:
 
 ```bash
-ROOT_CREDENTIALS='admin:Str0ng!Pass' nix run github:msgmate-io/open-chat-go
+ROOT_CREDENTIALS='admin:Str0ng!Pass' nix run git+https://git.msgmate.io/open-chat/open-chat-go
 ```
 
 The database defaults to `data.db` in the current directory; Redis runs
@@ -27,7 +27,7 @@ no external Redis is reachable).
 ## Install
 
 ```bash
-nix profile install github:msgmate-io/open-chat-go#open-chat
+nix profile install git+https://git.msgmate.io/open-chat/open-chat-go#open-chat
 # or from a local checkout
 nix build .#open-chat
 ./result/bin/open-chat --help
@@ -37,7 +37,7 @@ With the overlay:
 
 ```nix
 {
-  inputs.open-chat.url = "github:msgmate-io/open-chat-go";
+  inputs.open-chat.url = "git+https://git.msgmate.io/open-chat/open-chat-go";
   outputs = { nixpkgs, open-chat, ... }: {
     nixpkgs.overlays = [ open-chat.overlays.default ];
     # pkgs.open-chat is now available
@@ -49,7 +49,7 @@ With the overlay:
 
 ```nix
 {
-  inputs.open-chat.url = "github:msgmate-io/open-chat-go";
+  inputs.open-chat.url = "git+https://git.msgmate.io/open-chat/open-chat-go";
 
   outputs = { nixpkgs, open-chat, ... }: {
     nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
@@ -104,11 +104,13 @@ directory and outbound network access.
 
 ## Why a prebuilt release binary?
 
-The flake packages the official GitHub release asset rather than building Go
+The flake packages the official core release asset published on
+`https://git.msgmate.io/open-chat/open-chat-go/releases` rather than building Go
 from source. The reason is structural:
 
 - `backend/go.mod` no longer hardcodes integrations; they resolve through the
-  generated `backend/go.work` workspace. A `nix run github:...` fetches a GitHub
+  generated `backend/go.work` workspace. A flake ref such as
+  `git+https://git.msgmate.io/open-chat/open-chat-go` fetches a plain source
   tarball **without** submodules or the fetched integration checkouts, so a
   source build would fail to resolve those modules.
 - The canonical build (`backend/full_build.sh`) additionally runs the Vike/npm
@@ -128,13 +130,31 @@ public submodules initialised and the integrations fetched via
 
 ## Updating the pinned release
 
-`nix/update.sh` bumps `nix/package.nix` to a newer release and refreshes the
-per-system hashes:
+`nix/update.sh` bumps `nix/package.nix` to a newer release published on
+`git.msgmate.io` and refreshes the per-system SRI hashes. It talks to the
+Forgejo API only — no `gh` and no GitHub access is required:
 
 ```bash
-./nix/update.sh                       # latest GitHub release
-./nix/update.sh open-chat-staging-0.0.610 0.0.611
+./nix/update.sh                                 # newest published release
+./nix/update.sh open-chat-staging-0.0.846       # explicit release tag
+./nix/update.sh open-chat-staging-0.0.846 0.0.847   # tag + asset version
 ```
+
+Authentication (only needed for private repositories / rate limits):
+
+```bash
+export FORGEJO_TOKEN=...   # git.msgmate.io token with repository read access
+```
+
+Without a token, an API request that requires authentication aborts with an
+explicit `unauthenticated:` error instead of silently keeping a stale pin.
+
+`nix/verify-pin.sh` checks that the pinned tag actually has assets on
+`git.msgmate.io` and that the pinned hashes match them (the Nix workflow runs it
+as the "Verify pinned release assets" step). While the core release job
+(ci#1620) has not produced assets yet, the script reports
+`published=false` and the workflow skips `nix build .#open-chat`; use
+`./nix/verify-pin.sh --strict` to make an unpublished pin a hard failure.
 
 Then rebuild:
 

@@ -60,7 +60,7 @@ If nothing is configured, the server looks for, in order:
 
 ### Precedence
 
-```
+```text
 CLI flag  >  OPEN_CHAT_CONFIG env  >  default file names
 ```
 
@@ -120,16 +120,9 @@ twin.
 
 The `integrations:` and `bootstrap:` sections take real lists and maps. For
 example, an integration value that is a list of server specs is written as a
-YAML sequence:
+real YAML sequence (or the equivalent JSON array):
 
-```yaml
-integrations:
-  mcp:
-    bootstrap_servers:
-      - name: files
-        transport: stdio
-        command: ["mcp-files"]
-```
+<ConfigExample id="mcp-bootstrap-servers" />
 
 The loader accepts that mapping/list directly and JSON-encodes it when it
 exports the value as the integration's runtime environment variable
@@ -300,7 +293,7 @@ The same block works for every bot type - a plain chat assistant, a coder, a
 plan/review/repl agent - because the behaviour lives in
 `default_shared_config`, not in the bot definition. See
 [Bots & Agents](/docs#bots-agents) for the capability fields (`tools`,
-`tool_init`, `auto_continue`, `coder_*`, `opencode_*`). The
+`tool_init`, `auto_continue`, `coder_*`). The
 [Bot preconfigured for a backend](/docs#open-chat-config-examples?example=bot-backend)
 example is a complete document with tools and a system prompt.
 
@@ -334,15 +327,7 @@ example uses an anchored provider key and a `$file` system prompt.
 The `integrations` mapping maps an integration's settings onto the environment
 variables it declares:
 
-```yaml
-integrations:
-  mcp:
-    bootstrap_servers:
-      - name: files
-        transport: stdio
-        command: ["mcp-files"]
-    bootstrap_default_owners: admin
-```
+<ConfigExample id="mcp-bootstrap-servers" />
 
 Rules:
 
@@ -407,11 +392,4 @@ name it as their `backend`. The
 [Custom provider registration](/docs#open-chat-config-examples?example=custom-provider)
 example is a complete document; the `providers` block is:
 
-```yaml
-providers:
-  internal-gateway:
-    base_url: https://gateway.internal/v1
-    api_key: $anchors.gateway-key
-    api_key_env: INTERNAL_GATEWAY_API_KEY
-    requires_host: true
-```
+<ConfigExample id="custom-provider-registration" />

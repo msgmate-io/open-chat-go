@@ -370,6 +370,7 @@ export function LoginSection({
     onSignUpClick,
     signupAvailable = false,
     googleLoginEnabled = false,
+    googleLoginVisibleByDefault = false,
     googleClientID,
     googleLoginRedirectURL,
 }: {
@@ -378,13 +379,27 @@ export function LoginSection({
     onSignUpClick?: () => void,
     signupAvailable?: boolean,
     googleLoginEnabled?: boolean,
+    googleLoginVisibleByDefault?: boolean,
     googleClientID?: string,
     googleLoginRedirectURL?: string,
 }) {
     const googleButtonRef = useRef<HTMLDivElement | null>(null)
-    const [googleOpen, setGoogleOpen] = useState(false)
+    const [googleOpen, setGoogleOpen] = useState(
+        googleLoginVisibleByDefault === true,
+    )
     const [ssoOpen, setSsoOpen] = useState(false)
     const [ssoConfig, setSsoConfig] = useState<{ enabled?: boolean; login_start_url?: string; provider?: string; preset?: string; name?: string } | null>(null)
+
+    // The account management config is fetched asynchronously, so open the
+    // Google control once the flag arrives (ci#1594). Applied only once, so a
+    // user who collapses it again is not overridden by a re-render.
+    const googleAutoOpenedRef = useRef(false)
+    useEffect(() => {
+        if (googleLoginVisibleByDefault && !googleAutoOpenedRef.current) {
+            googleAutoOpenedRef.current = true
+            setGoogleOpen(true)
+        }
+    }, [googleLoginVisibleByDefault])
 
     useEffect(() => {
         let cancelled = false

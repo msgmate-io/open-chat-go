@@ -6,9 +6,10 @@ import type { ComponentType } from "react";
  * - `public` (default): rendered for every visitor.
  * - `authenticated`: only rendered for signed-in users. Anonymous visitors get
  *   the "sign in to view these docs" notice.
- * - `integration`: documentation of a private integration. It is only rendered
- *   for signed-in users with access to that integration; everyone else gets the
- *   "you don't have access to this integration's docs" notice.
+ * - `integration`: legacy gated documentation of a private integration. New
+ *   private integration documentation belongs to the integration repository
+ *   (`FrontendDocs`); this visibility only keeps an existing gated page out of
+ *   the public navigation until the visitor holds the integration grant.
  */
 export type DocVisibility = "public" | "authenticated" | "integration";
 
