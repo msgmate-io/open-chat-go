@@ -13,4 +13,7 @@ type BotRuntimeConfig struct {
 	DefaultSharedConfig JSONRaw           `json:"default_shared_config" gorm:"type:jsonb"`
 	IsPublic            bool              `json:"is_public" gorm:"default:false"`
 	IsActive            bool              `json:"is_active" gorm:"default:true"`
+	// Tags are self-assigned labels used to group and find bots
+	// (open-chat-go-ci#1649).
+	Tags StringSliceJSON `json:"tags" gorm:"type:jsonb"`
 }
