@@ -52,12 +52,6 @@ type EntityLabel struct {
 	CreatedByUserId uint   `json:"created_by_user_id,omitempty" gorm:"index"`
 }
 
-// EnsureEntityLabelTable registers the label table with the shared AutoMigrate
-// table list (backend/database/tables.go).
-func init() {
-	Tabels = append(Tabels, &EntityLabel{})
-}
-
 // IsReservedLabel reports whether the (already normalized) label is owned by the
 // backend and must not be modified through the self service APIs.
 func IsReservedLabel(label string) bool {
