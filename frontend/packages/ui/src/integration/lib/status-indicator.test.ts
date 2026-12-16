@@ -104,7 +104,7 @@ describe("resolveChatTurnStatus", () => {
     });
 
     expect(status).toEqual({ kind: "queued", label: QUEUED_STATUS_LABEL });
-    expect(JSON.stringify(status).match(/Msgmate /g)).toHaveLength(1);
+    expect(status?.label.match(/Msgmate /g) ?? []).toHaveLength(1);
   });
 
   it("disappears once the bot produced content or the turn ended", () => {
