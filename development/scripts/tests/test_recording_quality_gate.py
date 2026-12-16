@@ -362,6 +362,39 @@ class SyntheticVideoTest(unittest.TestCase):
         code = gate.main(["check", "--clip", str(self.dynamic)])
         self.assertEqual(code, 0)
 
+    def test_subtle_motion_is_not_a_false_positive(self):
+        """A small moving element must pass: few pixels change, but they change.
+
+        Guards the metric against drifting back to a coarse average hash, which
+        saturates on smooth synthetic content and would reject a genuinely
+        moving recording (the failure mode this gate exists to avoid).
+        """
+        subtle = _make_video(
+            self.tmp / "subtle.mp4",
+            "color=c=black:s=64x48:d=3:r=10[bg];"
+            "color=c=white:s=8x8:d=3:r=10[dot];"
+            "[bg][dot]overlay=x='8+12*t':y=20",
+        )
+        report = gate.assess_clip(subtle)
+        self.assertFalse(report.blocked, report.reasons)
+        self.assertEqual(report.distinct_frames > 1, True)
+
+    def test_late_motion_over_a_mostly_static_clip_passes(self):
+        """Motion only in the tail must still be seen (samples span the whole clip).
+
+        A sampler that only looks at the head of the clip would call this static;
+        the gate spreads its samples over the full duration on purpose.
+        """
+        late = _make_video(
+            self.tmp / "late.mp4",
+            "color=c=black:s=64x48:d=3:r=10[bg];"
+            "testsrc2=duration=3:size=64x48:rate=10[mv];"
+            "[bg][mv]overlay=x=0:y=0:enable='gte(t,1.4)'",
+        )
+        report = gate.assess_clip(late)
+        self.assertFalse(report.blocked, report.reasons)
+        self.assertGreaterEqual(report.changed_ratio, gate.MIN_CHANGED_RATIO)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -18,8 +18,9 @@ What it checks, per clip:
 * ``ffprobe`` can read the container/codec and reports a duration;
 * the duration is at least ``min_duration_s``;
 * sampled frames are not static: enough consecutive samples must differ
-  (perceptual average-hash, hamming distance) and enough *distinct* hashes must
-  be seen - a single still, or a near-static clip, fails;
+  (per-pixel grayscale delta over samples spread across the duration) and
+  enough distinct samples must be seen - a single still, or a near-static
+  clip, fails;
 * every panel of a multi-panel composite changes where the scenario requires
   it, so one frozen side of a side-by-side recording is caught too;
 * the ``sha256`` (and size/duration) matches the manifest entry when one is
@@ -54,12 +55,13 @@ from pathlib import Path
 
 # --- tunables (documented so the report can quote them) ---------------------
 
-HASH_SIZE = 8  # 8x8 grayscale sample -> 64-bit average hash
-CHANGE_BITS = 6  # hamming distance for a consecutive pair to count as "changed"
+HASH_SIZE = 8  # 8x8 grayscale thumbnail used for the frame-delta comparison
 MIN_CHANGED_RATIO = 0.20  # >=20% of consecutive pairs must change
 MIN_DISTINCT_FRAMES = 3  # distinct frame hashes over the whole clip
 MIN_DURATION_S = 2.0  # a highlight shorter than this is not a recording
 DEFAULT_SAMPLES = 12  # frames sampled per clip / per panel
+FRAME_DELTA = 6  # per-pixel grayscale delta that counts as a changed pixel
+MIN_CHANGED_PIXEL_FRACTION = 0.004  # >=0.4% of the thumbnail must move
 MIN_FRAME_PIXELS = HASH_SIZE * HASH_SIZE
 
 FFMPEG = os.environ.get("OPENCHAT_FFMPEG", "ffmpeg")
@@ -267,36 +269,49 @@ def probe(path):
     return duration, codec, (fmt.get("format_name") or "")
 
 
-def _average_hash(frame_bytes):
-    """64-bit average hash of one 8x8 grayscale frame."""
-    if len(frame_bytes) != MIN_FRAME_PIXELS:
-        raise RecordingQualityError(
-            "unexpected frame size %d (want %d)" % (len(frame_bytes), MIN_FRAME_PIXELS)
+def _probe_duration(path):
+    """Best-effort clip duration in seconds (0.0 when it cannot be probed)."""
+    ffprobe = globals().get("FFPROBE", "ffprobe")
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=nw=1:nk=1",
+                str(path),
+            ],
+            capture_output=True,
+            check=False,
         )
-    mean = sum(frame_bytes) / float(len(frame_bytes))
-    bits = 0
-    for index, value in enumerate(frame_bytes):
-        if value > mean:
-            bits |= 1 << index
-    return bits
-
-
-def hamming(left, right):
-    """Bit distance between two integer hashes."""
-    return bin(left ^ right).count("1")
+        return float((proc.stdout or b"").decode("utf-8", "replace").strip() or 0.0)
+    except (OSError, TypeError, ValueError):
+        return 0.0
 
 
 def frame_signatures(path, samples=DEFAULT_SAMPLES, crop=None):
-    """Sample ``samples`` frames and return their average hashes.
+    """Sample ``samples`` frames spread over the clip; return gray thumbnails.
 
-    ``crop`` is an ffmpeg ``crop`` geometry (``w:h:x:y``) used to sample a
-    single panel of a composite recording.
+    Each frame is decoded by ffmpeg, scaled to ``HASH_SIZE``x``HASH_SIZE`` and
+    returned as raw grayscale bytes. Sampling is spread across the whole
+    duration (via a computed ``fps`` filter) so a clip whose content only
+    moves late is still caught, and :func:`change_stats` can measure a real
+    per-pixel delta instead of a coarse average-hash distance that saturates
+    on smooth synthetic content and would falsely reject a moving clip.
     """
-    if which_tool(FFMPEG) is None:
+    if not ffmpeg_available():
         raise RecordingQualityError("ffmpeg is not installed")
+    if samples < 1:
+        samples = DEFAULT_SAMPLES
     filters = []
     if crop:
         filters.append("crop=%s" % crop)
+    duration = _probe_duration(path)
+    if duration > 0:
+        filters.append("fps=%g" % max(0.5, float(samples) / duration))
     filters.append("scale=%d:%d:flags=area" % (HASH_SIZE, HASH_SIZE))
     filters.append("format=gray")
     proc = subprocess.run(
@@ -304,12 +319,13 @@ def frame_signatures(path, samples=DEFAULT_SAMPLES, crop=None):
             FFMPEG,
             "-v",
             "error",
+            "-nostdin",
             "-i",
             str(path),
             "-vf",
             ",".join(filters),
             "-frames:v",
-            str(max(2, int(samples))),
+            str(samples),
             "-f",
             "rawvideo",
             "-",
@@ -317,35 +333,51 @@ def frame_signatures(path, samples=DEFAULT_SAMPLES, crop=None):
         capture_output=True,
         check=False,
     )
+    payload = proc.stdout or b""
+    size = HASH_SIZE * HASH_SIZE
+    frames = [payload[i : i + size] for i in range(0, len(payload) - size + 1, size)]
     if proc.returncode != 0:
-        detail = proc.stderr.decode("utf-8", "replace").strip().splitlines()
         raise RecordingQualityError(
-            "ffmpeg could not decode %s: %s" % (path, detail[-1] if detail else "?")
+            "ffmpeg could not decode %s: %s"
+            % (path, (proc.stderr or b"").decode("utf-8", "replace").strip()[:200])
         )
-    raw = proc.stdout
-    count = len(raw) // MIN_FRAME_PIXELS
-    signatures = [
-        _average_hash(raw[i * MIN_FRAME_PIXELS : (i + 1) * MIN_FRAME_PIXELS])
-        for i in range(count)
-    ]
-    return signatures
+    if not frames:
+        raise RecordingQualityError("ffmpeg decoded no frames from %s" % (path,))
+    return frames
+
+
+def _frames_differ(prev, cur):
+    """True when two sampled frames really changed visually."""
+    if prev == cur:
+        return False
+    pixels = HASH_SIZE * HASH_SIZE
+    if (
+        isinstance(prev, (bytes, bytearray))
+        and isinstance(cur, (bytes, bytearray))
+        and len(prev) == pixels
+        and len(cur) == pixels
+    ):
+        changed = sum(1 for a, b in zip(prev, cur) if abs(a - b) >= FRAME_DELTA)
+        return (changed / float(pixels)) >= MIN_CHANGED_PIXEL_FRACTION
+    return True
 
 
 def change_stats(signatures):
     """Return ``(changed_ratio, distinct_frames)`` for a signature list."""
     if not signatures:
         return 0.0, 0
-    if len(signatures) == 1:
-        return 0.0, 1
+    try:
+        distinct = len(set(signatures))
+    except TypeError:
+        distinct = len({repr(signature) for signature in signatures})
+    if len(signatures) < 2:
+        return 0.0, distinct
     changed = sum(
         1
         for prev, cur in zip(signatures, signatures[1:])
-        if hamming(prev, cur) >= CHANGE_BITS
+        if _frames_differ(prev, cur)
     )
-    return changed / float(len(signatures) - 1), len(set(signatures))
-
-
-# --- the gate --------------------------------------------------------------
+    return changed / float(len(signatures) - 1), distinct
 
 
 def assess_clip(
@@ -608,7 +640,11 @@ def main(argv=None):
         return 2
 
     clips = _collect(args)
-    reports, reasons = assess_clips(clips, enforce=args.enforce)
+    # Always assess non-enforcing first so the manifest is annotated (degraded /
+    # publish_blocked) before the publish is refused: the private report and
+    # landing/manifest.json must both name the failed recording check even when
+    # the job aborts, instead of the failure only living in the CI log.
+    reports, reasons = assess_clips(clips, enforce=False)
 
     manifest = None
     manifest_path = Path(args.manifest) if args.manifest else None
@@ -645,6 +681,12 @@ def main(argv=None):
         for reason in reasons:
             print("recording-quality: FAILED %s" % reason, file=sys.stderr)
 
+    if reasons and args.enforce:
+        print(
+            "recording-quality: refusing to publish %d degenerate clip(s): %s"
+            % (len({r.split(":", 1)[0] for r in reasons}), ", ".join(reasons)),
+            file=sys.stderr,
+        )
     return 0 if not reasons else 1
 
 
