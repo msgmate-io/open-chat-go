@@ -698,6 +698,53 @@ User- and developer-facing documentation lives in the frontend docs pages at
 Also see [`development/build-tools/README.md`](development/build-tools/README.md)
 for the `openchat-integrations` CLI.
 
+## Landing recordings: reproducible runs, manifest diff, freshness gate (ci#1661)
+
+The landing grid is fed by CI recordings of the Forgejo suite and the multi-app
+training scenarios. Those runs are driven from the private
+`msgmate-io/open-chat-go-ci` workflow against the currently pinned public/private
+trees; the reviewable half of that job lives here in the public tree so it can
+be unit-tested and reviewed with the code.
+
+`development/scripts/landing_manifest.py` provides both halves as pure stdlib
+(the private workflow only has to call them):
+
+```bash
+# 1. manifest diff for the run summary / optional PR comment
+#    -> added | replaced | unchanged | removed, per scenario/theme/actor/clip,
+#       with run id, duration, dimensions, QA status
+python3 development/scripts/landing_manifest.py diff \
+  --committed landing/manifest.json --current "$RUN_DIR/landing/manifest.json" \
+  --run-id "$RUN_ID" --markdown "$RUN_DIR/manifest-diff.md" \
+  --json "$RUN_DIR/manifest-diff.json" --strict
+
+# 2. freshness / consistency gate: every advertised clip must exist in the
+#    branch with a matching sha256 and provenance, and every recordable scenario
+#    must have current clips in both themes or an explicit exemption.
+python3 development/scripts/landing_manifest.py check \
+  --manifest landing/manifest.json --worktree . \
+  --suite sim/cases/landing-suite.json \
+  --exemptions landing/manifest-exemptions.json \
+  --markdown "$RUN_DIR/manifest-check.md"
+```
+
+Contract in one paragraph: a clip slot is identified by scenario, theme, actor,
+kind and path, so a deterministic re-record of an unchanged scenario reports
+`unchanged` and produces no churn; changed bytes are `replaced`, new slots
+`added`, vanished slots `removed` (`--strict` fails the run on removals unless
+the slot was intentionally retired). `check` exits non-zero on a missing clip, a
+sha256 mismatch, a clip without provenance (`no_provenance`), a recordable
+scenario with no current clip (`stale`) or a scenario missing one of the two
+themes (`theme_gap`); exemptions are a scenario→reason JSON mapping and are
+echoed in the report so an intentionally skipped recording stays visible.
+
+The recording run itself is dispatched from the private workflow with a
+tag/scenario filter (`tag`, `scenario`, `profile`) and always records both
+themes plus the side-by-side composite assets; the run summary carries the
+markdown produced by the two commands above. `development/scripts/tests/test_landing_manifest.py`
+pins the behavior hermetically (no token, no network, no sandbox) and runs in
+`integration-module-ci`.
+
 ## Confirmable confirmation stalls (ci#1172 / ci#1177 / ci#1178)
 
 Symptom: a long coder test (or an interactive chat) is left `state=active` with
