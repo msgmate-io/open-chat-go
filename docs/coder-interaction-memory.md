@@ -1,6 +1,6 @@
 # Coding interaction memory (ci#1668)
 
-Hive-mind tools exist on development-lead bots, but coding lanes re-discovered
+Hive-mind tools exist on supervising development bots, but coding lanes re-discovered
 architecture, conventions, sandbox quirks and prior decisions on every ticket.
 `backend/codermemory` is the host-side half of the fix: the private `hive_mind`
 integration keeps storage and semantic search (see `AGENTS.md`), while the host
