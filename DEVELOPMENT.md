@@ -881,6 +881,52 @@ the shell gate proves the *prefix* is stable within one sandbox test, the
 `coderperf` gate checks the aggregate hit ratio and volume metrics across a
 whole coder chat.
 
+## Plan lane model routing (ci#1666)
+
+The development loop runs the coder bots in lanes, and the lanes do not need the
+same model:
+
+| lane | bot | model |
+| --- | --- | --- |
+| plan | `msgmate-coder-plan-bot` | `deepseek/deepseek-v4-flash-0731` (fast) |
+| implement | `msgmate-coder-repl-bot` | implementation model |
+| review / consolidate | `msgmate-coder-review-bot`, development lead | implementation model |
+
+Planning is a bounded read/analysis/summarize task - it reads the ticket, the
+relevant files and this playbook and emits a plan - so it is routed to the
+smaller/faster model. That cuts plan-lane token usage and speeds up dispatch
+without touching the lanes that write code.
+
+The routing is a **deployment config delta**, not a code change. It lives in the
+CI tracker repository `msgmate-io/open-chat-go-ci` as
+`config-deltas/plan-bot-fast-model.yaml` and is applied to the live
+`msgmate-io-ci` deployment with the server config CLI
+(`open-chat-server config set <path> <value>`, see `backend/cmd/config.go`). The
+delta sets, only for `msgmate-coder-plan-bot`:
+
+- `bootstrap.bots[bot.name=msgmate-coder-plan-bot].default_shared_config.model`
+  -> `deepseek/deepseek-v4-flash-0731`
+- `...default_shared_config.tool_call_max_total` -> `100`
+- `...default_shared_config.tool_call_max_failed` -> `10`
+
+The bounded tool budget keeps a planning run from fanning out indefinitely.
+`msgmate-coder-repl-bot`, `msgmate-coder-review-bot` and the development lead
+are deliberately **not** in the delta and stay on the implementation model.
+
+Keeping the delta in `config-deltas/` means a restart or redeploy re-applies it
+instead of silently falling back to the shared default model.
+
+Verification: after applying the delta, run one smoke plan on a single ticket
+and confirm the plan interaction still performs tool calls and surfaces
+confirmations - the fast model must keep the tool-calling contract intact - then
+record before/after wall-clock latency and token usage (prompt/completion) for
+the plan interaction from the interaction record.
+
+Rollback: drop the plan-bot `model` override from the delta (or set it back to
+the implementation model) and re-apply the config, or revert the delta commit in
+`msgmate-io/open-chat-go-ci` and redeploy. The plan lane then falls back to the
+shared default model; no code change or migration is involved, so rollback is a
+single config apply.
 
 ## .AppImage packaging (ci#1621)
 
