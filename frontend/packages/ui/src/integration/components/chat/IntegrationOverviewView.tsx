@@ -73,6 +73,17 @@ type IntegrationFrontendRouteOverview = {
   order?: number;
 };
 
+type IntegrationToolOverview = {
+  name: string;
+  function_name?: string;
+  description?: string;
+  admin_only: boolean;
+  requires_init: boolean;
+  requires_confirmation: boolean;
+  required_params?: string[];
+  parameters?: string[];
+};
+
 type IntegrationDefaultBotOverview = {
   primary_owner: string;
   additional_owners?: string[];
@@ -95,6 +106,7 @@ type IntegrationOverviewResponse = {
   frontend_routes: IntegrationFrontendRouteOverview[];
   models: IntegrationModelOverview[];
   functions: string[];
+  tools?: IntegrationToolOverview[];
   runtime_env_vars?: Array<{
     key: string;
     sensitive: boolean;
@@ -137,7 +149,16 @@ type OpenAPIDocument = {
   paths?: Record<string, Record<string, OpenAPIOperation>>;
 };
 
-type OverviewTab = "readme" | "api" | "models" | "functions" | "bots" | "pages" | "docs" | "env";
+type OverviewTab =
+  | "readme"
+  | "api"
+  | "models"
+  | "functions"
+  | "tools"
+  | "bots"
+  | "pages"
+  | "docs"
+  | "env";
 
 const METHOD_CLASSES: Record<string, string> = {
   GET: "border-sky-300/70 bg-sky-50 text-sky-700 dark:bg-sky-950/30 dark:text-sky-300",
@@ -461,6 +482,7 @@ export function IntegrationOverviewView({
         .filter((route): route is string => typeof route === "string" && route.trim().length > 0);
   const models = Array.isArray(data.models) ? data.models : [];
   const functions = Array.isArray(data.functions) ? data.functions : [];
+  const tools = Array.isArray(data.tools) ? data.tools : [];
   const frontendRoutes = Array.isArray(data.frontend_routes) ? data.frontend_routes : [];
   const readmeMarkdown = typeof data.readme_markdown === "string" ? data.readme_markdown.trim() : "";
   const runtimeEnvVars = Array.isArray(data.runtime_env_vars) ? data.runtime_env_vars : [];
@@ -476,6 +498,7 @@ export function IntegrationOverviewView({
     { key: "api", label: "API Routes", count: apiRouteKeys.length },
     { key: "models", label: "Models", count: models.length },
     { key: "functions", label: "Functions", count: functions.length },
+    { key: "tools", label: "Tools", count: tools.length },
     { key: "bots", label: "Bots", count: bots.length },
     { key: "env", label: "Runtime Env", count: runtimeEnvVars.length },
     {
@@ -778,6 +801,64 @@ export function IntegrationOverviewView({
             </Card>
           ) : (
             <EmptyRow label="No functions registered for this integration." />
+          )}
+        </section>
+      ) : null}
+
+      {activeTab === "tools" ? (
+        <section className="space-y-2">
+          <SectionHeader icon={Boxes} title="Tools" count={tools.length} />
+          {tools.length ? (
+            <Card className="border-border/70 bg-card/90">
+              <CardContent className="space-y-1 p-3">
+                {tools.map((tool, index) => (
+                  <div
+                    key={`${tool.name}:${tool.function_name ?? ""}:${index}`}
+                    className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border border-border/60 bg-muted/20 px-2.5 py-1.5"
+                  >
+                    <Text type={TextTypes.Body7} className="font-mono font-medium">
+                      {tool.name}
+                    </Text>
+                    {tool.function_name ? (
+                      <Text type={TextTypes.Body7} color="muted" className="truncate">
+                        {tool.function_name}
+                      </Text>
+                    ) : null}
+                    {tool.admin_only ? (
+                      <Badge variant="outline" className="font-normal">
+                        admin only
+                      </Badge>
+                    ) : null}
+                    {tool.requires_confirmation ? (
+                      <Badge variant="outline" className="font-normal">
+                        confirmation
+                      </Badge>
+                    ) : null}
+                    {tool.requires_init ? (
+                      <Badge variant="outline" className="font-normal">
+                        requires init
+                      </Badge>
+                    ) : null}
+                    {tool.description ? (
+                      <Text
+                        type={TextTypes.Body7}
+                        color="muted"
+                        className="min-w-0 flex-1 truncate"
+                      >
+                        {tool.description}
+                      </Text>
+                    ) : null}
+                    {tool.parameters?.length ? (
+                      <Text type={TextTypes.Body7} color="muted" className="font-mono truncate">
+                        {tool.parameters.join(", ")}
+                      </Text>
+                    ) : null}
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          ) : (
+            <EmptyRow label="No custom tools registered by this integration" />
           )}
         </section>
       ) : null}

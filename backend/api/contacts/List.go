@@ -19,6 +19,7 @@ type ListedContact struct {
 	UserUUID     string                 `json:"user_uuid"`
 	IsOnline     bool                   `json:"is_online"`
 	IsAutomated  bool                   `json:"is_automated"`
+	IsFavorite   bool                   `json:"is_favorite"`
 	ProfileData  map[string]interface{} `json:"profile_data"`
 }
 
@@ -71,6 +72,7 @@ func contactToContactListed(DB *gorm.DB, ch *websocket.WebSocketHandler, contact
 				UserUUID:     partner.UUID,
 				IsOnline:     true,
 				IsAutomated:  partner.IsAutomated,
+				IsFavorite:   contact.IsFavorite,
 				ProfileData:  profileData,
 			}
 		} else {
@@ -80,6 +82,7 @@ func contactToContactListed(DB *gorm.DB, ch *websocket.WebSocketHandler, contact
 				UserUUID:     partner.UUID,
 				IsOnline:     false,
 				IsAutomated:  partner.IsAutomated,
+				IsFavorite:   contact.IsFavorite,
 				ProfileData:  profileData,
 			}
 		}
@@ -145,9 +148,18 @@ func (h *ContactsHander) List(w http.ResponseWriter, r *http.Request) {
 		Where("owning_user_id = ?", user.ID).
 		Where("deleted_at IS NULL")
 
+	// ci#1643: allow the bots/users overview to quickly filter for favorited
+	// contacts. `favorites_only=true` restricts the page to favorited rows;
+	// favorites are also sorted first so the UI can surface them.
+	if favParam := r.URL.Query().Get("favorites_only"); favParam == "true" || favParam == "1" {
+		query = query.Where("is_favorite = ?", true)
+	}
+
 	var contacts []database.Contact
 	q := query.Scopes(database.Paginate(&contacts, &pagination, query)).
 		Preload("ContactUser").
+		Order("is_favorite DESC").
+		Order("created_at DESC").
 		Find(&contacts)
 
 	if q.Error != nil {

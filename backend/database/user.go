@@ -12,15 +12,18 @@ import (
 
 type User struct {
 	Model
-	Name             string `json:"name"`
-	Username         string `json:"username" gorm:"size:160;uniqueIndex:idx_users_username"`
-	Email            string `json:"-" gorm:"size:320;uniqueIndex:idx_users_email"`
-	PasswordHash     string `json:"-"`
-	ContactToken     string `json:"contact_token"`
-	IsAdmin          bool   `json:"is_admin"`
-	IsAutomated      bool   `json:"is_automated" gorm:"default:false"`
-	TwoFactorEnabled bool   `json:"two_factor_enabled" gorm:"default:false"`
-	TwoFactorSecret  string `json:"-"`
+	Name         string `json:"name"`
+	Username     string `json:"username" gorm:"size:160;uniqueIndex:idx_users_username"`
+	Email        string `json:"-" gorm:"size:320;uniqueIndex:idx_users_email"`
+	PasswordHash string `json:"-"`
+	ContactToken string `json:"contact_token"`
+	IsAdmin      bool   `json:"is_admin"`
+	IsAutomated  bool   `json:"is_automated" gorm:"default:false"`
+	// Tags are self-assigned profile labels, usable to group and find users
+	// and bots (open-chat-go-ci#1649).
+	Tags             StringSliceJSON `json:"tags" gorm:"type:jsonb"`
+	TwoFactorEnabled bool            `json:"two_factor_enabled" gorm:"default:false"`
+	TwoFactorSecret  string          `json:"-"`
 }
 
 func RandomUsername() string {
@@ -123,8 +126,11 @@ type Contact struct {
 	ContactToken  string `json:"contact_token" gorm:"index"`
 	OwningUserId  uint   `json:"-" gorm:"index"`
 	ContactUserId uint   `json:"-" gorm:"index"`
+	IsFavorite    bool   `json:"is_favorite" gorm:"default:false"`
 	OwningUser    User   `json:"-" gorm:"foreignKey:OwningUserId;references:ID;constraint:OnUpdate:CASCADE,OnDelete:NO ACTION;"`
 	ContactUser   User   `json:"contact_user" gorm:"foreignKey:ContactUserId;references:ID;constraint:OnUpdate:CASCADE,OnDelete:NO ACTION;"`
+	// Tags are owner-defined contact labels (open-chat-go-ci#1649).
+	Tags StringSliceJSON `json:"tags" gorm:"type:jsonb"`
 }
 
 func (u *User) AddContact(

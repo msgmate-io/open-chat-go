@@ -243,6 +243,7 @@ func (BackfillBotRuntimeOwnersMigration) Migrate(db *gorm.DB) error {
 
 var Tabels []interface{} = []interface{}{
 	&User{},
+	&EntityLabel{},
 	&TwoFactorRecoveryCode{},
 	&Session{},
 	&PublicProfile{},

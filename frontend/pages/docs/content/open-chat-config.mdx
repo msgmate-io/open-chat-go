@@ -111,6 +111,10 @@ already emits:
   `anchors` block read well.
 - **JSON** is what the CI config publishers and most secret tooling emit.
 
+Switch between the two representations of the same document here:
+
+<ConfigExampleSelector />
+
 The server first attempts a strict JSON parse and falls back to YAML
 (JSON is a subset of YAML). Anchors and `$file.` references are resolved in
 **either** format, so a minified JSON artifact behaves exactly like its YAML

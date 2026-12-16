@@ -94,6 +94,21 @@ type IntegrationDefaultBotOverview struct {
 	DefaultSharedConfig map[string]interface{} `json:"default_shared_config"`
 }
 
+// IntegrationToolOverview describes one custom tool definition an integration
+// registers with the tool registry. Only non-sensitive, human readable metadata
+// is exposed here: the JSON schema of the arguments, the run function and the
+// init schema are deliberately not part of the overview.
+type IntegrationToolOverview struct {
+	Name                 string   `json:"name"`
+	FunctionName         string   `json:"function_name,omitempty"`
+	Description          string   `json:"description,omitempty"`
+	AdminOnly            bool     `json:"admin_only"`
+	RequiresInit         bool     `json:"requires_init"`
+	RequiresConfirmation bool     `json:"requires_confirmation"`
+	RequiredParams       []string `json:"required_params,omitempty"`
+	Parameters           []string `json:"parameters,omitempty"`
+}
+
 type IntegrationOverviewResponse struct {
 	Name              string                             `json:"name"`
 	ReadmeMarkdown    string                             `json:"readme_markdown,omitempty"`
@@ -102,6 +117,7 @@ type IntegrationOverviewResponse struct {
 	FrontendRoutes    []IntegrationFrontendRouteOverview `json:"frontend_routes"`
 	Models            []IntegrationModelOverview         `json:"models"`
 	Functions         []string                           `json:"functions"`
+	Tools             []IntegrationToolOverview          `json:"tools"`
 	RuntimeEnvVars    []IntegrationRuntimeEnvVarOverview `json:"runtime_env_vars"`
 	DefaultBots       []IntegrationDefaultBotOverview    `json:"default_bots"`
 	Labels            []string                           `json:"labels"`
@@ -428,6 +444,33 @@ func (h *IntegrationsHandler) Overview(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Strings(functions)
 
+	tools := make([]IntegrationToolOverview, 0, len(def.ToolDefinitions))
+	for _, toolDef := range def.ToolDefinitions {
+		requiredParams := append([]string(nil), toolDef.RequiredParams...)
+		sort.Strings(requiredParams)
+		parameters := make([]string, 0, len(toolDef.Parameters))
+		for name := range toolDef.Parameters {
+			parameters = append(parameters, name)
+		}
+		sort.Strings(parameters)
+		tools = append(tools, IntegrationToolOverview{
+			Name:                 strings.TrimSpace(toolDef.Name),
+			FunctionName:         strings.TrimSpace(toolDef.FunctionName),
+			Description:          strings.TrimSpace(toolDef.Description),
+			AdminOnly:            toolDef.AdminOnly,
+			RequiresInit:         toolDef.RequiresInit,
+			RequiresConfirmation: toolDef.RequiresConfirmation,
+			RequiredParams:       requiredParams,
+			Parameters:           parameters,
+		})
+	}
+	sort.Slice(tools, func(i, j int) bool {
+		if tools[i].Name == tools[j].Name {
+			return tools[i].FunctionName < tools[j].FunctionName
+		}
+		return tools[i].Name < tools[j].Name
+	})
+
 	runtimeEnvVars := make([]IntegrationRuntimeEnvVarOverview, 0, len(def.RuntimeEnvVars))
 	for _, envVar := range def.RuntimeEnvVars {
 		runtimeEnvVars = append(runtimeEnvVars, IntegrationRuntimeEnvVarOverview{
@@ -482,6 +525,7 @@ func (h *IntegrationsHandler) Overview(w http.ResponseWriter, r *http.Request) {
 		FrontendRoutes:    frontendRoutes,
 		Models:            models,
 		Functions:         functions,
+		Tools:             tools,
 		RuntimeEnvVars:    runtimeEnvVars,
 		DefaultBots:       defaultBots,
 		Labels:            backendintegrations.LabelsFor(def),

@@ -698,6 +698,53 @@ User- and developer-facing documentation lives in the frontend docs pages at
 Also see [`development/build-tools/README.md`](development/build-tools/README.md)
 for the `openchat-integrations` CLI.
 
+## Landing recordings: reproducible runs, manifest diff, freshness gate (ci#1661)
+
+The landing grid is fed by CI recordings of the Forgejo suite and the multi-app
+training scenarios. Those runs are driven from the private
+`msgmate-io/open-chat-go-ci` workflow against the currently pinned public/private
+trees; the reviewable half of that job lives here in the public tree so it can
+be unit-tested and reviewed with the code.
+
+`development/scripts/landing_manifest.py` provides both halves as pure stdlib
+(the private workflow only has to call them):
+
+```bash
+# 1. manifest diff for the run summary / optional PR comment
+#    -> added | replaced | unchanged | removed, per scenario/theme/actor/clip,
+#       with run id, duration, dimensions, QA status
+python3 development/scripts/landing_manifest.py diff \
+  --committed landing/manifest.json --current "$RUN_DIR/landing/manifest.json" \
+  --run-id "$RUN_ID" --markdown "$RUN_DIR/manifest-diff.md" \
+  --json "$RUN_DIR/manifest-diff.json" --strict
+
+# 2. freshness / consistency gate: every advertised clip must exist in the
+#    branch with a matching sha256 and provenance, and every recordable scenario
+#    must have current clips in both themes or an explicit exemption.
+python3 development/scripts/landing_manifest.py check \
+  --manifest landing/manifest.json --worktree . \
+  --suite sim/cases/landing-suite.json \
+  --exemptions landing/manifest-exemptions.json \
+  --markdown "$RUN_DIR/manifest-check.md"
+```
+
+Contract in one paragraph: a clip slot is identified by scenario, theme, actor,
+kind and path, so a deterministic re-record of an unchanged scenario reports
+`unchanged` and produces no churn; changed bytes are `replaced`, new slots
+`added`, vanished slots `removed` (`--strict` fails the run on removals unless
+the slot was intentionally retired). `check` exits non-zero on a missing clip, a
+sha256 mismatch, a clip without provenance (`no_provenance`), a recordable
+scenario with no current clip (`stale`) or a scenario missing one of the two
+themes (`theme_gap`); exemptions are a scenario→reason JSON mapping and are
+echoed in the report so an intentionally skipped recording stays visible.
+
+The recording run itself is dispatched from the private workflow with a
+tag/scenario filter (`tag`, `scenario`, `profile`) and always records both
+themes plus the side-by-side composite assets; the run summary carries the
+markdown produced by the two commands above. `development/scripts/tests/test_landing_manifest.py`
+pins the behavior hermetically (no token, no network, no sandbox) and runs in
+`integration-module-ci`.
+
 ## Confirmable confirmation stalls (ci#1172 / ci#1177 / ci#1178)
 
 Symptom: a long coder test (or an interactive chat) is left `state=active` with
@@ -881,6 +928,63 @@ the shell gate proves the *prefix* is stable within one sandbox test, the
 `coderperf` gate checks the aggregate hit ratio and volume metrics across a
 whole coder chat.
 
+## Plan lane model routing (ci#1666)
+
+The development loop runs the coder bots in lanes, and the lanes do not need the
+same model:
+
+| lane | bot | model |
+| --- | --- | --- |
+| plan | `msgmate-coder-plan-bot` | `deepseek/deepseek-v4-flash-0731` (fast) |
+| implement | `msgmate-coder-repl-bot` | implementation model |
+| review / consolidate | `msgmate-coder-review-bot`, development lead | implementation model |
+
+Planning is a bounded read/analysis/summarize task - it reads the ticket, the
+relevant files and this playbook and emits a plan - so it is routed to the
+smaller/faster model. That cuts plan-lane token usage and speeds up dispatch
+without touching the lanes that write code.
+
+The routing is a **deployment config delta**, not a code change. It lives in the
+CI tracker repository `msgmate-io/open-chat-go-ci` as
+`config-deltas/plan-bot-fast-model.yaml` and is published to the live
+`msgmate-io-ci` deployment by the `publish-open-chat-config` workflow with
+`CONFIG_DELTA_PATH` set to that file: the workflow fetches the deployment's live
+config, merges the committed delta onto it with
+`scripts/apply-open-chat-config-delta.py`, and pushes the result, so the private
+config never leaves the cluster. The same delta can be applied by hand with the
+server config CLI (`open-chat-server config set <path> <value>`, see
+`backend/cmd/config.go`).
+
+The delta sets, only for `msgmate-coder-plan-bot`:
+
+```yaml
+set:
+  - path: bootstrap.bots[bot.name=msgmate-coder-plan-bot].default_shared_config.model
+    value: deepseek/deepseek-v4-flash-0731
+  - path: bootstrap.bots[bot.name=msgmate-coder-plan-bot].default_shared_config.tool_call_max_total
+    value: 100
+  - path: bootstrap.bots[bot.name=msgmate-coder-plan-bot].default_shared_config.tool_call_max_failed
+    value: 10
+```
+
+The bounded tool budget keeps a planning run from fanning out indefinitely.
+`msgmate-coder-repl-bot`, `msgmate-coder-review-bot` and the development lead
+are deliberately **not** in the delta and stay on the implementation model.
+
+Keeping the delta committed in `config-deltas/` means a restart or redeploy
+re-applies it instead of silently falling back to the shared default model.
+
+Verification: after applying the delta, run one smoke plan on a single ticket
+and confirm the plan interaction still performs tool calls and surfaces
+confirmations - the fast model must keep the tool-calling contract intact - then
+record before/after wall-clock latency and token usage (prompt/completion) for
+the plan interaction from the interaction record.
+
+Rollback: drop the plan-bot `model` override from the delta (or set it back to
+the implementation model) and re-apply the config, or revert the delta commit in
+`msgmate-io/open-chat-go-ci` and redeploy. The plan lane then falls back to the
+shared default model; no code change or migration is involved, so rollback is a
+single config apply.
 
 ## .AppImage packaging (ci#1621)
 

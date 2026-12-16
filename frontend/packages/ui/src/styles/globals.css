@@ -107,7 +107,7 @@
   .docs-codeblock__code .token.atrule, .docs-codeblock__code .token.attr-value, .docs-codeblock__code .token.keyword { color: #9eb8ff; }
   .docs-codeblock__code .token.function, .docs-codeblock__code .token.class-name { color: #f4d58d; }
   .docs-codeblock__code .token.regex, .docs-codeblock__code .token.important, .docs-codeblock__code .token.variable { color: #f0b7c8; }
-  .docs-blockquote { margin: 1.15rem 0; border-left: 3px solid #36a9e0; border-radius: 0 0.6rem 0.6rem 0; background: color-mix(in srgb, #36a9e0 7%, transparent); padding: 0.8rem 1rem; color: var(--muted-foreground); }
+  .docs-blockquote { margin: 1.15rem 0; border: 1px solid color-mix(in srgb, #36a9e0 45%, transparent); border-radius: 0.6rem; background: color-mix(in srgb, #36a9e0 7%, transparent); padding: 0.8rem 1rem; color: var(--muted-foreground); }
   .docs-hr { margin: 2rem 0; border: 0; border-top: 1px solid var(--border); }
   /* Tables scroll inside their own card instead of widening the article. */
   .docs-table-wrap { margin: 0 0 1.15rem; max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 0.75rem; }
@@ -226,7 +226,7 @@
   .config-example-selector .config-example { margin-top: 1rem; }
 
   /* In-page index: a clearly separated card, listed after the first example. */
-  .docs-index { margin: 1.75rem 0 2.25rem; border: 1px solid var(--border); border-left: 3px solid var(--primary); border-radius: 0.75rem; background: color-mix(in srgb, var(--card) 92%, var(--background)); padding: 0.875rem 1rem; box-shadow: var(--shadow-sm); }
+  .docs-index { margin: 1.75rem 0 2.25rem; border: 1px solid var(--border); border-radius: 0.75rem; background: color-mix(in srgb, var(--card) 92%, var(--background)); padding: 0.875rem 1rem; box-shadow: var(--shadow-sm); }
   .docs-index__header { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.5rem; color: var(--foreground); }
   .docs-index__icon { color: var(--muted-foreground); }
   .docs-index__title { font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); }
