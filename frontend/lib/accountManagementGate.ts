@@ -27,6 +27,7 @@ export type AccountManagementPublicConfig = {
   google_signup_redirect_url?: string
   google_signup_start_url?: string
   require_email_verification?: boolean
+  google_login_visible_by_default?: boolean
 }
 
 export type AccountManagementIntegrationStatus = "loading" | "present" | "absent"
@@ -105,4 +106,16 @@ export function isSignUpPathname(pathname: string | null | undefined): boolean {
 // instead of from a Vike route.
 export function landingTabForPathname(pathname: string | null | undefined): "register" | null {
   return isSignUpPathname(pathname) ? "register" : null
+}
+
+// Whether the Google login control should render expanded by default.
+//
+// Deployments opt in with `OCI_GOOGLE_LOGIN_VISIBLE_BY_DEFAULT`; the
+// account-management integration echoes it as
+// `google_login_visible_by_default`. Defaults to collapsed so existing
+// deployments keep the compact password-first form.
+export function isGoogleLoginVisibleByDefault(
+  config: AccountManagementPublicConfig | null | undefined,
+): boolean {
+  return config?.google_login_visible_by_default === true
 }

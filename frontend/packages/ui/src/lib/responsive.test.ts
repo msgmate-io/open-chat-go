@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 import {
   AUTH_BODY_CLASSES,
+  AUTH_CONTENT_CENTERED_CLASSES,
   AUTH_CONTENT_CLASSES,
   AUTH_PANEL_CLASSES,
+  AUTH_PANEL_TALL_CLASSES,
   AUTH_SHELL_CLASSES,
   AUTH_THEME_TOGGLE_CLASSES,
   SMALL_SCREEN_MAX_HEIGHT,
@@ -10,6 +12,7 @@ import {
   clampCssSize,
   clampCssSizeVh,
   isSmallScreenViewport,
+  shouldCenterAuthContent,
 } from "./responsive"
 
 describe("isSmallScreenViewport", () => {
@@ -108,5 +111,37 @@ describe("auth shell layout classes", () => {
     // Desktop keeps the toggle in the panel flow, right-aligned.
     expect(tokens).toContain("md:static")
     expect(tokens).toContain("md:w-full")
+  })
+})
+
+describe("auth content vertical centering", () => {
+  it("centers the auth content only on tall viewports", () => {
+    expect(shouldCenterAuthContent(320)).toBe(false)
+    expect(shouldCenterAuthContent(639)).toBe(false)
+    expect(shouldCenterAuthContent(640)).toBe(true)
+    expect(shouldCenterAuthContent(932)).toBe(true)
+    expect(shouldCenterAuthContent(Number.NaN)).toBe(false)
+  })
+
+  it("keeps the short-viewport base top aligned", () => {
+    const tokens = AUTH_CONTENT_CLASSES.split(/\s+/)
+    expect(tokens).toContain("justify-start")
+    expect(tokens).toContain("md:justify-center")
+  })
+
+  it("centers the panel only on tall viewports", () => {
+    expect(AUTH_PANEL_TALL_CLASSES).toContain(
+      "[@media(min-height:640px)]:justify-center",
+    )
+    expect(AUTH_CONTENT_CENTERED_CLASSES).toContain("min-height:640px")
+    for (const classes of [
+      AUTH_BODY_CLASSES,
+      AUTH_PANEL_CLASSES,
+      AUTH_CONTENT_CLASSES,
+    ]) {
+      const tokens = classes.split(/\s+/)
+      expect(tokens).toContain("justify-start")
+      expect(tokens).toContain("[@media(min-height:640px)]:justify-center")
+    }
   })
 })

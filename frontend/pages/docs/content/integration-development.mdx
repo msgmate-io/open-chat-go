@@ -308,6 +308,15 @@ placeholder, or the closed-beta placeholder when the integration is deployed but
 account creation surface — there is no separate core sign-up page to keep in
 sync.
 
+#### Google login is expanded only when the deployment opts in
+
+The `/login` form keeps the Google login control collapsed behind the
+"or login with Google" toggle unless the account management integration reports
+`google_login_visible_by_default: true` in its public config. Deployments opt in
+with the `OCI_GOOGLE_LOGIN_VISIBLE_BY_DEFAULT` setting (msgmate.io enables it);
+without the key the compact password-first form is rendered, so existing
+deployments are unaffected.
+
 ### Integration documentation pages
 
 An integration can publish documentation pages whose React code lives in the
