@@ -17,7 +17,7 @@ import {
     FormMessage
 } from "@/components/Form";
 import { MobileServerSelector } from "@/components/mobile/MobileServerSelector";
-import { isMobileAppRuntime } from "@open-chat-go/ui";
+import { isNativeAppRuntime } from "@open-chat-go/ui";
 
 
 const formSchema = z.object({
@@ -141,7 +141,7 @@ export default function LoginHero({
     })
 
     useEffect(() => {
-        setIsMobileRuntime(isMobileAppRuntime())
+        setIsMobileRuntime(isNativeAppRuntime())
     }, [])
 
     useEffect(() => {

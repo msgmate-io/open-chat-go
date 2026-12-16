@@ -50,6 +50,12 @@ repos:
     path: clients/gomobile
     ref: main
 
+  # Desktop client (Wails shell around the shared native host core).
+  desktop:
+    repo: https://git.msgmate.io/msgmate-io/open-chat-go-desktop
+    path: clients/desktop
+    ref: main
+
   # Optional LLM coding context (developer documentation).
   llm_coding_agents:
     repo: https://git.msgmate.io/msgmate-io/open-chat-go-llm-coding-context
@@ -78,6 +84,12 @@ profiles:
       - ci
       - gomobile
 
+  # Full build plus the desktop client (Wails shell + shared native host).
+  full-desktop:
+    repos:
+      - ci_fragment
+      - desktop
+
   # CI/deployment tooling: full integrations plus the private CI and Helm
   # checkouts. `ci` here is the COMPLETE private tree (scripts, ci-flows, e2e,
   # sandbox and AI process tests), not the sparse `ci_fragment` alias: jobs in
@@ -97,4 +109,5 @@ profiles:
       - ci
       - helm
       - gomobile
+      - desktop
       - llm_coding_agents
