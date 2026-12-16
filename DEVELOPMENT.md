@@ -899,22 +899,33 @@ without touching the lanes that write code.
 
 The routing is a **deployment config delta**, not a code change. It lives in the
 CI tracker repository `msgmate-io/open-chat-go-ci` as
-`config-deltas/plan-bot-fast-model.yaml` and is applied to the live
-`msgmate-io-ci` deployment with the server config CLI
-(`open-chat-server config set <path> <value>`, see `backend/cmd/config.go`). The
-delta sets, only for `msgmate-coder-plan-bot`:
+`config-deltas/plan-bot-fast-model.yaml` and is published to the live
+`msgmate-io-ci` deployment by the `publish-open-chat-config` workflow with
+`CONFIG_DELTA_PATH` set to that file: the workflow fetches the deployment's live
+config, merges the committed delta onto it with
+`scripts/apply-open-chat-config-delta.py`, and pushes the result, so the private
+config never leaves the cluster. The same delta can be applied by hand with the
+server config CLI (`open-chat-server config set <path> <value>`, see
+`backend/cmd/config.go`).
 
-- `bootstrap.bots[bot.name=msgmate-coder-plan-bot].default_shared_config.model`
-  -> `deepseek/deepseek-v4-flash-0731`
-- `...default_shared_config.tool_call_max_total` -> `100`
-- `...default_shared_config.tool_call_max_failed` -> `10`
+The delta sets, only for `msgmate-coder-plan-bot`:
+
+```yaml
+set:
+  - path: bootstrap.bots[bot.name=msgmate-coder-plan-bot].default_shared_config.model
+    value: deepseek/deepseek-v4-flash-0731
+  - path: bootstrap.bots[bot.name=msgmate-coder-plan-bot].default_shared_config.tool_call_max_total
+    value: 100
+  - path: bootstrap.bots[bot.name=msgmate-coder-plan-bot].default_shared_config.tool_call_max_failed
+    value: 10
+```
 
 The bounded tool budget keeps a planning run from fanning out indefinitely.
 `msgmate-coder-repl-bot`, `msgmate-coder-review-bot` and the development lead
 are deliberately **not** in the delta and stay on the implementation model.
 
-Keeping the delta in `config-deltas/` means a restart or redeploy re-applies it
-instead of silently falling back to the shared default model.
+Keeping the delta committed in `config-deltas/` means a restart or redeploy
+re-applies it instead of silently falling back to the shared default model.
 
 Verification: after applying the delta, run one smoke plan on a single ticket
 and confirm the plan interaction still performs tool calls and surfaces
