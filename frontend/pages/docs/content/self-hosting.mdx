@@ -253,7 +253,11 @@ In addition to flags, the server can be configured through `open-chat.yaml` /
 flag first, then the configuration document. The complete schema, anchors and
 validation rules live in [Open-Chat Configuration](/docs#open-chat-config); ready
 made deployments are in
-[Configuration Examples](/docs#open-chat-config-examples).
+[Configuration Examples](/docs#open-chat-config-examples), and the server
+command line that consumes the document is documented in
+[Server CLI](/docs#server-cli).
+
+<ConfigExampleSelector />
 
 Bootstrap users accept an optional `two_factor_secret` (base32 TOTP secret) and
 `two_factor_recovery_codes`, letting deployments enforce 2FA from the start.

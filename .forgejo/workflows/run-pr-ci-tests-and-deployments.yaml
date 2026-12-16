@@ -1109,7 +1109,7 @@ jobs:
           echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "cache_ref=git.msgmate.io/${IMAGE_REPO}:buildcache-full" >> "$GITHUB_OUTPUT"
 
-      - name: Login to GHCR
+      - name: Login to Forgejo package registry (git.msgmate.io)
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
@@ -1268,7 +1268,7 @@ jobs:
           echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "cache_ref=git.msgmate.io/${IMAGE_REPO}:buildcache-core-only" >> "$GITHUB_OUTPUT"
 
-      - name: Login to GHCR
+      - name: Login to Forgejo package registry (git.msgmate.io)
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
@@ -1891,7 +1891,7 @@ jobs:
           set -euo pipefail
           npx playwright install-deps chromium
 
-      - name: Login to GHCR for backend image pull
+      - name: Login to Forgejo package registry (git.msgmate.io) for backend image pull
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
@@ -2091,7 +2091,7 @@ jobs:
           echo "image_url=git.msgmate.io/${IMAGE_REPO}:sandbox-android-${HASH}" >> "$GITHUB_OUTPUT"
           echo "android sandbox image content hash: ${HASH}"
 
-      - name: Login to GHCR
+      - name: Login to Forgejo package registry (git.msgmate.io)
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
@@ -2217,7 +2217,7 @@ jobs:
           # build_tags that full_build.sh/GOWORK then consume.
           "$BUILD_TOOLS" prepare --frozen --profile full-android
 
-      - name: Login to GHCR for sandbox image pull
+      - name: Login to Forgejo package registry (git.msgmate.io) for sandbox image pull
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
@@ -3781,6 +3781,19 @@ jobs:
           set -euo pipefail
           python3 -m unittest development/ci/scripts/ci-flows/test_check_bot_token_capabilities.py -v
 
+      # ci#1655: a frozen-frame clip reached the public landing grid because the
+      # recording assertions only counted page refreshes. Pin the decode-based
+      # quality gate: a static still must be refused, a moving clip must pass and
+      # a frozen panel of a composite must be caught. ffmpeg is installed so the
+      # synthetic-video cases actually run instead of skipping.
+      - name: Recording quality gate selftests (frozen-clip regression)
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg) || \
+              (sudo apk add --no-cache ffmpeg)
+          fi
+          python3 development/scripts/tests/test_recording_quality_gate.py -v
       # ci#1044: the capability check proves a *candidate* token; this one reads a
       # finished `[Dev promotion]` deployment run and decides whether the rotation
       # actually landed (token source = vault, precondition green, deploy + VERSION
@@ -3853,6 +3866,17 @@ jobs:
           set -euo pipefail
           bash -n development/scripts/tests/test_deploy_flow_doc.sh
           bash development/scripts/tests/test_deploy_flow_doc.sh
+      # ci#1671: coding sandboxes must be published and pulled from
+      # git.msgmate.io, not from a GitHub-hosted registry. Pin the publish
+      # workflow URL/login/movable tag and fail if any tracked file starts
+      # resolving a project image from ghcr.io or docker.pkg.github.com again.
+      - name: Sandbox image registry guard self-test (ci#1671)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/check_sandbox_image_registry.sh
+          bash development/scripts/check_sandbox_image_registry.sh --root .
+          bash -n development/scripts/tests/test_sandbox_image_registry.sh
+          bash development/scripts/tests/test_sandbox_image_registry.sh
 
       # ci#1621: the portable `.AppImage` is a primary Linux delivery path, but
       # its packaging script lives in the private CI tree (ci#1118). Pin the

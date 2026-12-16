@@ -14,7 +14,7 @@ GitHub mirror is read-only.
 - Getting started: [`msgmate.io/docs#getting-started`](https://msgmate.io/docs#getting-started)
 - Development: [`msgmate.io/docs#development`](https://msgmate.io/docs#development)
 - API Docs: [`msgmate.io/reference`](https://msgmate.io/reference)
-- Design System: [`msgmate-io.github.io/open-chat-go`](https://msgmate-io.github.io/open-chat-go/)
+- Design System: [`frontend/packages/ui`](https://git.msgmate.io/open-chat/open-chat-go/src/branch/dev/frontend/packages/ui)
 
 ### Integrations & tools
 
@@ -27,33 +27,14 @@ integration, and how to add a custom one:
 
 ### Releases
 
-We release all versions always ( after admin confirmation ):
+All builds are published on the Forgejo releases page:
+[`git.msgmate.io/open-chat/open-chat-go/releases`](https://git.msgmate.io/open-chat/open-chat-go/releases).
+Download the current production binaries from that page (the GitHub mirror is
+read-only and is not a download source).
 
 - PR branches: `open-chat-pr-alpha-release-<version-number>-<commit>`
 - Staging `main` are tagged as `open-chat-staging-<version-number>` ( `open-chat-pre-release:latest` )
 - Production `production` are released as `open-chat-<version-number>` ( `open-chat:latest` )
-
-#### Core-only downloads
-
-Canonical downloads live on the Forgejo releases page:
-[`git.msgmate.io/open-chat/open-chat-go/releases`](https://git.msgmate.io/open-chat/open-chat-go/releases)
-(the GitHub mirror is read-only and is not a download source).
-
-Each core-only release contains the public core integrations (`mcp`,
-`rest_api_tool`, `go_client`, `community_coder`) compiled into a single binary,
-plus a `SHA256SUMS` manifest. Asset names are stable and versioned:
-
-| Platform | Asset |
-| --- | --- |
-| Linux amd64 / arm64 | `open-chat-<version>-linux-{amd64,arm64}` |
-| macOS amd64 / arm64 | `open-chat-<version>-darwin-{amd64,arm64}` |
-| Windows amd64 / arm64 | `open-chat-<version>-windows-{amd64,arm64}.exe` |
-| Debian amd64 / arm64 | `open-chat_<version>_{amd64,arm64}.deb` |
-| AppImage x86_64 / aarch64 | `open-chat-<version>-{x86_64,aarch64}.AppImage` |
-
-`<version>` is the release tag without the `open-chat-` (or
-`open-chat-staging-`) prefix. Verify a download with
-`sha256sum --check --ignore-missing SHA256SUMS`.
 
 ### License
 

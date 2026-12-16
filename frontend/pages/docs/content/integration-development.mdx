@@ -241,6 +241,19 @@ for the full CLI.
 
 ## Frontend pages owned by an integration
 
+> **Admin/settings surfaces must be real integration pages, not shipped assets.**
+> A hand-written HTML document placed directly in an integration's
+> `frontend_assets/` directory is served as an opaque asset: it renders outside
+> the Open-Chat app shell, so the integration pages sidebar, the
+> `@open-chat/go/ui` design tokens/components and the route chrome are all
+> missing. (This is exactly the whitelabel settings bug: its
+> `/integrations/whitelabel/settings` surface was a bespoke document instead of a
+> Vike page.) Ship a page under `frontend/pages/...`, render it with
+> `IntegrationPageShell` and the `@open-chat/go/ui` primitives, declare the
+> page -> asset mapping in `integration.frontend.json`, and let the frontend
+> build export the rendered document into `frontend_assets/`. Never
+> hand-maintain the exported `index.html`.
+
 Integration React/Vike pages live in the integration repository under
 `frontend/pages/`. An `integration.frontend.json` at the integration root
 describes them:

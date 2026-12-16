@@ -54,3 +54,49 @@ export function isQueuePendingMessage(message: {
   const uuid = typeof message?.uuid === "string" ? message.uuid : "";
   return queueState === "queued" || uuid.startsWith("queued_");
 }
+
+/**
+ * Merge the chat-level lifecycle (queue/booting) with an empty in-flight
+ * partial message into ONE status indicator for the turn.
+ *
+ * The opening seconds of a bot turn can carry two independent signals: the
+ * chat status may report `source: "queue"` / `state: "queued"` while the
+ * partial message placeholder already exists with no content yet. Both used to
+ * render their own bubble. Resolving them here yields a single state
+ * (`queued` -> `booting` -> null) that the view renders in place, in one row.
+ */
+export interface ChatTurnStatusInput {
+  /** True while the backend reports an active turn for the chat. */
+  isActive: boolean;
+  /** `chat.status.source` (eg "queue", "user"). */
+  source?: string | null;
+  /** `chat.status.state` (eg "queued", "working"). */
+  state?: string | null;
+  /** True when the partial message still carries a queue marker. */
+  queuePendingMessage: boolean;
+  /** True when the turn already produced assistant text. */
+  hasText: boolean;
+  /** True when the turn already produced reasoning/thoughts. */
+  hasThoughts: boolean;
+  /** Number of tool calls the turn already emitted. */
+  toolCallCount: number;
+}
+
+export function resolveChatTurnStatus(
+  input: ChatTurnStatusInput,
+): ReturnType<typeof resolveStatusIndicator> {
+  if (!input.isActive) {
+    return null;
+  }
+  const queuePending =
+    input.source === "queue" ||
+    input.state === "queued" ||
+    input.queuePendingMessage;
+  return resolveStatusIndicator({
+    finished: false,
+    queuePending,
+    hasText: input.hasText,
+    hasThoughts: input.hasThoughts,
+    toolCallCount: input.toolCallCount,
+  });
+}
