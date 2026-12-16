@@ -266,12 +266,9 @@ func TestTerminalTextNeverEmptyOnEveryExitPath(t *testing.T) {
 			outcome:   &TurnOutcome{Reason: TurnEndedProviderError, ToolCalls: 9},
 			wantAny:   []string{"work notes"},
 		},
-		{
-			name:      "confirmable pause",
-			toolCalls: 2,
-			outcome:   &TurnOutcome{Reason: TurnEndedConfirmablePause, ToolCalls: 2},
-			wantAny:   []string{"confirm"},
-		},
+		// ci#1651: a confirmation-parked turn is covered by
+		// TestConfirmationParkedTurnEmitsNoInterruption below; it must NOT get
+		// an "ended without a final summary" message.
 		{
 			name:      "nil outcome after tool calls",
 			toolCalls: 4,
@@ -312,5 +309,30 @@ func TestTerminalTextKeepsRealAssistantText(t *testing.T) {
 	cancelled := ResolveTerminalAssistantText(answer, 12, true, nil, &TurnOutcome{Reason: TurnEndedCancelled})
 	if !strings.Contains(cancelled, answer) || !strings.Contains(cancelled, "paused") {
 		t.Fatalf("a stop must keep the answer and add the pause marker, got %q", cancelled)
+	}
+}
+
+// ci#1651: a turn parked on a pending tool confirmation must not emit the
+// ci#709 "ended without a final summary" fallback - that message split one
+// continuous assistant turn into several visible bot messages.
+func TestConfirmationParkedTurnStaysQuiet(t *testing.T) {
+	parked := &TurnOutcome{Reason: TurnEndedConfirmablePause, ToolCalls: 3}
+	if !IsConfirmationParkedOutcome(parked) || IsConfirmationParkedOutcome(nil) {
+		t.Fatal("the confirmation park must be distinguishable from other outcomes")
+	}
+	if got := ResolveTerminalAssistantText("", 3, false, nil, parked); got != "" {
+		t.Fatalf("a confirmation-parked turn must not inject an interruption, got %q", got)
+	}
+	// Genuine terminal cases must keep explaining themselves.
+	capReached := &TurnOutcome{Reason: TurnEndedToolCallCap, ToolCalls: 3}
+	if got := ResolveTerminalAssistantText("", 3, false, nil, capReached); !strings.Contains(got, "3 tool call(s)") {
+		t.Fatalf("a genuine capacity stop must still explain itself, got %q", got)
+	}
+	if got := ResolveTerminalAssistantText("", 3, false, errors.New("boom"), parked); got == "" {
+		t.Fatal("a parked turn that also hit a real error must still explain itself")
+	}
+	// Text the model actually produced is never dropped or rewritten.
+	if got := ResolveTerminalAssistantText("Here is my answer.", 3, false, nil, parked); got != "Here is my answer." {
+		t.Fatalf("real assistant text must be kept verbatim, got %q", got)
 	}
 }
