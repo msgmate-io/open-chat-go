@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 
 import { BotMessageGroup, MessageItem } from "./MessageItem";
 import { prepareHistoryNodes } from "./transcriptMemo";
+import { windowTranscriptNodes } from "./transcriptWindow";
 
 /**
  * ci#1271: the persisted transcript is a memoised subtree of its own.
@@ -69,13 +70,28 @@ export const TranscriptHistory = React.memo(function TranscriptHistory({
     suppressConfirmableEvents,
     interactionState,
 }: TranscriptHistoryProps) {
-    const nodes = useMemo(
+    const allNodes = useMemo(
         () => prepareHistoryNodes({ rows, userUUID, groupConsecutive, suppressConfirmableEvents }),
         [rows, userUUID, groupConsecutive, suppressConfirmableEvents],
     );
 
+    // ci#1640: keep a constant ceiling on mounted history nodes. Without it a
+    // long-running interaction grows the DOM (and with it Chrome's renderer
+    // memory) until the tab dies. Short transcripts are returned untouched.
+    const nodes = useMemo(() => windowTranscriptNodes(allNodes), [allNodes]);
+    const hiddenNodes = allNodes.length - nodes.length;
+
     return (
         <>
+            {hiddenNodes > 0 && (
+                <p
+                    className="px-2 py-1 text-center text-xs text-muted-foreground"
+                    data-testid="transcript-window-note"
+                >
+                    {hiddenNodes} earlier {hiddenNodes === 1 ? "entry" : "entries"} hidden
+                    to keep this tab responsive.
+                </p>
+            )}
             {nodes.map((node) =>
                 node.kind === "group" ? (
                     <BotMessageGroup
