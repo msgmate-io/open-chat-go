@@ -261,8 +261,10 @@ jobs:
 
       - name: Install packaging dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends file
+          set -euo pipefail
+          if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends file
 
       - name: Download build artifact
         uses: actions/download-artifact@v3
@@ -363,6 +365,12 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+      - name: Install jq for the release API
+        run: |
+          set -euo pipefail
+          command -v jq >/dev/null 2>&1 && exit 0
+          if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+          $SUDO apt-get update -qq && $SUDO apt-get install -y -qq jq
       - name: Download all build artifacts
         uses: actions/download-artifact@v3
         with:
