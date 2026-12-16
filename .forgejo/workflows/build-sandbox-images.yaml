@@ -52,6 +52,15 @@ jobs:
           token: ${{ secrets.BOT_TOKEN || github.token }}
           submodules: recursive
 
+      - name: Sandbox image registry guard (ci#1671)
+        run: |
+          set -euo pipefail
+          # Every published sandbox image must stay on git.msgmate.io; the gate
+          # also fails if a tracked file starts resolving a project image from
+          # ghcr.io / docker.pkg.github.com again (the re-publish defect).
+          bash development/scripts/check_sandbox_image_registry.sh --root "$GITHUB_WORKSPACE"
+          bash development/scripts/tests/test_sandbox_image_registry.sh
+
       - name: Build build matrix
         id: matrix
         env:
@@ -122,7 +131,7 @@ jobs:
           echo "latest_url=git.msgmate.io/${IMAGE_REPO}:sandbox-${TEMPLATE}-latest" >> "$GITHUB_OUTPUT"
           echo "sandbox ${TEMPLATE} image content hash: ${HASH}"
 
-      - name: Login to GHCR
+      - name: Login to Forgejo package registry (git.msgmate.io)
         if: inputs.dry_run == false
         run: |
           set -euo pipefail

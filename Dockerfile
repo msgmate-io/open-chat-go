@@ -110,7 +110,8 @@ COPY backend/go.mod backend/go.sum ./
 #
 # Only module manifests are present at this point (the `manifests` stage
 # stripped everything else), so this layer -- and the /gomodcache layer it
-# stashes, which mode=max re-exports to GHCR -- is keyed on go.mod/go.sum
+# stashes, which mode=max re-exports to the git.msgmate.io registry -- is keyed
+# on go.mod/go.sum
 # content alone and now survives every ordinary source-only change. Previously
 # a full `COPY clients/` sat in front of it, so any integration source edit
 # invalidated the download, the (large) module-cache layer and its registry
