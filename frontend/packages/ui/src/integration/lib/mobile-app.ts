@@ -136,6 +136,119 @@ export function isMobileAppRuntime(): boolean {
   return Boolean(window.OpenChatMobileBridge?.isMobileApp?.());
 }
 
+// The desktop shell hosts the same UI as the Android app: a native window that
+// loads the embedded runtime from loopback. It marks the first navigation with
+// ?native=desktop and a one-time host token; both are persisted here so client
+// side routing keeps recognising the runtime.
+const DESKTOP_RUNTIME_KEY = "openchat.native.runtime";
+const DESKTOP_TOKEN_KEY = "openchat.native.token";
+
+let desktopConfigCache: MobileAppConfig | null = null;
+
+function bootstrapDesktopRuntime(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("native") === "desktop") {
+      window.localStorage.setItem(DESKTOP_RUNTIME_KEY, "desktop");
+      const token = params.get("hostToken");
+      if (token) {
+        window.sessionStorage.setItem(DESKTOP_TOKEN_KEY, token);
+      }
+      // Drop the token from the visible URL and history entry; the frontend
+      // keeps it in sessionStorage for the host API calls.
+      params.delete("hostToken");
+      params.delete("native");
+      const query = params.toString();
+      window.history.replaceState(
+        {},
+        "",
+        `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`,
+      );
+    }
+  } catch {
+    // Storage/history can be unavailable in restricted webviews; the runtime
+    // then simply stays in web mode.
+  }
+}
+
+export function isDesktopAppRuntime(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  bootstrapDesktopRuntime();
+  try {
+    return window.localStorage.getItem(DESKTOP_RUNTIME_KEY) === "desktop";
+  } catch {
+    return false;
+  }
+}
+
+// isNativeAppRuntime is true for every bundled shell (Android and desktop).
+export function isNativeAppRuntime(): boolean {
+  return isMobileAppRuntime() || isDesktopAppRuntime();
+}
+
+function desktopHostToken(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  try {
+    return window.sessionStorage.getItem(DESKTOP_TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+async function hostRequest<T = Record<string, unknown>>(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T & { ok?: boolean; message?: string }> {
+  try {
+    const response = await fetch(`/__openchat_host/v1${path}`, {
+      method,
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "X-OpenChat-Host-Token": desktopHostToken(),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return (await response.json()) as T & { ok?: boolean; message?: string };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : "Native host unavailable",
+    } as T & { ok?: boolean; message?: string };
+  }
+}
+
+function reloadDesktopWindow(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  window.setTimeout(() => window.location.reload(), 250);
+}
+
+// loadNativeAppConfig refreshes the cached configuration. Mobile reads its
+// native bridge synchronously; desktop asks the loopback host API.
+export async function loadNativeAppConfig(): Promise<MobileAppConfig> {
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest<Partial<MobileAppConfig>>("GET", "/config");
+    const parsed = parseMobileAppConfigPayload(payload);
+    if (parsed.servers.length > 0) {
+      desktopConfigCache = parsed;
+      return parsed;
+    }
+    return desktopConfigCache ?? defaultConfig;
+  }
+  return readMobileAppConfig();
+}
+
 export function isDeviceOnlineRuntime(): boolean {
   if (typeof window === "undefined") {
     return true;
@@ -280,74 +393,85 @@ export function resolveMobileServerAuthSelection(config: MobileAppConfig): Mobil
   };
 }
 
+function parseMobileAppConfigPayload(parsed: Partial<MobileAppConfig>): MobileAppConfig {
+  const servers = Array.isArray(parsed.servers)
+    ? parsed.servers
+        .map((server) => {
+          if (!server || typeof server !== "object") {
+            return null;
+          }
+          const candidate = server as Partial<MobileServerConfig>;
+          if (
+            typeof candidate.id !== "string" ||
+            typeof candidate.label !== "string" ||
+            typeof candidate.upstreamUrl !== "string" ||
+            typeof candidate.routeApiWsToUpstream !== "boolean"
+          ) {
+            return null;
+          }
+          const opencodeConfigName =
+            typeof (candidate as { opencodeConfigName?: unknown }).opencodeConfigName === "string"
+              ? String((candidate as { opencodeConfigName?: string }).opencodeConfigName).trim()
+              : "";
+          const opencodeConfigPath =
+            typeof (candidate as { opencodeConfigPath?: unknown }).opencodeConfigPath === "string"
+              ? String((candidate as { opencodeConfigPath?: string }).opencodeConfigPath).trim()
+              : "";
+          return {
+            id: candidate.id.trim(),
+            label: candidate.label.trim() || candidate.upstreamUrl.trim(),
+            upstreamUrl: candidate.upstreamUrl.trim(),
+            routeApiWsToUpstream: candidate.routeApiWsToUpstream,
+            runtimeEnv: parseRuntimeEnv((candidate as { runtimeEnv?: unknown }).runtimeEnv),
+            isAuthenticated:
+              typeof (candidate as { isAuthenticated?: unknown }).isAuthenticated === "boolean"
+                ? Boolean((candidate as { isAuthenticated?: unknown }).isAuthenticated)
+                : undefined,
+            hasOpencodeConfig:
+              typeof (candidate as { hasOpencodeConfig?: unknown }).hasOpencodeConfig === "boolean"
+                ? Boolean((candidate as { hasOpencodeConfig?: unknown }).hasOpencodeConfig)
+                : Boolean(opencodeConfigName || opencodeConfigPath),
+            opencodeConfigName: opencodeConfigName || undefined,
+            opencodeConfigUpdatedAtUnix:
+              typeof (candidate as { opencodeConfigUpdatedAtUnix?: unknown }).opencodeConfigUpdatedAtUnix === "number"
+                ? Number((candidate as { opencodeConfigUpdatedAtUnix?: number }).opencodeConfigUpdatedAtUnix)
+                : undefined,
+          };
+        })
+        .filter((server): server is MobileServerConfig => {
+          return Boolean(server?.id && server.upstreamUrl);
+        })
+    : [];
+
+  if (servers.length === 0) {
+    return defaultConfig;
+  }
+
+  const activeServerId =
+    typeof parsed.activeServerId === "string" &&
+    servers.some((server) => server.id === parsed.activeServerId)
+      ? parsed.activeServerId
+      : servers[0].id;
+
+  return {
+    servers,
+    activeServerId,
+  };
+}
+
 export function readMobileAppConfig(): MobileAppConfig {
   if (typeof window === "undefined") {
     return defaultConfig;
+  }
+  if (isDesktopAppRuntime()) {
+    return desktopConfigCache ?? defaultConfig;
   }
   const raw = window.OpenChatMobileBridge?.getConfig?.();
   if (!raw) {
     return defaultConfig;
   }
   try {
-    const parsed = JSON.parse(raw) as Partial<MobileAppConfig>;
-    const servers = Array.isArray(parsed.servers)
-      ? parsed.servers
-          .map((server) => {
-            if (!server || typeof server !== "object") {
-              return null;
-            }
-            const candidate = server as Partial<MobileServerConfig>;
-            if (
-              typeof candidate.id !== "string" ||
-              typeof candidate.label !== "string" ||
-              typeof candidate.upstreamUrl !== "string" ||
-              typeof candidate.routeApiWsToUpstream !== "boolean"
-            ) {
-              return null;
-            }
-            return {
-              id: candidate.id.trim(),
-              label: candidate.label.trim() || candidate.upstreamUrl.trim(),
-              upstreamUrl: candidate.upstreamUrl.trim(),
-              routeApiWsToUpstream: candidate.routeApiWsToUpstream,
-              runtimeEnv: parseRuntimeEnv((candidate as { runtimeEnv?: unknown }).runtimeEnv),
-              isAuthenticated:
-                typeof (candidate as { isAuthenticated?: unknown }).isAuthenticated === "boolean"
-                  ? Boolean((candidate as { isAuthenticated?: unknown }).isAuthenticated)
-                  : undefined,
-              hasOpencodeConfig:
-                typeof (candidate as { hasOpencodeConfig?: unknown }).hasOpencodeConfig === "boolean"
-                  ? Boolean((candidate as { hasOpencodeConfig?: unknown }).hasOpencodeConfig)
-                  : undefined,
-              opencodeConfigName:
-                typeof (candidate as { opencodeConfigName?: unknown }).opencodeConfigName === "string"
-                  ? String((candidate as { opencodeConfigName?: string }).opencodeConfigName).trim()
-                  : undefined,
-              opencodeConfigUpdatedAtUnix:
-                typeof (candidate as { opencodeConfigUpdatedAtUnix?: unknown }).opencodeConfigUpdatedAtUnix === "number"
-                  ? Number((candidate as { opencodeConfigUpdatedAtUnix?: number }).opencodeConfigUpdatedAtUnix)
-                  : undefined,
-            };
-          })
-          .filter((server): server is MobileServerConfig => {
-            return Boolean(server?.id && server.upstreamUrl);
-          })
-      : [];
-
-    if (servers.length === 0) {
-      return defaultConfig;
-    }
-
-    const activeServerId =
-      typeof parsed.activeServerId === "string" &&
-      servers.some((server) => server.id === parsed.activeServerId)
-        ? parsed.activeServerId
-        : servers[0].id;
-
-    return {
-      servers,
-      activeServerId,
-    };
+    return parseMobileAppConfigPayload(JSON.parse(raw) as Partial<MobileAppConfig>);
   } catch {
     return defaultConfig;
   }
@@ -415,14 +539,31 @@ function parseBridgeResult(raw: string | undefined): BridgeResult {
   }
 }
 
-export function addMobileServer(
+// isActiveNativeServer reports whether a mutation touches the running runtime.
+// Desktop reloads the window after such a change because the loopback server
+// restarts underneath the page (the Android shell reloads its WebView itself).
+function isActiveNativeServer(serverId: string): boolean {
+  return readMobileAppConfig().activeServerId === serverId;
+}
+
+export async function addMobileServer(
   url: string,
   label: string,
   routeApiWsToUpstream: boolean,
   runtimeEnv: Record<string, string> = {},
-): BridgeResult {
+): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest<{ serverId?: string }>("POST", "/servers", {
+      url,
+      label,
+      routeApiWsToUpstream,
+      runtimeEnv: parseRuntimeEnv(runtimeEnv),
+    });
+    await loadNativeAppConfig();
+    return { ok: Boolean(payload.ok), message: payload.message, serverId: payload.serverId };
   }
   const raw = window.OpenChatMobileBridge?.addServer?.(
     url,
@@ -433,44 +574,90 @@ export function addMobileServer(
   return parseBridgeResult(raw);
 }
 
-export function setActiveMobileServer(serverId: string): BridgeResult {
+export async function setActiveMobileServer(serverId: string): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest("POST", `/servers/${encodeURIComponent(serverId)}/activate`);
+    await loadNativeAppConfig();
+    if (payload.ok) {
+      reloadDesktopWindow();
+    }
+    return { ok: Boolean(payload.ok), message: payload.message };
   }
   const raw = window.OpenChatMobileBridge?.setActiveServer?.(serverId);
   return parseBridgeResult(raw);
 }
 
-export function removeMobileServer(serverId: string): BridgeResult {
+export async function removeMobileServer(serverId: string): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const wasActive = isActiveNativeServer(serverId);
+    const payload = await hostRequest("DELETE", `/servers/${encodeURIComponent(serverId)}`);
+    await loadNativeAppConfig();
+    if (payload.ok && wasActive) {
+      reloadDesktopWindow();
+    }
+    return { ok: Boolean(payload.ok), message: payload.message };
   }
   const raw = window.OpenChatMobileBridge?.removeServer?.(serverId);
   return parseBridgeResult(raw);
 }
 
-export function selectMobileServerOpencodeConfig(serverId: string): BridgeResult {
+export async function selectMobileServerOpencodeConfig(serverId: string): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const wasActive = isActiveNativeServer(serverId);
+    const payload = await hostRequest("POST", `/servers/${encodeURIComponent(serverId)}/opencode-config/pick`);
+    await loadNativeAppConfig();
+    if (payload.ok && wasActive) {
+      reloadDesktopWindow();
+    }
+    return { ok: Boolean(payload.ok), message: payload.message };
   }
   const raw = window.OpenChatMobileBridge?.selectServerOpencodeConfig?.(serverId);
   return parseBridgeResult(raw);
 }
 
-export function clearMobileServerOpencodeConfig(serverId: string): BridgeResult {
+export async function clearMobileServerOpencodeConfig(serverId: string): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const wasActive = isActiveNativeServer(serverId);
+    const payload = await hostRequest("DELETE", `/servers/${encodeURIComponent(serverId)}/opencode-config`);
+    await loadNativeAppConfig();
+    if (payload.ok && wasActive) {
+      reloadDesktopWindow();
+    }
+    return { ok: Boolean(payload.ok), message: payload.message };
   }
   const raw = window.OpenChatMobileBridge?.clearServerOpencodeConfig?.(serverId);
   return parseBridgeResult(raw);
 }
 
-export function setMobileServerRuntimeEnv(
+export async function setMobileServerRuntimeEnv(
   serverId: string,
   runtimeEnv: Record<string, string>,
-): BridgeResult {
+): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const wasActive = isActiveNativeServer(serverId);
+    const payload = await hostRequest("PUT", `/servers/${encodeURIComponent(serverId)}/runtime-env`, {
+      runtimeEnv: parseRuntimeEnv(runtimeEnv),
+    });
+    await loadNativeAppConfig();
+    if (payload.ok && wasActive) {
+      reloadDesktopWindow();
+    }
+    return { ok: Boolean(payload.ok), message: payload.message };
   }
   const raw = window.OpenChatMobileBridge?.setServerRuntimeEnv?.(
     serverId,
@@ -479,7 +666,7 @@ export function setMobileServerRuntimeEnv(
   return parseBridgeResult(raw);
 }
 
-export function updateMobileServer(
+export async function updateMobileServer(
   serverId: string,
   payload: {
     url: string;
@@ -487,9 +674,23 @@ export function updateMobileServer(
     routeApiWsToUpstream: boolean;
     runtimeEnv: Record<string, string>;
   },
-): BridgeResult {
+): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const wasActive = isActiveNativeServer(serverId);
+    const result = await hostRequest("PATCH", `/servers/${encodeURIComponent(serverId)}`, {
+      url: payload.url,
+      label: payload.label,
+      routeApiWsToUpstream: payload.routeApiWsToUpstream,
+      runtimeEnv: parseRuntimeEnv(payload.runtimeEnv),
+    });
+    await loadNativeAppConfig();
+    if (result.ok && wasActive) {
+      reloadDesktopWindow();
+    }
+    return { ok: Boolean(result.ok), message: result.message };
   }
   const raw = window.OpenChatMobileBridge?.updateServer?.(
     serverId,
@@ -501,12 +702,24 @@ export function updateMobileServer(
   return parseBridgeResult(raw);
 }
 
-export function readMobileServerLogs(
+export async function readMobileServerLogs(
   serverId: string,
   maxLines = 300,
-): { ok: boolean; logs: string; active: boolean; message?: string } {
+): Promise<{ ok: boolean; logs: string; active: boolean; message?: string }> {
   if (typeof window === "undefined") {
     return { ok: false, logs: "", active: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest<{ logs?: string; active?: boolean }>(
+      "GET",
+      `/servers/${encodeURIComponent(serverId)}/logs?maxLines=${maxLines}`,
+    );
+    return {
+      ok: Boolean(payload.ok),
+      logs: typeof payload.logs === "string" ? payload.logs : "",
+      active: Boolean(payload.active),
+      message: payload.message,
+    };
   }
   const raw = window.OpenChatMobileBridge?.getServerLogs?.(serverId, maxLines);
   if (!raw) {
@@ -530,36 +743,69 @@ export function readMobileServerLogs(
   }
 }
 
-export function restartMobileServer(serverId: string): BridgeResult {
+export async function restartMobileServer(serverId: string): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest("POST", `/servers/${encodeURIComponent(serverId)}/restart`);
+    await loadNativeAppConfig();
+    if (payload.ok) {
+      reloadDesktopWindow();
+    }
+    return { ok: Boolean(payload.ok), message: payload.message };
   }
   const raw = window.OpenChatMobileBridge?.restartServer?.(serverId);
   return parseBridgeResult(raw);
 }
 
-export function resetMobileServerData(serverId: string): BridgeResult {
+export async function resetMobileServerData(serverId: string): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest("POST", `/servers/${encodeURIComponent(serverId)}/reset`);
+    await loadNativeAppConfig();
+    if (payload.ok) {
+      reloadDesktopWindow();
+    }
+    return { ok: Boolean(payload.ok), message: payload.message };
   }
   const raw = window.OpenChatMobileBridge?.resetServerData?.(serverId);
   return parseBridgeResult(raw);
 }
 
-export function backupMobileServerData(serverId: string): BridgeResult {
+export async function backupMobileServerData(serverId: string): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest("POST", `/servers/${encodeURIComponent(serverId)}/backup`);
+    return { ok: Boolean(payload.ok), message: payload.message };
   }
   const raw = window.OpenChatMobileBridge?.backupServerData?.(serverId);
   return parseBridgeResult(raw);
 }
 
-export function readMobileServerOpencodeConfig(
+export async function readMobileServerOpencodeConfig(
   serverId: string,
   maxChars = 200000,
-): { ok: boolean; content?: string; fileName?: string; truncated?: boolean; message?: string } {
+): Promise<{ ok: boolean; content?: string; fileName?: string; truncated?: boolean; message?: string }> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest<{ content?: string; fileName?: string; truncated?: boolean }>(
+      "GET",
+      `/servers/${encodeURIComponent(serverId)}/opencode-config?maxChars=${maxChars}`,
+    );
+    return {
+      ok: Boolean(payload.ok),
+      content: typeof payload.content === "string" ? payload.content : undefined,
+      fileName: typeof payload.fileName === "string" ? payload.fileName : undefined,
+      truncated: typeof payload.truncated === "boolean" ? payload.truncated : undefined,
+      message: payload.message,
+    };
   }
   const raw = window.OpenChatMobileBridge?.getServerOpencodeConfig?.(serverId, maxChars);
   if (!raw) {
@@ -678,14 +924,26 @@ export function clearPendingMobileJsonImports(): BridgeResult {
   return parseBridgeResult(raw);
 }
 
-export function readMobileRuntimeErrorState(): {
+export async function readMobileRuntimeErrorState(): Promise<{
   ok: boolean;
   hasError: boolean;
   state: MobileRuntimeErrorState | null;
   message?: string;
-} {
+}> {
   if (typeof window === "undefined") {
     return { ok: false, hasError: false, state: null, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest<{ error?: Record<string, unknown> | null }>(
+      "GET",
+      "/runtime-error",
+    );
+    const error = payload.error ?? null;
+    return parseRuntimeErrorState(
+      error ? { ...error, hasError: true } : null,
+      Boolean(payload.ok),
+      payload.message,
+    );
   }
   const raw = window.OpenChatMobileBridge?.getRuntimeErrorState?.();
   if (!raw) {
@@ -693,78 +951,99 @@ export function readMobileRuntimeErrorState(): {
   }
 
   try {
-    const parsed = JSON.parse(raw) as {
-      ok?: unknown;
-      hasError?: unknown;
-      source?: unknown;
-      message?: unknown;
-      serverId?: unknown;
-      serverLabel?: unknown;
-      upstreamUrl?: unknown;
-      failingUrl?: unknown;
-      webErrorCode?: unknown;
-      happenedAtUnixMs?: unknown;
-    };
-
-    if (!parsed.hasError) {
-      return { ok: Boolean(parsed.ok), hasError: false, state: null };
-    }
-
-    const source = typeof parsed.source === "string" ? parsed.source.trim() : "unknown";
-    const message = typeof parsed.message === "string" ? parsed.message.trim() : "Runtime failed";
-    const serverId = typeof parsed.serverId === "string" ? parsed.serverId.trim() : "";
-    const serverLabel = typeof parsed.serverLabel === "string" ? parsed.serverLabel.trim() : "";
-    const upstreamUrl = typeof parsed.upstreamUrl === "string" ? parsed.upstreamUrl.trim() : "";
-    const failingUrl = typeof parsed.failingUrl === "string" ? parsed.failingUrl.trim() : "";
-    const happenedAtUnixMs =
-      typeof parsed.happenedAtUnixMs === "number" ? parsed.happenedAtUnixMs : Date.now();
-
-    if (!serverId || !upstreamUrl) {
-      return { ok: false, hasError: false, state: null, message: "Invalid runtime error state" };
-    }
-
-    return {
-      ok: Boolean(parsed.ok),
-      hasError: true,
-      state: {
-        source,
-        message,
-        serverId,
-        serverLabel: serverLabel || upstreamUrl,
-        upstreamUrl,
-        failingUrl,
-        webErrorCode: typeof parsed.webErrorCode === "number" ? parsed.webErrorCode : undefined,
-        happenedAtUnixMs,
-      },
-    };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return parseRuntimeErrorState(parsed, Boolean(parsed.ok));
   } catch {
     return { ok: false, hasError: false, state: null, message: "Invalid mobile bridge response" };
   }
 }
 
-export function clearMobileRuntimeErrorState(): BridgeResult {
+function parseRuntimeErrorState(
+  parsed: Record<string, unknown> | null,
+  ok: boolean,
+  fallbackMessage?: string,
+): {
+  ok: boolean;
+  hasError: boolean;
+  state: MobileRuntimeErrorState | null;
+  message?: string;
+} {
+  if (!parsed || !parsed.hasError) {
+    return { ok, hasError: false, state: null, message: fallbackMessage };
+  }
+
+  const source = typeof parsed.source === "string" ? parsed.source.trim() : "unknown";
+  const message = typeof parsed.message === "string" ? parsed.message.trim() : "Runtime failed";
+  const serverId = typeof parsed.serverId === "string" ? parsed.serverId.trim() : "";
+  const serverLabel = typeof parsed.serverLabel === "string" ? parsed.serverLabel.trim() : "";
+  const upstreamUrl = typeof parsed.upstreamUrl === "string" ? parsed.upstreamUrl.trim() : "";
+  const failingUrl = typeof parsed.failingUrl === "string" ? parsed.failingUrl.trim() : "";
+  const happenedAtUnixMs =
+    typeof parsed.happenedAtUnixMs === "number" ? parsed.happenedAtUnixMs : Date.now();
+
+  if (!serverId || !upstreamUrl) {
+    return { ok: false, hasError: false, state: null, message: "Invalid runtime error state" };
+  }
+
+  return {
+    ok,
+    hasError: true,
+    state: {
+      source,
+      message,
+      serverId,
+      serverLabel: serverLabel || upstreamUrl,
+      upstreamUrl,
+      failingUrl,
+      webErrorCode: typeof parsed.webErrorCode === "number" ? parsed.webErrorCode : undefined,
+      happenedAtUnixMs,
+    },
+  };
+}
+
+export async function clearMobileRuntimeErrorState(): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest("POST", "/runtime-error/clear");
+    return { ok: Boolean(payload.ok), message: payload.message };
   }
   const raw = window.OpenChatMobileBridge?.clearRuntimeErrorState?.();
   return parseBridgeResult(raw);
 }
 
-export function retryActiveMobileServerStart(): BridgeResult {
+export async function retryActiveMobileServerStart(): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest("POST", "/retry");
+    await loadNativeAppConfig();
+    if (payload.ok) {
+      reloadDesktopWindow();
+    }
+    return { ok: Boolean(payload.ok), message: payload.message };
   }
   const raw = window.OpenChatMobileBridge?.retryActiveServerStart?.();
   return parseBridgeResult(raw);
 }
 
-export function readPendingMobileSharedItems(): {
+export async function readPendingMobileSharedItems(): Promise<{
   ok: boolean;
   items: PendingMobileSharedItem[];
   message?: string;
-} {
+}> {
   if (typeof window === "undefined") {
     return { ok: false, items: [], message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest<{ items?: unknown[] }>("GET", "/pending-items");
+    return {
+      ok: Boolean(payload.ok),
+      items: parsePendingSharedItems(payload.items),
+      message: payload.message,
+    };
   }
   const raw = window.OpenChatMobileBridge?.getPendingSharedItems?.();
   if (!raw) {
@@ -772,50 +1051,10 @@ export function readPendingMobileSharedItems(): {
   }
 
   try {
-    const parsed = JSON.parse(raw) as {
-      ok?: unknown;
-      message?: unknown;
-      items?: Array<{
-        index?: unknown;
-        name?: unknown;
-        mimeType?: unknown;
-        size?: unknown;
-        kind?: unknown;
-        text?: unknown;
-        isImage?: unknown;
-      }>;
-    };
-
-    const items = Array.isArray(parsed.items)
-      ? parsed.items
-          .map((item) => {
-            if (!item || typeof item !== "object") {
-              return null;
-            }
-            const index = typeof item.index === "number" ? item.index : -1;
-            const name = typeof item.name === "string" ? item.name.trim() : "";
-            if (index < 0 || !name) {
-              return null;
-            }
-            const rawKind = typeof item.kind === "string" ? item.kind.trim() : "file";
-            const kind: PendingMobileSharedItemKind =
-              rawKind === "link" || rawKind === "text" ? rawKind : "file";
-            return {
-              index,
-              name,
-              mimeType: typeof item.mimeType === "string" ? item.mimeType.trim() : "",
-              size: typeof item.size === "number" && item.size > 0 ? item.size : 0,
-              kind,
-              text: typeof item.text === "string" ? item.text : "",
-              isImage: Boolean(item.isImage),
-            } satisfies PendingMobileSharedItem;
-          })
-          .filter((item): item is PendingMobileSharedItem => Boolean(item))
-      : [];
-
+    const parsed = JSON.parse(raw) as { ok?: unknown; message?: unknown; items?: unknown[] };
     return {
       ok: Boolean(parsed.ok),
-      items,
+      items: parsePendingSharedItems(parsed.items),
       message: typeof parsed.message === "string" ? parsed.message : undefined,
     };
   } catch {
@@ -823,12 +1062,59 @@ export function readPendingMobileSharedItems(): {
   }
 }
 
-export function readPendingMobileSharedFileBase64(
+function parsePendingSharedItems(raw: unknown): PendingMobileSharedItem[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw
+    .map((item) => {
+      if (!item || typeof item !== "object") {
+        return null;
+      }
+      const candidate = item as Record<string, unknown>;
+      const index = typeof candidate.index === "number" ? candidate.index : -1;
+      const name = typeof candidate.name === "string" ? candidate.name.trim() : "";
+      if (index < 0 || !name) {
+        return null;
+      }
+      const rawKind = typeof candidate.kind === "string" ? candidate.kind.trim() : "file";
+      const kind: PendingMobileSharedItemKind =
+        rawKind === "link" || rawKind === "text" ? rawKind : "file";
+      return {
+        index,
+        name,
+        mimeType: typeof candidate.mimeType === "string" ? candidate.mimeType.trim() : "",
+        size: typeof candidate.size === "number" && candidate.size > 0 ? candidate.size : 0,
+        kind,
+        text: typeof candidate.text === "string" ? candidate.text : "",
+        isImage: Boolean(candidate.isImage),
+      } satisfies PendingMobileSharedItem;
+    })
+    .filter((item): item is PendingMobileSharedItem => Boolean(item));
+}
+
+export async function readPendingMobileSharedFileBase64(
   index: number,
   maxBytes = 5 * 1024 * 1024,
-): MobileSharedFileContent {
+): Promise<MobileSharedFileContent> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest<{
+      data?: string;
+      name?: string;
+      mimeType?: string;
+      size?: number;
+    }>("GET", `/pending-items/${index}/content?maxBytes=${maxBytes}`);
+    return {
+      ok: Boolean(payload.ok),
+      data: typeof payload.data === "string" ? payload.data : undefined,
+      name: typeof payload.name === "string" ? payload.name : undefined,
+      mimeType: typeof payload.mimeType === "string" ? payload.mimeType : undefined,
+      size: typeof payload.size === "number" ? payload.size : undefined,
+      message: payload.message,
+    };
   }
   const raw = window.OpenChatMobileBridge?.readPendingSharedFileBase64?.(index, maxBytes);
   if (!raw) {
@@ -857,9 +1143,13 @@ export function readPendingMobileSharedFileBase64(
   }
 }
 
-export function clearPendingMobileSharedItems(): BridgeResult {
+export async function clearPendingMobileSharedItems(): Promise<BridgeResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Unavailable in SSR" };
+  }
+  if (isDesktopAppRuntime()) {
+    const payload = await hostRequest("DELETE", "/pending-items");
+    return { ok: Boolean(payload.ok), message: payload.message };
   }
   const raw = window.OpenChatMobileBridge?.clearPendingSharedItems?.();
   return parseBridgeResult(raw);

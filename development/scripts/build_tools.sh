@@ -26,7 +26,13 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 VENV="${OPENCHAT_BUILD_TOOLS_VENV:-$REPO_ROOT/.venv}"
-CLI="$VENV/bin/openchat-integrations"
+# A Windows venv uses Scripts/ instead of bin/.
+if [ -d "$VENV/Scripts" ] && [ ! -d "$VENV/bin" ]; then
+  VENV_BIN="$VENV/Scripts"
+else
+  VENV_BIN="$VENV/bin"
+fi
+CLI="$VENV_BIN/openchat-integrations"
 
 # A `.venv` created on the host is bind-mounted into build/sandbox containers,
 # where its absolute interpreter path no longer exists. Detect a runnable CLI
@@ -71,13 +77,19 @@ if ! "$PY" -m venv "$VENV" >&2; then
   fi
 fi
 
-PIP="$VENV/bin/pip"
+if [ -d "$VENV/Scripts" ]; then
+  VENV_BIN="$VENV/Scripts"
+else
+  VENV_BIN="$VENV/bin"
+fi
+CLI="$VENV_BIN/openchat-integrations"
+PIP="$VENV_BIN/pip"
 if [ ! -x "$PIP" ]; then
-  if "$VENV/bin/python" -m ensurepip --upgrade --default-pip >/dev/null 2>&1; then
+  if "$VENV_BIN/python" -m ensurepip --upgrade --default-pip >/dev/null 2>&1; then
     :
   elif command -v curl >/dev/null 2>&1 &&
     curl -fsSL https://bootstrap.pypa.io/get-pip.py -o "$VENV/get-pip.py" >/dev/null 2>&1 &&
-    "$VENV/bin/python" "$VENV/get-pip.py" --quiet >/dev/null 2>&1; then
+    "$VENV_BIN/python" "$VENV/get-pip.py" --quiet >/dev/null 2>&1; then
     rm -f "$VENV/get-pip.py"
   fi
 fi
@@ -85,7 +97,7 @@ if [ ! -x "$PIP" ]; then
   log "ERROR: venv at $VENV has no pip (ensurepip missing); install python3-venv in the runner image"
   exit 1
 fi
-"$PIP" install --quiet --upgrade pip
+"$VENV_BIN/python" -m pip install --quiet --upgrade pip
 
 # The git-based fallback below talks to git.msgmate.io. Install the credential
 # helper from development/scripts/git-credentials.sh so private repositories can
@@ -96,10 +108,10 @@ if [ -n "${FORGEJO_TOKEN:-}" ] && [ -x "$REPO_ROOT/development/scripts/git-crede
 fi
 
 if [ -d "$REPO_ROOT/development/build-tools/openchat_integrations" ]; then
-  "$PIP" install --quiet "$REPO_ROOT/development/build-tools"
+  "$VENV_BIN/python" -m pip install --quiet "$REPO_ROOT/development/build-tools"
 else
   log "pinned build-tools payload missing; falling back to upstream (needs FORGEJO_TOKEN for the private repo)"
-  "$PIP" install --quiet "git+https://git.msgmate.io/open-chat/open-chat-go-build-tools.git"
+  "$VENV_BIN/python" -m pip install --quiet "git+https://git.msgmate.io/open-chat/open-chat-go-build-tools.git"
 fi
 
 if ! runnable "$CLI"; then

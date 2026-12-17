@@ -23,7 +23,6 @@ import {
   type MobileServerAuthProbeState,
   type MobileServerConfig,
   probeActiveMobileServerAuthenticated,
-  readMobileAppConfig,
   recordMobileServerAuthProbe,
   resolveMobileServerAuthenticated,
   readMobileServerOpencodeConfig,
@@ -34,6 +33,7 @@ import {
   selectMobileServerOpencodeConfig,
   setActiveMobileServer,
   updateMobileServer,
+  loadNativeAppConfig,
 } from "@open-chat-go/ui";
 
 type Props = {
@@ -99,8 +99,8 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
     activeServerIdRef.current = activeServerId;
   }, [activeServerId]);
 
-  const refresh = useCallback(() => {
-    const config = readMobileAppConfig();
+  const refresh = useCallback(async () => {
+    const config = await loadNativeAppConfig();
     setServers(config.servers);
     setActiveServerId(config.activeServerId);
   }, []);
@@ -127,7 +127,7 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
   }, []);
 
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh]);
 
   useEffect(() => {
@@ -146,7 +146,7 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
     }
 
     const refreshFromNative = () => {
-      refresh();
+      void refresh();
       setIsSelectingConfig(false);
       probeActiveAuth(activeServerIdRef.current);
     };
@@ -202,29 +202,30 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
     setEditorTab("general");
     setResetConfirmOpen(false);
     setResetFinalConfirmOpen(false);
-    const result = readMobileServerLogs(server.id, 400);
-    if (result.ok) {
-      setLogs(result.logs || "(no logs yet)");
-    } else {
-      setLogs(result.message || "Failed to load logs");
-    }
+    void readMobileServerLogs(server.id, 400).then((result) => {
+      if (result.ok) {
+        setLogs(result.logs || "(no logs yet)");
+      } else {
+        setLogs(result.message || "Failed to load logs");
+      }
+    });
     setEditorOpen(true);
   };
 
-  const selectServer = (serverId: string) => {
-    const result = setActiveMobileServer(serverId);
+  const selectServer = async (serverId: string) => {
+    const result = await setActiveMobileServer(serverId);
     if (!result.ok) {
       onStatus?.(result.message || "Failed to switch server");
       return;
     }
     onStatus?.("Server switched");
-    refresh();
+    await refresh();
   };
 
-  const saveServer = () => {
+  const saveServer = async () => {
     const runtimeEnv = rowsToRuntimeEnv(envRows);
     if (editingServer) {
-      const result = updateMobileServer(editingServer.id, {
+      const result = await updateMobileServer(editingServer.id, {
         label,
         url,
         routeApiWsToUpstream: routeProxy,
@@ -236,7 +237,7 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
       }
       onStatus?.("Server updated");
     } else {
-      const result = addMobileServer(url, label, routeProxy, runtimeEnv);
+      const result = await addMobileServer(url, label, routeProxy, runtimeEnv);
       if (!result.ok) {
         onStatus?.(result.message || "Failed to add server");
         return;
@@ -244,21 +245,21 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
       onStatus?.("Server added");
     }
     setEditorOpen(false);
-    refresh();
+    await refresh();
   };
 
-  const removeEditingServer = () => {
+  const removeEditingServer = async () => {
     if (!editingServer) {
       return;
     }
-    const result = removeMobileServer(editingServer.id);
+    const result = await removeMobileServer(editingServer.id);
     if (!result.ok) {
       onStatus?.(result.message || "Failed to remove server");
       return;
     }
     onStatus?.("Server removed");
     setEditorOpen(false);
-    refresh();
+    await refresh();
   };
 
   const requestResetServerData = () => {
@@ -268,11 +269,11 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
     setResetConfirmOpen(true);
   };
 
-  const confirmResetServerData = () => {
+  const confirmResetServerData = async () => {
     if (!editingServer) {
       return;
     }
-    const result = resetMobileServerData(editingServer.id);
+    const result = await resetMobileServerData(editingServer.id);
     if (!result.ok) {
       onStatus?.(result.message || "Failed to reset server data");
       return;
@@ -281,26 +282,26 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
     setResetConfirmOpen(false);
     setResetFinalConfirmOpen(false);
     setEditorOpen(false);
-    refresh();
+    await refresh();
   };
 
-  const backupEditingServerData = () => {
+  const backupEditingServerData = async () => {
     if (!editingServer) {
       return;
     }
-    const result = backupMobileServerData(editingServer.id);
+    const result = await backupMobileServerData(editingServer.id);
     if (!result.ok) {
       onStatus?.(result.message || "Failed to back up server data");
       return;
     }
-    onStatus?.(result.message || "Backup ready in share sheet");
+    onStatus?.(result.message || "Backup ready");
   };
 
-  const viewEditingServerConfig = () => {
+  const viewEditingServerConfig = async () => {
     if (!editingServer) {
       return;
     }
-    const result = readMobileServerOpencodeConfig(editingServer.id);
+    const result = await readMobileServerOpencodeConfig(editingServer.id);
     if (!result.ok) {
       onStatus?.(result.message || "Failed to load config file");
       return;
@@ -311,17 +312,17 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
     setConfigPreviewOpen(true);
   };
 
-  const restartEditingServer = () => {
+  const restartEditingServer = async () => {
     if (!editingServer) {
       return;
     }
-    const result = restartMobileServer(editingServer.id);
+    const result = await restartMobileServer(editingServer.id);
     if (!result.ok) {
       onStatus?.(result.message || "Failed to restart server");
       return;
     }
     onStatus?.(result.message || "Server restarted");
-    refresh();
+    await refresh();
   };
 
   if (servers.length === 0) {
@@ -597,8 +598,8 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
                               size="sm"
                               className="h-8 rounded-full px-3 text-xs"
                               disabled={isSelectingConfig}
-                              onClick={() => {
-                                const result = selectMobileServerOpencodeConfig(editingServer.id);
+                              onClick={async () => {
+                                const result = await selectMobileServerOpencodeConfig(editingServer.id);
                                 if (!result.ok) {
                                   onStatus?.(result.message || "Failed to open config picker");
                                   return;
@@ -626,14 +627,14 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
                                 variant="outline"
                                 size="sm"
                                 className="h-8 rounded-full px-3 text-xs"
-                                onClick={() => {
-                                  const result = clearMobileServerOpencodeConfig(editingServer.id);
+                                onClick={async () => {
+                                  const result = await clearMobileServerOpencodeConfig(editingServer.id);
                                   if (!result.ok) {
                                     onStatus?.(result.message || "Failed to clear config file");
                                     return;
                                   }
                                   onStatus?.(result.message || "Config file removed");
-                                  refresh();
+                                  await refresh();
                                 }}
                               >
                                 Remove file
@@ -657,8 +658,8 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
                       variant="outline"
                       size="sm"
                       className="h-8 rounded-full px-3 text-xs"
-                      onClick={() => {
-                        const result = readMobileServerLogs(editingServer.id, 400);
+                      onClick={async () => {
+                        const result = await readMobileServerLogs(editingServer.id, 400);
                         if (!result.ok) {
                           onStatus?.(result.message || "Failed to load server logs");
                           return;

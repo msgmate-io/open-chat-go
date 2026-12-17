@@ -11,13 +11,17 @@ else
 fi
 
 INTEGRATION_PROFILE="${INTEGRATION_PROFILE:-}"
+INTEGRATION_FROZEN=""
+if [ "${OPENCHAT_INTEGRATIONS_FROZEN:-0}" = "1" ]; then
+  INTEGRATION_FROZEN="--frozen"
+fi
 
 # Materialize the integration checkouts and link their frontend pages into the
 # aggregator before building. Integration pages live in the (possibly private)
 # integration repositories and are symlinked in only when the integration is
 # present, so per-integration React code stays private.
 echo "Linking integration frontend pages..."
-"$BUILD_TOOLS" sync ${INTEGRATION_PROFILE:+--profile "$INTEGRATION_PROFILE"}
+"$BUILD_TOOLS" sync ${INTEGRATION_FROZEN} ${INTEGRATION_PROFILE:+--profile "$INTEGRATION_PROFILE"}
 "$BUILD_TOOLS" frontend ${INTEGRATION_PROFILE:+--profile "$INTEGRATION_PROFILE"}
 
 echo "Building frontend statically..."
