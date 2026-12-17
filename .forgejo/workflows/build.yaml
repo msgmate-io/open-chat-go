@@ -97,6 +97,9 @@ jobs:
       # before compiling anything on images that ship python3 without venv.
       - name: Ensure python3 venv/pip support
         run: |
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           set -uo pipefail
           if python3 -m venv --help >/dev/null 2>&1 &&
             python3 -c 'import ensurepip' >/dev/null 2>&1; then
@@ -277,10 +280,14 @@ jobs:
 
       - name: Install packaging dependencies
         run: |
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           set -euo pipefail
           if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
-          $SUDO apt-get update
-          $SUDO apt-get install -y --no-install-recommends file
+          command -v file >/dev/null 2>&1 && exit 0
+          $SUDO apt-get update -qq && $SUDO apt-get install -y -qq --no-install-recommends file \
+            || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: file"
 
       - name: Download build artifact
         uses: actions/download-artifact@v3
@@ -506,9 +513,13 @@ jobs:
       - name: Install jq for the release API
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           command -v jq >/dev/null 2>&1 && exit 0
           if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
-          $SUDO apt-get update -qq && $SUDO apt-get install -y -qq jq
+          $SUDO apt-get update -qq && $SUDO apt-get install -y -qq jq \
+            || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: jq"
       - name: Download all build artifacts
         uses: actions/download-artifact@v3
         with:

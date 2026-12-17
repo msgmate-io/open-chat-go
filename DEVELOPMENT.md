@@ -745,6 +745,35 @@ markdown produced by the two commands above. `development/scripts/tests/test_lan
 pins the behavior hermetically (no token, no network, no sandbox) and runs in
 `integration-module-ci`.
 
+### Deterministic record plan (record-run matrix)
+
+`development/scripts/landing_record_plan.py` turns a landing scenario suite plus
+a tag/scenario filter into the exact recording matrix a record run must produce,
+so a re-run cannot invent new paths or ordering:
+
+```bash
+# whole landing profile: both themes + side-by-side assets, one record run
+python3 development/scripts/landing_record_plan.py plan \
+    --suite landing/suite.yaml --profile landing \
+    --out build/record-plan.json --matrix-out build/record-matrix.json
+
+# narrow a record run to a tag or a single scenario (both themes still emitted)
+python3 development/scripts/landing_record_plan.py plan \
+    --suite landing/suite.yaml --tags forgejo --out build/record-plan.json
+python3 development/scripts/landing_record_plan.py plan \
+    --suite landing/suite.yaml --scenario multi-app-training --out build/record-plan.json
+```
+
+Plan guarantees: scenario order, theme order (`dark`, `light`), clip paths
+(`<profile>/<scenario>/<theme>.mp4`) and side-by-side paths
+(`<profile>/<scenario>/<theme>.sbs.mp4`) are derived from the plan only, never
+from input or filesystem ordering. The `--matrix-out` document is the CI matrix
+the recorder shards on (`scenario`, `theme`, `clip`, `side_by_side`), so an
+unchanged scenario reproduces the same clip path and sha256 and the publish step
+reports it as `unchanged` instead of churning the grid. The recorder pairs it
+with the diff/consistency commands above; an empty filter exits non-zero unless
+`--allow-empty` is passed, so a typo cannot silently publish zero clips.
+
 ## Confirmable confirmation stalls (ci#1172 / ci#1177 / ci#1178)
 
 Symptom: a long coder test (or an interactive chat) is left `state=active` with
@@ -985,6 +1014,61 @@ the implementation model) and re-apply the config, or revert the delta commit in
 `msgmate-io/open-chat-go-ci` and redeploy. The plan lane then falls back to the
 shared default model; no code change or migration is involved, so rollback is a
 single config apply.
+
+## Plan lane budget, fast lane and escalation (ci#1665)
+
+The plan lane is not a second implementation lane: it is a bounded
+read/analyse/summarise turn whose only deliverable is one plan comment on the
+ticket. `backend/planlane` holds that contract as plain, unit-tested data
+(`DefaultPlanBudget`, `PlanPromptGuidance`, `FastLaneSettings`, `Evaluate`,
+`MetricsFor`); the dispatcher, the coder runtime and reporting consume it
+instead of each re-deriving the rules.
+
+**Budget.** A planning interaction runs with a much smaller allowance than an
+implementation interaction:
+
+| knob | plan lane | implementation lane |
+| --- | --- | --- |
+| `tool_call_max_total` | `100` | per-chat default (`500`) |
+| `tool_call_max_failed` | `10` | per-chat default |
+| wall clock | `900s` | unbounded per turn |
+
+Plan mode already rejects mutating calls, so every rejected `coder_bash` is a
+*paid* no-op: the failed-call allowance is what stops a plan turn from looping
+on `This chat is in plan mode` 400s.
+
+**Prompt guidance.** `planlane.PlanPromptGuidance` is appended to the plan bot
+instructions and states the contract in four rules: explore read-only, batch the
+reads and stop early, post exactly one plan comment (what changes / which files /
+the verification command / risks) and stop, and say in one line when the ticket
+is small enough to implement directly.
+
+**Fast lane.** A ticket skips the plan lane when any of `direct_implement_labels`
+(`direct-implement`, `ready-for-implement`, `ready-for-agent`, `lane:implement`,
+`plan-skip`, matching `direct_implement_labels` of the code-factory settings and
+the CI planner) is present, or when the ticket carries a diff hint at or below
+`2` files / `40` lines. Those tickets are dispatched straight to the implementer,
+which removes one workspace setup and one tool-context load per ticket.
+
+**Escalation.** When a plan interaction has not posted a plan, the loop
+escalates the ticket to the implement lane (or flags it for a human) instead of
+planning again as soon as one of these holds: `tool_call_max_failed` reached
+(`failed_tool_budget_exhausted`), `tool_call_max_total` reached
+(`tool_budget_exhausted`), `escalate_after_calls` (`60`) reached without a plan,
+or the wall-clock budget spent. A posted plan always wins, so a long but
+productive planning turn is never penalised.
+
+**Metrics.** Each plan interaction records lane, model, tool calls, failed tool
+calls, duration, whether planning was skipped (and why) and whether it was
+escalated (and why) — `planlane.Metrics`. The acceptance signal for this ticket
+is the plan-lane `tool_calls` and `duration_seconds` medians dropping against
+the implementation lane while the PR quality gate stays green, not a lower
+absolute count of plan comments.
+
+**Deployment.** The numbers above are applied as a config delta in
+`msgmate-io/open-chat-go-ci` (`config-deltas/plan-bot-fast-model.yaml`) together
+with the plan-only model routing described in the previous section, so the budget
+and the model move together and roll back together.
 
 ## .AppImage packaging (ci#1621)
 

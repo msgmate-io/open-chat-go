@@ -27,14 +27,14 @@ integration, and how to add a custom one:
 
 ### Releases
 
-All builds are published on the Forgejo releases page:
+All builds are published on the Forgejo releases page
 [`git.msgmate.io/open-chat/open-chat-go/releases`](https://git.msgmate.io/open-chat/open-chat-go/releases).
-Download the current production binaries from that page (the GitHub mirror is
-read-only and is not a download source).
+That page is the single canonical download source: the GitHub mirror is
+read-only and hosts neither artifacts nor a separate download matrix.
 
-- PR branches: `open-chat-pr-alpha-release-<version-number>-<commit>`
-- Staging `main` are tagged as `open-chat-staging-<version-number>` ( `open-chat-pre-release:latest` )
-- Production `production` are released as `open-chat-<version-number>` ( `open-chat:latest` )
+- PR branches are tagged `open-chat-pr-alpha-release-<version-number>-<commit>`
+- Staging (`main`) is tagged `open-chat-staging-<version-number>` and published as `open-chat-pre-release:latest`
+- Production (`production`) is released as `open-chat-<version-number>` and published as `open-chat:latest`
 
 ### License
 
