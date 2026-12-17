@@ -62,12 +62,20 @@ jobs:
           if ! command -v nix >/dev/null 2>&1; then
             [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
             getent hosts nixos.org >/dev/null 2>&1 || getent hosts github.com >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve nixos.org or github.com)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
-            if command -v sudo >/dev/null 2>&1; then
+            # The runner container has no sudo, so create /nix directly when we are
+            # already root, and only fall back to sudo on a non-root runner.
+            if [ "$(id -u)" -eq 0 ]; then
+              mkdir -p /nix
+              chown "$(id -u):$(id -g)" /nix
+            elif command -v sudo >/dev/null 2>&1; then
               sudo mkdir -p /nix
               sudo chown "$(id -u):$(id -g)" /nix
+            else
+              echo "BOOTSTRAP PRECHECK FAILED: not root and no sudo available, cannot create /nix"
+              exit 1
             fi
             curl -fsSL https://nixos.org/nix/install -o /tmp/nix-install.sh
-            sh /tmp/nix-install.sh --no-daemon
+            NIX_INSTALL_DIR=/nix NIX_BECOME= sh /tmp/nix-install.sh --no-daemon
             for p in "$HOME/.nix-profile/bin" /nix/var/nix/profiles/default/bin; do
               if [ -x "$p/nix" ]; then
                 echo "$p" >> "$GITHUB_PATH"
