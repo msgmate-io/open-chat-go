@@ -75,7 +75,9 @@ jobs:
               exit 1
             fi
             curl -fsSL https://nixos.org/nix/install -o /tmp/nix-install.sh
-            NIX_INSTALL_DIR=/nix NIX_BECOME= sh /tmp/nix-install.sh --no-daemon
+            # /nix now exists and is writable, so the installer never needs a
+            # privilege-escalation prefix for creating it.
+            NIX_BECOME= sh /tmp/nix-install.sh --no-daemon
             for p in "$HOME/.nix-profile/bin" /nix/var/nix/profiles/default/bin; do
               if [ -x "$p/nix" ]; then
                 echo "$p" >> "$GITHUB_PATH"
