@@ -26,7 +26,13 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 VENV="${OPENCHAT_BUILD_TOOLS_VENV:-$REPO_ROOT/.venv}"
-CLI="$VENV/bin/openchat-integrations"
+# A Windows venv uses Scripts/ instead of bin/.
+if [ -d "$VENV/Scripts" ] && [ ! -d "$VENV/bin" ]; then
+  VENV_BIN="$VENV/Scripts"
+else
+  VENV_BIN="$VENV/bin"
+fi
+CLI="$VENV_BIN/openchat-integrations"
 
 # A `.venv` created on the host is bind-mounted into build/sandbox containers,
 # where its absolute interpreter path no longer exists. Detect a runnable CLI
@@ -71,13 +77,18 @@ if ! "$PY" -m venv "$VENV" >&2; then
   fi
 fi
 
-PIP="$VENV/bin/pip"
+if [ -d "$VENV/Scripts" ]; then
+  VENV_BIN="$VENV/Scripts"
+else
+  VENV_BIN="$VENV/bin"
+fi
+PIP="$VENV_BIN/pip"
 if [ ! -x "$PIP" ]; then
-  if "$VENV/bin/python" -m ensurepip --upgrade --default-pip >/dev/null 2>&1; then
+  if "$VENV_BIN/python" -m ensurepip --upgrade --default-pip >/dev/null 2>&1; then
     :
   elif command -v curl >/dev/null 2>&1 &&
     curl -fsSL https://bootstrap.pypa.io/get-pip.py -o "$VENV/get-pip.py" >/dev/null 2>&1 &&
-    "$VENV/bin/python" "$VENV/get-pip.py" --quiet >/dev/null 2>&1; then
+    "$VENV_BIN/python" "$VENV/get-pip.py" --quiet >/dev/null 2>&1; then
     rm -f "$VENV/get-pip.py"
   fi
 fi
