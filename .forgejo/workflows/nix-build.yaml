@@ -41,7 +41,15 @@ jobs:
         # instead (the self-hosted runners already ship a warm store, so this is
         # normally a no-op) and write the same nix.conf the action used to write.
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # msgmate-io/open-chat-go-ci#1702: `secrets.GITHUB_TOKEN` on Forgejo is
+          # a *Forgejo* token, not a GitHub PAT. Writing it to
+          # `access-tokens = github.com=...` made nix authenticate to github.com
+          # with bad credentials, so fetching the nixpkgs flake input failed with
+          # HTTP 401 "Bad credentials". Only configure GitHub auth when a
+          # dedicated GitHub PAT is provided and actually looks like one
+          # (`ghp_`, `gho_`, `github_pat_`); otherwise leave github.com out of
+          # access-tokens entirely so the input is fetched anonymously.
+          NIX_GITHUB_TOKEN: ${{ secrets.NIX_GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.config/nix"
@@ -49,9 +57,11 @@ jobs:
           experimental-features = nix-command flakes
           build-users-group =
           NIXCONF
-          if [ -n "${GITHUB_TOKEN:-}" ]; then
-            echo "access-tokens = github.com=${GITHUB_TOKEN}" >> "$HOME/.config/nix/nix.conf"
-          fi
+          case "${NIX_GITHUB_TOKEN:-}" in
+            ghp_*|gho_*|github_pat_*)
+              echo "access-tokens = github.com=${NIX_GITHUB_TOKEN}" >> "$HOME/.config/nix/nix.conf"
+              ;;
+          esac
           # This is a single-user install into a root container: there is no
           # `nixbld` group, so an inherited build-users-group makes even the
           # installer's own `nix-env` calls fail. Clear it for this step.

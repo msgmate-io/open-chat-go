@@ -2,7 +2,12 @@
   description = "Nix flake for open-chat: self-hosted chat server with embedded AI bots, tools and integrations";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # msgmate-io/open-chat-go-ci#1695: do NOT use `github:NixOS/nixpkgs/...`.
+    # The `github:` scheme resolves the rev through
+    # `https://api.github.com/repos/NixOS/nixpkgs/tarball/<rev>`, which needs
+    # auth on this instance and 401s. A plain archive URL is fetched by Nix's
+    # tarball fetcher from github.com/codeload without any GitHub credential.
+    nixpkgs.url = "https://github.com/NixOS/nixpkgs/archive/20b1ddd1aa5ace70c9468305030aa4f9ef79671b.tar.gz";
   };
 
   outputs =
