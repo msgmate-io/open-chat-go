@@ -34,11 +34,48 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v27
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        # msgmate-io/open-chat-go-ci#1695: `cachix/install-nix-action@v27` cannot be
+        # fetched from github.com on this Forgejo instance, so the job died ~2s in
+        # before running a single step. Install Nix from the official installer
+        # instead (the self-hosted runners already ship a warm store, so this is
+        # normally a no-op) and write the same nix.conf the action used to write.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/nix"
+          cat > "$HOME/.config/nix/nix.conf" <<'NIXCONF'
+          experimental-features = nix-command flakes
+          NIXCONF
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            echo "access-tokens = github.com=${GITHUB_TOKEN}" >> "$HOME/.config/nix/nix.conf"
+          fi
+          if ! command -v nix >/dev/null 2>&1; then
+            for p in "$HOME/.nix-profile/bin" /nix/var/nix/profiles/default/bin; do
+              if [ -x "$p/nix" ]; then
+                export PATH="$p:$PATH"
+                echo "$p" >> "$GITHUB_PATH"
+              fi
+            done
+          fi
+          if ! command -v nix >/dev/null 2>&1; then
+            [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+            getent hosts nixos.org >/dev/null 2>&1 || getent hosts github.com >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve nixos.org or github.com)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+            if command -v sudo >/dev/null 2>&1; then
+              sudo mkdir -p /nix
+              sudo chown "$(id -u):$(id -g)" /nix
+            fi
+            curl -fsSL https://nixos.org/nix/install -o /tmp/nix-install.sh
+            sh /tmp/nix-install.sh --no-daemon
+            for p in "$HOME/.nix-profile/bin" /nix/var/nix/profiles/default/bin; do
+              if [ -x "$p/nix" ]; then
+                echo "$p" >> "$GITHUB_PATH"
+                export PATH="$p:$PATH"
+              fi
+            done
+          fi
+          nix --version
 
       # Builds are not pushed to an external binary cache. The self-hosted
       # runners keep the Nix store warm between runs.
