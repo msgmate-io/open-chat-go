@@ -2284,10 +2284,13 @@ func processParsedToolCall(
 	// the sandbox (node capacity), which is reported to the model with its own
 	// guidance and starts the process-wide provisioning cooldown.
 	toolSandboxCapacity := false
-	requiresConfirmation, resolvedResult := tool.ResolveConfirmation(toolInput)
+	// ci#1688: resolve the confirmation state through the shared contract so
+	// core tools and integration-provided tools are handled uniformly.
+	confirmation, resolvedResult := ResolveToolConfirmation(tool, toolInput)
+	requiresConfirmation := confirmation.BlocksExecution()
 	switch {
 	case requiresConfirmation:
-		continueAfterExecute := tool.GetStopOnFirstConfirmableToolCall()
+		continueAfterExecute := confirmation.ContinueAfterExecute
 		toolResult = buildConfirmationSuggestion(tool.GetToolName(), toolInput, continueAfterExecute)
 		status = ToolCallStatusPendingConfirmation
 

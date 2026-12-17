@@ -428,3 +428,19 @@ func (t *BaseTool) GetRequiredParams() []string {
 func (t *BaseTool) SetInitData(data interface{}) {
 	t.ToolInit = data
 }
+
+// ci#1688: ResolveToolConfirmation evaluates a tool call's confirmation state
+// through the shared ConfirmationContract, so core-owned tools and
+// integration-provided tools (toolinterface.Definition) are treated uniformly by
+// the chat loop: one outcome per call, no separate confirmation message, and no
+// interruption surfaced to the agent transcript.
+func ResolveToolConfirmation(tool Tool, toolInput interface{}) (tooldefs.ConfirmationContract, string) {
+	requiresConfirmation, resolvedResult := tool.ResolveConfirmation(toolInput)
+	contract := tooldefs.NewConfirmationContract(
+		requiresConfirmation,
+		resolvedResult != "",
+		"",
+		tool.GetStopOnFirstConfirmableToolCall(),
+	)
+	return contract, resolvedResult
+}
