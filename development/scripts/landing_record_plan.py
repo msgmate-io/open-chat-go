@@ -122,6 +122,10 @@ def build_plan(
     exclude_tags: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Build the deterministic record plan document."""
+    if profile not in PROFILES:
+        raise ValueError(
+            f"unknown profile: {profile} (known: {', '.join(sorted(PROFILES))})"
+        )
     requested = tuple(themes) or THEMES
     unknown = [theme for theme in requested if theme not in THEMES]
     if unknown:

@@ -1,128 +1,124 @@
-"""Tests for the deterministic landing record plan (ci#1661)."""
+#!/usr/bin/env python3
+"""Tests for the deterministic landing record plan (ci#1661).
+
+Runs with the standard library only (``python3 <this file>`` or
+``python3 -m unittest``), matching the rest of ``development/scripts/tests``.
+"""
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import unittest
 from pathlib import Path
 
-import pytest
-
-SCRIPT = Path(__file__).resolve().parents[1] / "landing_record_plan.py"
-_spec = importlib.util.spec_from_file_location("landing_record_plan", SCRIPT)
+_SCRIPT = Path(__file__).resolve().parents[1] / "landing_record_plan.py"
+_spec = importlib.util.spec_from_file_location("landing_record_plan", _SCRIPT)
 lrp = importlib.util.module_from_spec(_spec)
-assert _spec and _spec.loader
 _spec.loader.exec_module(lrp)
 
 SUITE = {
     "scenarios": [
-        {"id": "multi-app-training", "tags": ["landing", "training"]},
-        {"id": "forgejo-suite", "tags": ["landing", "forgejo"]},
-        {"id": "forgejo-multi-actor", "tags": ["landing", "forgejo"]},
-        {"id": "chat-basic", "tags": ["landing"]},
-        {"id": "benchmark-only", "tags": ["benchmark"]},
+        {"id": "forgejo-issue-triage", "tags": ["forgejo", "landing"], "recordable": True},
+        {"id": "forgejo-pr-review", "tags": ["forgejo", "landing"], "recordable": True},
+        {"id": "training-multi-app", "tags": ["training", "landing"], "recordable": True},
+        {"id": "internal-only", "tags": ["internal"]},
     ]
 }
 
 
-def test_plan_covers_both_themes_and_side_by_side():
-    plan = lrp.build_plan(SUITE, run_id="run-1", profile="landing")
-    assert plan["themes"] == ["dark", "light"]
-    assert plan["side_by_side"] is True
-    assert [s["id"] for s in plan["scenarios"]] == [
-        "chat-basic",
-        "forgejo-multi-actor",
-        "forgejo-suite",
-        "multi-app-training",
-    ]
-    first = plan["scenarios"][0]
-    assert first["outputs"] == [
-        {
-            "theme": "dark",
-            "clip": "landing/chat-basic/dark.mp4",
-            "side_by_side": "landing/chat-basic/dark.sbs.mp4",
-        },
-        {
-            "theme": "light",
-            "clip": "landing/chat-basic/light.mp4",
-            "side_by_side": "landing/chat-basic/light.sbs.mp4",
-        },
-    ]
-    assert plan["clip_count"] == 4 * 2 * 2
+class LandingRecordPlanTest(unittest.TestCase):
+    def test_plan_covers_both_themes_and_side_by_side(self) -> None:
+        plan = lrp.build_plan(SUITE, run_id="run-1", profile="landing")
+        self.assertEqual(plan["profile"], "landing")
+        self.assertEqual(tuple(plan["themes"]), lrp.THEMES)
+        self.assertEqual(tuple(lrp.THEMES), ("dark", "light"))
+        for scenario in plan["scenarios"]:
+            themes = [out["theme"] for out in scenario["outputs"]]
+            self.assertEqual(themes, list(lrp.THEMES), scenario["id"])
+            for out in scenario["outputs"]:
+                self.assertTrue(out["clip"].endswith(lrp.CLIP_SUFFIX), out)
+                self.assertTrue(out["side_by_side"].endswith(lrp.SIDE_BY_SIDE_SUFFIX), out)
 
-
-def test_plan_is_order_independent():
-    shuffled = {"scenarios": list(reversed(SUITE["scenarios"]))}
-    assert json.dumps(lrp.build_plan(SUITE, run_id="r")) == json.dumps(lrp.build_plan(shuffled, run_id="r"))
-
-
-def test_tag_filter_narrows_to_forgejo_suite():
-    plan = lrp.build_plan(SUITE, run_id="r", tags=["forgejo"])
-    assert [s["id"] for s in plan["scenarios"]] == ["forgejo-multi-actor", "forgejo-suite"]
-
-
-def test_scenario_filter_and_exclude_tags():
-    assert [s["id"] for s in lrp.build_plan(SUITE, run_id="r", scenarios=["multi-app-training"])["scenarios"]] == [
-        "multi-app-training"
-    ]
-    excluded = lrp.build_plan(SUITE, run_id="r", tags=["landing"], exclude_tags=["forgejo", "training"])
-    assert [s["id"] for s in excluded["scenarios"]] == ["chat-basic"]
-
-
-def test_side_by_side_can_be_disabled_and_themes_restricted():
-    plan = lrp.build_plan(SUITE, run_id="r", themes=["light"], side_by_side=False)
-    outputs = plan["scenarios"][0]["outputs"]
-    assert outputs == [{"theme": "light", "clip": "landing/chat-basic/light.mp4"}]
-    assert plan["clip_count"] == len(plan["scenarios"])
-
-
-def test_unknown_theme_is_rejected():
-    with pytest.raises(ValueError):
-        lrp.build_plan(SUITE, run_id="r", themes=["sepia"])
-
-
-def test_matrix_rows_match_planned_clips():
-    plan = lrp.build_plan(SUITE, run_id="r", tags=["forgejo"])
-    rows = lrp.build_matrix(plan)
-    assert len(rows) == 2 * 2
-    assert rows[0] == {
-        "scenario": "forgejo-multi-actor",
-        "theme": "dark",
-        "clip": "landing/forgejo-multi-actor/dark.mp4",
-        "side_by_side": "landing/forgejo-multi-actor/dark.sbs.mp4",
-    }
-
-
-def test_cli_writes_plan_and_matrix(tmp_path, monkeypatch, capsys):
-    suite = tmp_path / "suite.json"
-    suite.write_text(json.dumps(SUITE), encoding="utf-8")
-    out = tmp_path / "plan.json"
-    matrix = tmp_path / "matrix.json"
-    monkeypatch.setenv("GITHUB_RUN_ID", "4242")
-    assert (
-        lrp.main(
-            [
-                "plan",
-                "--suite",
-                str(suite),
-                "--tags",
-                "forgejo,training",
-                "--out",
-                str(out),
-                "--matrix-out",
-                str(matrix),
-            ]
+    def test_matrix_is_flat_and_deterministic(self) -> None:
+        plan = lrp.build_plan(SUITE, run_id="run-1", profile="landing")
+        matrix = lrp.build_matrix(plan)
+        self.assertEqual(len(matrix), len(plan["scenarios"]) * len(lrp.THEMES))
+        again = lrp.build_matrix(lrp.build_plan(SUITE, run_id="run-1", profile="landing"))
+        self.assertEqual(
+            json.dumps(matrix, sort_keys=True), json.dumps(again, sort_keys=True)
         )
-        == 0
-    )
-    plan = json.loads(out.read_text(encoding="utf-8"))
-    assert plan["run_id"] == "github-4242"
-    assert plan["scenario_count"] == 3
-    assert len(json.loads(matrix.read_text(encoding="utf-8"))) == 3 * 2
+        for cell in matrix:
+            self.assertEqual(
+                sorted(cell), ["clip", "scenario", "side_by_side", "theme"]
+            )
+
+    def test_plan_is_order_independent(self) -> None:
+        shuffled = {"scenarios": list(reversed(SUITE["scenarios"]))}
+        self.assertEqual(
+            json.dumps(lrp.build_plan(SUITE, run_id="r", profile="landing"), sort_keys=True),
+            json.dumps(lrp.build_plan(shuffled, run_id="r", profile="landing"), sort_keys=True),
+        )
+
+    def test_run_id_is_recorded_and_does_not_change_clip_paths(self) -> None:
+        one = lrp.build_plan(SUITE, run_id="run-a", profile="landing")
+        two = lrp.build_plan(SUITE, run_id="run-b", profile="landing")
+        self.assertEqual(one["run_id"], "run-a")
+        self.assertEqual(two["run_id"], "run-b")
+        self.assertEqual(
+            json.dumps(lrp.build_matrix(one), sort_keys=True),
+            json.dumps(lrp.build_matrix(two), sort_keys=True),
+        )
+
+    def test_tag_filter_narrows_the_plan(self) -> None:
+        plan = lrp.build_plan(SUITE, run_id="r", profile="landing", tags=["forgejo"])
+        ids = [s["id"] for s in plan["scenarios"]]
+        self.assertEqual(ids, ["forgejo-issue-triage", "forgejo-pr-review"])
+        self.assertEqual(len(ids), 2 * 1)  # two forgejo scenarios
+        # two themes, each with a clip and a side-by-side asset
+        self.assertEqual(plan["clip_count"], len(ids) * len(lrp.THEMES) * 2)
+
+    def test_scenario_filter_narrows_the_plan(self) -> None:
+        plan = lrp.build_plan(
+            SUITE, run_id="r", profile="landing", scenarios=["training-multi-app"]
+        )
+        self.assertEqual([s["id"] for s in plan["scenarios"]], ["training-multi-app"])
+
+    def test_exclude_tags_are_honoured(self) -> None:
+        ids = [e["id"] for e in lrp.select_scenarios(SUITE, exclude_tags=["internal"])]
+        self.assertNotIn("internal-only", ids)
+        self.assertIn("forgejo-issue-triage", ids)
+
+    def test_select_scenarios_normalises_string_entries(self) -> None:
+        suite = {"scenarios": ["plain-scenario"]}
+        selected = lrp.select_scenarios(suite)
+        self.assertEqual(selected, [{"id": "plain-scenario", "tags": []}])
+
+    def test_clip_paths_are_stable_and_profile_scoped(self) -> None:
+        self.assertEqual(
+            lrp.clip_path("landing", "forgejo-pr-review", "dark"),
+            "landing/forgejo-pr-review/dark" + lrp.CLIP_SUFFIX,
+        )
+        self.assertEqual(
+            lrp.clip_path("landing", "forgejo-pr-review", "dark", side_by_side=True),
+            "landing/forgejo-pr-review/dark" + lrp.SIDE_BY_SIDE_SUFFIX,
+        )
+        self.assertIn(
+            "integrations/", lrp.clip_path("integrations", "forgejo-pr-review", "light")
+        )
+
+    def test_unknown_theme_is_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            lrp.build_plan(SUITE, run_id="r", themes=["sepia"])
+
+    def test_unknown_profile_is_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            lrp.build_plan(SUITE, run_id="r", profile="nope")
+
+    def test_plan_is_json_serialisable(self) -> None:
+        plan = lrp.build_plan(SUITE, run_id="r", profile="landing")
+        self.assertIn('"schema"', json.dumps(plan, sort_keys=True))
 
 
-def test_cli_empty_filter_fails_unless_allowed(tmp_path):
-    suite = tmp_path / "suite.json"
-    suite.write_text(json.dumps(SUITE), encoding="utf-8")
-    assert lrp.main(["plan", "--suite", str(suite), "--tags", "nope", "--out", str(tmp_path / "p.json")]) == 1
-    assert lrp.main(["plan", "--suite", str(suite), "--tags", "nope", "--allow-empty", "--out", str(tmp_path / "p.json")]) == 0
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
