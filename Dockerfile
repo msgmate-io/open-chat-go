@@ -187,6 +187,11 @@ COPY --from=builder /backend/backend /backend
 COPY --from=builder /backend/little_world_default_bots /backend/little_world_default_bots
 
 FROM docker.io/library/alpine:${ALPINE_VERSION} AS prod-alpine
+# The runtime needs git: the config_version_control integration clones the
+# deployment's config repository at server start (ci#1696), and an operator may
+# point a deployment at an ssh remote. ca-certificates makes an https clone
+# verify the server instead of failing on an unknown CA.
+RUN apk add --no-cache git ca-certificates openssh-client && update-ca-certificates
 WORKDIR /backend
 COPY --from=builder /backend/backend /usr/local/bin/backend
 COPY --from=builder /backend/server/routes.json /backend/routes.json
