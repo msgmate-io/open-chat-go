@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
     LIVE_TEXT_LIMIT_CHARS,
+    LIVE_THOUGHT_COUNT_LIMIT,
     LIVE_THOUGHT_LIMIT_CHARS,
+    LIVE_TOOL_CALL_LIMIT,
     LIVE_TRUNCATION_MARKER,
     capLiveText,
     capLiveThought,
+    capLiveThoughtArray,
     capLiveThoughts,
+    capLiveToolCalls,
     splitSettledAndLive,
 } from "./partialLiveBuffer";
 
@@ -225,5 +229,44 @@ describe("streaming parse budget (ci#1279 acceptance)", () => {
         const text = "## Title\n\nBody with `code`.\n\n```ts\nconst a = 1;\n```\n\ntail";
         const { settled, live } = splitSettledAndLive(text);
         expect(settled + live).toBe(text);
+    });
+});
+
+describe("ci#1640: live buffer array caps", () => {
+    it("keeps every reasoning entry while the array is within budget", () => {
+        const thoughts = Array.from({ length: LIVE_THOUGHT_COUNT_LIMIT }, (_, i) => `step ${i}`);
+        expect(capLiveThoughtArray(thoughts)).toBe(thoughts);
+    });
+
+    it("keeps only the newest reasoning entries of a very long turn", () => {
+        const thoughts = Array.from({ length: 1000 }, (_, i) => `step ${i}`);
+        const capped = capLiveThoughtArray(thoughts);
+        expect(capped).toHaveLength(LIVE_THOUGHT_COUNT_LIMIT);
+        expect(capped[capped.length - 1]).toBe("step 999");
+        expect(capped[0]).toBe(`step ${1000 - LIVE_THOUGHT_COUNT_LIMIT}`);
+    });
+
+    it("keeps only the newest tool calls of a very long turn", () => {
+        const calls = Array.from({ length: 500 }, (_, i) => ({ name: `tool-${i}` }));
+        const capped = capLiveToolCalls(calls);
+        expect(capped).toHaveLength(LIVE_TOOL_CALL_LIMIT);
+        expect(capped[capped.length - 1]).toEqual({ name: "tool-499" });
+    });
+
+    it("bounds a runaway turn across both dimensions", () => {
+        // 300 reasoning entries x 32 KB each would be ~10 MB without the caps.
+        let thoughts: string[] = [];
+        let calls: Array<{ name: string }> = [];
+        for (let step = 0; step < 300; step += 1) {
+            thoughts = capLiveThoughtArray(
+                capLiveThoughts([...thoughts, "y".repeat(32 * 1024)]),
+            );
+            calls = capLiveToolCalls([...calls, { name: `tool-${step}` }]);
+        }
+        expect(thoughts).toHaveLength(LIVE_THOUGHT_COUNT_LIMIT);
+        expect(calls).toHaveLength(LIVE_TOOL_CALL_LIMIT);
+        const perThought = LIVE_THOUGHT_LIMIT_CHARS + LIVE_TRUNCATION_MARKER.length;
+        const bytes = thoughts.reduce((sum, thought) => sum + thought.length, 0);
+        expect(bytes).toBeLessThanOrEqual(LIVE_THOUGHT_COUNT_LIMIT * perThought);
     });
 });
