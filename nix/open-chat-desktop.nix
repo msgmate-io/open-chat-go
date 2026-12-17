@@ -74,6 +74,17 @@ stdenv.mkDerivation (finalAttrs: {
       --set-default WEBKIT_DISABLE_DMABUF_RENDERER 1 \
       --set-default WEBKIT_DISABLE_COMPOSITING_MODE 1
 
+    mkdir -p "$out/share/applications"
+    cat > "$out/share/applications/open-chat-desktop.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Open Chat
+Comment=Open-Chat Go desktop client
+Exec=open-chat-desktop
+Terminal=false
+Categories=Network;Chat;InstantMessaging;
+EOF
+
     runHook postInstall
   '';
 
