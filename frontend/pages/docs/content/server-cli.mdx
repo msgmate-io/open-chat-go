@@ -9,7 +9,27 @@ section: Self-hosting
 The server ships as a single `open-chat` binary that exposes the API runtime,
 a background worker, a one-shot interaction runner and an API client. This page
 documents every subcommand, its flags and how flags, environment variables and
-the `open-chat.json` configuration file interact.
+the `open-chat.yaml` / `open-chat.json` configuration document interact. See the
+[Open-Chat Configuration](/docs#open-chat-config) guide for the full document
+schema and [Configuration Examples](/docs#open-chat-config-examples) for
+complete, copyable deployments.
+
+export const toc = [
+  { href: "#command-overview", label: "Command overview" },
+  { href: "#configuration-precedence", label: "Configuration precedence" },
+  { href: "#open-chat-server", label: "open-chat server" },
+  { href: "#open-chat-worker", label: "open-chat worker" },
+  { href: "#open-chat-run", label: "open-chat run" },
+  { href: "#open-chat-client", label: "open-chat client" },
+  { href: "#open-chat-code", label: "open-chat code" },
+  { href: "#open-chat-tui", label: "open-chat tui" },
+  { href: "#linking-text-files-into-the-config", label: "Linking text files" },
+  { href: "#complete-deployment-document", label: "Complete deployment document" },
+];
+
+<DocsIndex items={toc} />
+
+---
 
 ## Command overview
 
@@ -30,21 +50,32 @@ binary you deployed.
 
 `open-chat` resolves configuration from three sources. Later sources win:
 
-1. `open-chat.json` (or the path/inline JSON passed to `--config`).
+1. `open-chat.yaml` / `open-chat.json` (or the path/inline document passed to
+   `--config`).
 2. Environment variables.
 3. Explicit CLI flags.
 
-The config file is read **before** flags are parsed, so its `env` and
+The config document is read **before** flags are parsed, so its `env` and
 `integrations` sections are written into the process environment. Existing
 environment variables are preserved unless `--config-override-env` is set.
 
+<ConfigExampleSelector />
+
+The same document can be written as `open-chat.yaml` or `open-chat.json`; the
+widget above switches between the two representations. The full field
+reference, defaults and validation rules live in
+[Open-Chat Configuration](/docs#open-chat-config), and the deployment
+walk-through that renders this file on a server is in
+[Self-Hosting](/docs#self-hosting).
+
 | Global flag | Environment variable | Purpose |
 | --- | --- | --- |
-| `--config` | `OPEN_CHAT_CONFIG` | Inline JSON config object or path to a config file. |
+| `--config` | `OPEN_CHAT_CONFIG` | Inline YAML/JSON document or path to a config file. |
 | `--config-override-env` | `OPEN_CHAT_CONFIG_OVERRIDE_ENV` | Allow config values to overwrite already-set env vars. |
 
-Without `--config` the binary looks for `.open-chat.json` followed by
-`open-chat.json` in the working directory.
+Without `--config`, the binary looks for `.open-chat.json`, `open-chat.json`,
+`.open-chat.yaml`, `open-chat.yaml`, `.open-chat.yml` and `open-chat.yml`, in
+that order, in the working directory.
 
 ## `open-chat server`
 
@@ -89,8 +120,8 @@ open-chat server \
 | `--extra-models-json` | `EXTRA_MODELS_JSON` | — | Extra default models as a JSON array or file path. |
 
 When `ROOT_CREDENTIALS` is not set, the server bootstraps the admin account
-from the `bootstrap.users` entry named `admin` in `open-chat.json` and fails if
-neither source is available.
+from the `bootstrap.users` entry named `admin` in `open-chat.yaml` /
+`open-chat.json` and fails if neither source is available.
 
 Each `bootstrap.users` entry also accepts `two_factor_secret` (base32 TOTP
 secret) and an optional `two_factor_recovery_codes` array. When present the
@@ -225,102 +256,59 @@ their own `open-chat client ...` subcommands.
 ## `open-chat code`
 
 Opens a coding chat for the current folder when a coder integration is part of
-the build. With `msgmate_coder` it registers a temporary reverse SSH endpoint
-through the SSH integration, binds a coding workspace to the folder, creates a
-chat with `msgmate-coder-bot` (override with `--bot`) and launches the TUI
-attached to that chat. With the public `community_coder` integration the alias
-launches the TUI directly (optionally with `--bot`). When both are compiled in,
-`msgmate_coder` takes precedence. See the coder integration readmes for the
-full flag list.
+the build. The public `community_coder` integration launches the TUI directly
+(optionally with `--bot`); a deployment may instead compile a private native
+coder integration that binds the folder as a workspace, creates a chat and
+attaches the TUI. The section is therefore feature-detected by the compiled
+profile — see the [public modules](/docs#public-modules) profile note and the
+integration's own documentation for flags and workspace behaviour.
 
-A second `open-chat code` in another shell is supported. The coder integration
-calls the core helper `EnsureLocalServer` (`backend/cmd/netutil.go`): when the
-configured host/port already answers `GET /api/version`, the listener belongs to
-an Open Chat server and the session **reuses** it instead of failing on the busy
-port; when the port is free the session binds it itself, and when another
-program holds it the boot still fails fast with `port … is already in use by
-another process`. Concurrent sessions also get their own TUI config directory,
-so they never share (or clobber) one `config.json`.
+A second `open-chat code` in another shell is supported. When the configured
+host/port already answers `GET /api/version`, the CLI reuses that server
+instead of failing on the busy port; when the port is free it binds it itself,
+and when another program holds it the boot still fails fast with
+`port … is already in use by another process`. Concurrent sessions also get
+their own TUI config directory, so they never share (or clobber) one
+`config.json`.
 
 ## `open-chat tui`
 
 Launches the terminal UI. All arguments after the command name are forwarded to
 the TUI, so its own flags (for example `--bot`, `--where` and `--version`) work
-through `open-chat tui`. The TUI is available when the private `tui` integration
-is part of the build; see its integration docs for usage and configuration.
+through `open-chat tui`. The TUI is available only when a TUI integration is
+part of the build; see the `tui` integration's own overview at
+`/integrations/tui` for usage, configuration and environment variables.
 
 ## Linking text files into the config
 
 Long config values — markdown prompts, kubeconfigs, SSH keys — do not have to be
 inlined. Set the value to a `$file.<path>` marker and the server reads that text
 file while loading the config, so the artifact can live as a real file next to
-`open-chat.json`:
+the config document:
 
-```json
-{
-  "env": {
-    "SYSTEM_PROMPT": "$file.prompts/system.md"
-  }
-}
-```
+<ConfigExample id="file-reference" />
 
-The same works in YAML configs. Paths are resolved relative to the directory of
-the config file (the working directory for an inline `--config` document), and
-the file must stay inside that directory: absolute paths and `../` escapes are
-rejected. The marker must be the entire value, and a missing, unreadable, binary
-or out-of-tree file fails the boot with a message naming it, so a broken link is
-never silently handed to the runtime. Substitution happens before the `env`
-section is written into the process environment, so the usual precedence rules
-are unchanged.
+The same works in YAML and JSON documents. Paths are resolved relative to the
+directory of the config file (the working directory for an inline `--config`
+document), and the file must stay inside that directory: absolute paths and
+`../` escapes are rejected. The marker must be the entire value, and a missing,
+unreadable, binary or out-of-tree file fails the boot with a message naming it,
+so a broken link is never silently handed to the runtime. Substitution happens
+before the `env` section is written into the process environment, so the usual
+precedence rules are unchanged.
 
-## `open-chat.json` example
+## Complete deployment document
 
-The config file can set environment overrides, integration secrets and
+The config document can set environment overrides, integration settings and
 bootstrap entities. Unknown keys are rejected, so only declared options are
-allowed.
+allowed. The same document is valid YAML or JSON; use the toggle to copy either
+representation.
 
-```json
-{
-  "env": {
-    "DEBUG": false,
-    "PORT": 1984,
-    "PUBLIC_BASE_URL": "https://chat.example.com"
-  },
-  "integrations": {
-    "<integration_name>": {
-      "<option>": "<value>"
-    }
-  },
-  "bootstrap": {
-    "users": [
-      { "username": "admin", "password": "change-me", "is_admin": true },
-      {
-        "username": "mfa-user",
-        "password": "change-me-too",
-        "email": "mfa-user@example.com",
-        "two_factor_secret": "JBSWY3DPEHPK3PXP",
-        "two_factor_recovery_codes": ["11111111", "22222222"]
-      }
-    ],
-    "bots": [
-      {
-        "primary_owner": "admin",
-        "bot": {
-          "username": "assistant",
-          "password": "change-me-too",
-          "name": "assistant"
-        },
-        "overwrite_if_exists": true,
-        "default_shared_config": {
-          "system_prompt": "You are a helpful assistant."
-        }
-      }
-    ]
-  }
-}
-```
+<ConfigExample id="server-cli-deployment" />
 
 Integration `env`/`integrations` keys map to the runtime environment variables
 declared by each integration; use the integration README for the exact names.
 See [Self-hosting](/docs#self-hosting) for deployment guidance and the
-environment variables read by model providers.
+environment variables read by model providers, and
+[Open-Chat Configuration](/docs#open-chat-config) for the document schema,
+anchors and validation rules.

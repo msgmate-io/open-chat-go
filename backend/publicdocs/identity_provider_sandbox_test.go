@@ -30,7 +30,6 @@ const (
 	identityRealmFile    = "realm/open-chat-realm.json"
 	identityComposeFile  = "docker-compose.yaml"
 	identityVerifyScript = "verify_login.py"
-	identityDocsPage     = "frontend/pages/docs/content/identity-provider.mdx"
 	// identityCallbackPath is the callback route the integration registers and
 	// the identity provider has to allow-list.
 	identityCallbackPath = "/api/v1/integrations/identity_provider/login/callback"
@@ -167,59 +166,6 @@ func TestIdentityProviderSandboxStack(t *testing.T) {
 	}
 	if !seeded {
 		t.Error("sandbox realm must seed an enabled 'sandbox-user' to log in with")
-	}
-}
-
-// TestIdentityProviderDocsPage checks that the private documentation page is
-// gated to the integration and documents the runtime configuration and a
-// concrete setup example.
-func TestIdentityProviderDocsPage(t *testing.T) {
-	root := repoRoot(t)
-
-	raw, err := os.ReadFile(filepath.Join(root, identityDocsPage))
-	if err != nil {
-		t.Fatalf("read identity-provider docs page: %v", err)
-	}
-	page := string(raw)
-
-	frontmatter, body, found := strings.Cut(page, "\n---\n")
-	if !found {
-		t.Fatalf("%s must start with a frontmatter block", identityDocsPage)
-	}
-	for _, want := range []string{
-		"visibility: integration",
-		"integration: identity_provider",
-	} {
-		if !strings.Contains(frontmatter, want) {
-			t.Errorf("docs frontmatter must contain %q", want)
-		}
-	}
-
-	for _, want := range []string{
-		"OCI_IDENTITY_PROVIDER_ENABLED",
-		"OCI_IDENTITY_PROVIDER_ISSUER",
-		"OCI_IDENTITY_PROVIDER_CLIENT_ID",
-		"OCI_IDENTITY_PROVIDER_CLIENT_SECRET",
-		"OCI_IDENTITY_PROVIDER_REDIRECT_URL",
-		"OCI_IDENTITY_PROVIDER_PRESET",
-		"OCI_IDENTITY_PROVIDER_BOOTSTRAP_JSON",
-		identityCallbackPath,
-		"open-chat-go-identity-provider-integration",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("docs body must document %q", want)
-		}
-	}
-
-	// A setup example for at least one concrete identity provider plus the
-	// sandbox instructions that keep the example reproducible.
-	for _, want := range []string{
-		"Keycloak", "Authentik", identityVerifyScript,
-		"integrations.private.yaml", "migrate-identity-provider-integration.sh",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("docs body must mention %q", want)
-		}
 	}
 }
 

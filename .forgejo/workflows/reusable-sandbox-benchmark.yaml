@@ -128,7 +128,7 @@ on:
 jobs:
   discover:
     name: Discover Sandbox Tests
-    runs-on: sandbox-host
+    runs-on: virt6
     # ci#1207: the caller only requests this suite for the explicit
     # `sandbox-test` label. A disabled call must not enumerate (and therefore
     # run) every public sandbox test on an ordinary `test`-labelled pr.
@@ -145,13 +145,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -253,7 +256,7 @@ jobs:
 
   backend-image:
     name: Resolve Backend Image
-    runs-on: sandbox-host
+    runs-on: virt6
     if: ${{ inputs.enabled }}
     outputs:
       image_url: ${{ steps.resolve.outputs.image_url }}
@@ -261,13 +264,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -307,7 +313,7 @@ jobs:
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile full-ci
 
-      - name: Login to GHCR
+      - name: Login to Forgejo package registry (git.msgmate.io)
         if: inputs.backend_image == ''
         run: |
           set -euo pipefail
@@ -344,7 +350,7 @@ jobs:
 
   sandbox-image-ensure:
     name: Ensure Sandbox Image
-    runs-on: sandbox-host
+    runs-on: virt6
     if: ${{ inputs.enabled }}
     outputs:
       image_url: ${{ steps.image.outputs.image_url }}
@@ -352,13 +358,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -417,7 +426,7 @@ jobs:
           echo "image_url=git.msgmate.io/${IMAGE_REPO}:sandbox-${HASH}" >> "$GITHUB_OUTPUT"
           echo "sandbox image content hash: ${HASH}"
 
-      - name: Login to GHCR
+      - name: Login to Forgejo package registry (git.msgmate.io)
         if: inputs.sandbox_image_url == ''
         run: |
           set -euo pipefail
@@ -475,7 +484,7 @@ jobs:
 
   run-tests:
     name: Sandbox Test ${{ matrix.test }}
-    runs-on: sandbox-host
+    runs-on: virt6
     # Hard cap for the whole matrix job. The LLM interaction is capped via
     # SANDBOX_INTERACTION_TIMEOUT; tests may override per-test via config.json
     # "interaction_timeout". The whole test (all attempts) is capped via
@@ -551,13 +560,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -596,7 +608,7 @@ jobs:
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
           "$BUILD_TOOLS" sync --frozen --profile full-ci
 
-      - name: Login to GHCR for backend image pull
+      - name: Login to Forgejo package registry (git.msgmate.io) for backend image pull
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
@@ -855,7 +867,7 @@ jobs:
 
   summary:
     name: Post Sandbox Benchmark Summary
-    runs-on: sandbox-host
+    runs-on: virt6
     needs: [run-tests, discover]
     if: ${{ always() && inputs.enabled && inputs.post_results && needs.run-tests.result != 'skipped' && needs.discover.outputs.tests != '[]' }}
     env:
@@ -875,13 +887,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz

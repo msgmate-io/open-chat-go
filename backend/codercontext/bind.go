@@ -51,6 +51,9 @@ func RecordToolCall(chatKey, toolName string, args map[string]interface{}) {
 		return
 	}
 	Default().ObserveToolCall(chatKey, toolName, args)
+	// The same hook feeds the adoption ledger, so context-tool adoption and the
+	// exploratory-call count per ticket are measurable from one place (ci#1667).
+	DefaultAdoption.Record(chatKey, toolName)
 }
 
 // Invalidate drops the cached block of a chat and records why, so the next

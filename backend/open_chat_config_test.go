@@ -486,3 +486,42 @@ func TestLoadOpenChatConfigLinkedFileErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadOpenChatConfigAcceptsIntegrationBootstrapSection(t *testing.T) {
+	raw := []byte(`{
+  "bootstrap": {
+    "code_factory": {
+      "factories": [
+        {"name": "open-chat-go", "owner_user_uuid": "owner-uuid", "git_repository_uuid": "repo-uuid"}
+      ]
+    }
+  },
+  "integrations": {
+    "code_factory": {"poll_interval": "5m"}
+  }
+}`)
+	cfg, err := loadOpenChatConfig(raw, "bootstrap.code_factory json")
+	if err != nil {
+		t.Fatalf("loadOpenChatConfig rejected bootstrap.code_factory: %v", err)
+	}
+	if cfg.Bootstrap == nil || cfg.Bootstrap.Extra == nil {
+		t.Fatalf("expected bootstrap.code_factory to be captured")
+	}
+	if _, ok := cfg.Bootstrap.Extra["code_factory"]; !ok {
+		t.Fatalf("bootstrap.code_factory missing from extra sections: %#v", cfg.Bootstrap.Extra)
+	}
+	out := toOpenChatBootstrapRuntime(cfg)
+	if out.IntegrationBootstrap["code_factory"] == nil {
+		t.Fatalf("bootstrap.code_factory not carried into runtime sections: %#v", out.IntegrationBootstrap)
+	}
+	if out.IntegrationConfig["code_factory"] == nil {
+		t.Fatalf("integrations.code_factory not carried into runtime sections: %#v", out.IntegrationConfig)
+	}
+}
+
+func TestLoadOpenChatConfigRejectsNonObjectIntegrationBootstrapSection(t *testing.T) {
+	raw := []byte(`{"bootstrap": {"code_factory": "not-an-object"}}`)
+	if _, err := loadOpenChatConfig(raw, "bootstrap.code_factory bad"); err == nil {
+		t.Fatal("expected a non-object bootstrap.code_factory to be rejected")
+	}
+}

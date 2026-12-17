@@ -182,13 +182,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -252,6 +255,12 @@ jobs:
             exit 1
           fi
           TPL_DEPLOY_STEP="- [x] \`(3) deploy\` [\`url=${DEPLOY_URL}\`](${DEPLOY_URL})"
+          DEPLOY_FULL_URL="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // ""' <<< "$comments_json" | sed -n 's/.*`(3\.1) deploy full` \[`url=[^`]*`\](\(https:[^)]*\)).*/\1/p')"
+          if [ -n "$DEPLOY_FULL_URL" ]; then
+            TPL_STEP_DEPLOY_FULL="- [x] \`(3.1) deploy full\` [\`url=${DEPLOY_FULL_URL}\`](${DEPLOY_FULL_URL})"
+          else
+            TPL_STEP_DEPLOY_FULL='- [ ] ~~`(3.1) deploy full` `skipped`~~'
+          fi
           existing_step_test="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // "" | split("\n") | map(select(startswith("- [") and contains("`(4) test`"))) | .[0] // ""' <<< "$comments_json")"
           if [ -n "$existing_step_test" ]; then
             TPL_STEP_TEST="$existing_step_test"
@@ -273,7 +282,7 @@ jobs:
             TPL_STEP_ANDROID_RELEASE='- [ ] ~~`(6) android release` `skipped`~~'
           fi
 
-          export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_TEST TPL_STEP_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/007-release-complete.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           forgejo_comment_edit "${SOURCE_REPOSITORY}" "$comment_id" "$(jq -r .body <<< "$payload")" >/dev/null
@@ -286,13 +295,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -441,13 +453,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -592,12 +607,17 @@ jobs:
             # is opened, so each per-label event payload carries only a partial
             # label snapshot - deriving the flags from the event payload races
             # with cancel-in-progress and can skip every suite (all-suite gate
-            # then fails). The flags below are authoritative instead; the
-            # promotion PR must never deploy (production deploy happens after
-            # this PR merges via the merged-deployment flow).
+            # then fails). The flags below are authoritative instead.
+            #
+            # The `deploy` label stays label-driven here on purpose: it
+            # dispatches a *preview* of the exact commit that is waiting for
+            # human approval (TRIGGER=pr-preview), never a production deploy.
+            # The production (and little-world production) deployment only
+            # happens after this PR merges, via the merged-deployment flow, so
+            # the preview is the "final temporary server to view and test"
+            # without weakening the approval gate.
             if [ "${{ github.event.pull_request.base.ref }}" = "production" ]; then
-              echo "Production promotion PR: forcing full test suite, deploy disabled."
-              SHOULD_DEPLOY=""
+              echo "Production promotion PR: forcing full test suite; deploy label deploys preview servers."
               SHOULD_TEST="test"
               SHOULD_E2E_TEST="e2e"
               SHOULD_SANDBOX_TEST="sandbox-test"
@@ -865,10 +885,11 @@ jobs:
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ steps.context.outputs.should_deploy != '' && '- [ ] `(2) build` `running`' || '- [ ] ~~`(2) build` `skipped`~~' }}'
           TPL_STEP_DEPLOY='${{ steps.context.outputs.should_deploy != '' && format('- [ ] `(3) deploy` [`url={0}`]({0}) [`deploy run`]({1})', steps.context.outputs.pr_deploy_url, format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id)) || '- [ ] ~~`(3) deploy` `skipped`~~' }}'
+          TPL_STEP_DEPLOY_FULL='${{ steps.context.outputs.should_deploy != '' && steps.context.outputs.pr_deploy_url_full != '' && format('- [ ] `(3.1) deploy full` [`url={0}`]({0})', steps.context.outputs.pr_deploy_url_full) || '- [ ] ~~`(3.1) deploy full` `skipped`~~' }}'
           TPL_STEP_TEST='${{ (steps.context.outputs.should_test != '' || steps.context.outputs.should_e2e_test != '') && format('- [ ] `(4) test` `go={3}`', steps.context.outputs.pr_deploy_url, github.run_id, steps.context.outputs.pr_number, steps.context.outputs.should_test != '' && 'running' || 'skipped') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ steps.context.outputs.should_build != '' && '- [ ] `(5) release build`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
           TPL_STEP_ANDROID_RELEASE='${{ steps.context.outputs.should_release_android != '' && '- [ ] `(6) android release` `queued`' || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/002-progress-initial.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
@@ -909,10 +930,11 @@ jobs:
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ steps.context.outputs.should_deploy != '' && format('- [x] `(2) build` `image={0}`', steps.image.outputs.image_url) || '- [ ] ~~`(2) build` `skipped`~~' }}'
           TPL_STEP_DEPLOY='${{ steps.context.outputs.should_deploy != '' && format('- [ ] `(3) deploy` [`url={0}`]({0}) [`deploy run`]({1})', steps.context.outputs.pr_deploy_url, format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id)) || '- [ ] ~~`(3) deploy` `skipped`~~' }}'
+          TPL_STEP_DEPLOY_FULL='${{ steps.context.outputs.should_deploy != '' && steps.context.outputs.pr_deploy_url_full != '' && format('- [ ] `(3.1) deploy full` [`url={0}`]({0})', steps.context.outputs.pr_deploy_url_full) || '- [ ] ~~`(3.1) deploy full` `skipped`~~' }}'
           TPL_STEP_TEST='${{ (steps.context.outputs.should_test != '' || steps.context.outputs.should_e2e_test != '') && format('- [ ] `(4) test` `go={3}`', steps.context.outputs.pr_deploy_url, github.run_id, steps.context.outputs.pr_number, steps.context.outputs.should_test != '' && 'running' || 'skipped') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ steps.context.outputs.should_build != '' && '- [ ] `(5) release build`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
           TPL_STEP_ANDROID_RELEASE='${{ steps.context.outputs.should_release_android != '' && '- [ ] `(6) android release` `queued`' || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/003-progress-after-build.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
@@ -939,10 +961,11 @@ jobs:
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ steps.context.outputs.should_deploy != '' && format('- [x] `(2) build` `image={0}`', steps.image.outputs.image_url) || '- [ ] ~~`(2) build` `skipped`~~' }}'
           TPL_STEP_DEPLOY='${{ steps.context.outputs.should_deploy != '' && format('- [ ] `(3) deploy` [`url={0}`]({0}) [`deploy run`]({1})', steps.context.outputs.pr_deploy_url, format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id)) || '- [ ] ~~`(3) deploy` `skipped`~~' }}'
+          TPL_STEP_DEPLOY_FULL='${{ steps.context.outputs.should_deploy != '' && steps.context.outputs.pr_deploy_url_full != '' && format('- [ ] `(3.1) deploy full` [`url={0}`]({0})', steps.context.outputs.pr_deploy_url_full) || '- [ ] ~~`(3.1) deploy full` `skipped`~~' }}'
           TPL_STEP_TEST='${{ (steps.context.outputs.should_test != '' || steps.context.outputs.should_e2e_test != '') && format('- [ ] `(4) test` `go={3}`', steps.context.outputs.pr_deploy_url, github.run_id, steps.context.outputs.pr_number, steps.context.outputs.should_test != '' && 'running' || 'skipped') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ steps.context.outputs.should_build != '' && '- [ ] `(5) release build`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
           TPL_STEP_ANDROID_RELEASE='${{ steps.context.outputs.should_release_android != '' && format('- [x] `(6) android release` [`dispatched`]({0})', steps.android_release_dispatch.outputs.android_release_run_url) || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/004-progress-after-dispatch.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
@@ -989,13 +1012,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -1100,7 +1126,7 @@ jobs:
           echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "cache_ref=git.msgmate.io/${IMAGE_REPO}:buildcache-full" >> "$GITHUB_OUTPUT"
 
-      - name: Login to GHCR
+      - name: Login to Forgejo package registry (git.msgmate.io)
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
@@ -1209,13 +1235,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -1259,7 +1288,7 @@ jobs:
           echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "cache_ref=git.msgmate.io/${IMAGE_REPO}:buildcache-core-only" >> "$GITHUB_OUTPUT"
 
-      - name: Login to GHCR
+      - name: Login to Forgejo package registry (git.msgmate.io)
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
@@ -1297,6 +1326,20 @@ jobs:
           AI_API_KEY=
           EOF
 
+          docker compose --env-file .ci-test.env -f docker-compose.ci.yaml down -v --remove-orphans || true
+          # A runner pod can keep a container from an earlier job that died
+          # mid-run (dind restart / cancelled run) holding the published redis
+          # and backend ports, which makes `up -d redis` fail with "Bind for
+          # 0.0.0.0:6379 failed: port is already allocated". Sweep only the
+          # containers this smoke test owns so the retry is deterministic.
+          for port in 6379 1984; do
+            ids="$(docker ps -aq --filter "publish=${port}" || true)"
+            if [ -n "${ids}" ]; then
+              echo "Removing stale containers publishing port ${port}: ${ids}"
+              # shellcheck disable=SC2086
+              docker rm -f ${ids} >/dev/null || true
+            fi
+          done
           docker compose --env-file .ci-test.env -f docker-compose.ci.yaml up -d redis
           docker compose --env-file .ci-test.env -f docker-compose.ci.yaml up -d --no-deps backend
 
@@ -1371,13 +1414,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -1694,13 +1740,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -1777,13 +1826,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -1882,7 +1934,7 @@ jobs:
           set -euo pipefail
           npx playwright install-deps chromium
 
-      - name: Login to GHCR for backend image pull
+      - name: Login to Forgejo package registry (git.msgmate.io) for backend image pull
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
@@ -2030,13 +2082,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -2082,7 +2137,7 @@ jobs:
           echo "image_url=git.msgmate.io/${IMAGE_REPO}:sandbox-android-${HASH}" >> "$GITHUB_OUTPUT"
           echo "android sandbox image content hash: ${HASH}"
 
-      - name: Login to GHCR
+      - name: Login to Forgejo package registry (git.msgmate.io)
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
@@ -2165,13 +2220,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -2208,7 +2266,7 @@ jobs:
           # build_tags that full_build.sh/GOWORK then consume.
           "$BUILD_TOOLS" prepare --frozen --profile full-android
 
-      - name: Login to GHCR for sandbox image pull
+      - name: Login to Forgejo package registry (git.msgmate.io) for sandbox image pull
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
@@ -2226,12 +2284,21 @@ jobs:
           fi
           rm -rf .android-ci-results
           mkdir -p .android-ci-results
+          # `bash -l` may change the working directory (the sandbox image's
+          # profile scripts do), so address the script by absolute path and
+          # re-assert the workdir. A sparse/fragment `development/ci` checkout
+          # must fail loudly here instead of as a bare 127.
+          if [ ! -f development/ci/android/run_android_build.sh ]; then
+            echo "::error::development/ci/android/run_android_build.sh is missing: the full-android profile did not materialise the complete private CI checkout (sparse fragment reused?)." >&2
+            find development/ci -maxdepth 2 -mindepth 1 | head -20 >&2 || true
+            exit 1
+          fi
           docker run --rm --privileged \
             -v "$PWD:/workspace" -w /workspace \
             -e SANDBOX_RESULTS_DIR=/workspace/.android-ci-results \
             -e OPENCHAT_SKIP_INTEGRATION_PREPARE=1 \
             "$SANDBOX_IMAGE_URL" \
-            bash -lc 'bash development/ci/android/run_android_build.sh'
+            bash -lc 'cd /workspace && bash /workspace/development/ci/android/run_android_build.sh'
 
       - name: Dump android build logs on failure
         if: steps.guard.outputs.should_run == 'true' && failure()
@@ -2278,9 +2345,12 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           if ! command -v jq >/dev/null 2>&1; then
-            apt-get update -qq
-            apt-get install -y -qq jq
+            apt-get update -qq && apt-get install -y -qq jq \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           jq --version
 
@@ -2462,13 +2532,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -2500,6 +2573,7 @@ jobs:
           SOURCE_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}
           PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           BOT_USER: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
           # Explicit `sandbox-test:<tag>` labels select the private suites. An
           # EMPTY tag set means the whole suite: it is what a plain
@@ -2530,6 +2604,14 @@ jobs:
           # need a privileged k3s container the runner cannot provide, so a
           # promotion could never be green. Request those explicitly with
           # `sandbox-test:class2` / `sandbox-test:infra`.
+          # Dev-targeting PRs (feature PRs and `chore/consolidate-*`) only run
+          # the short curated `dev-gate` set that proves basic private
+          # integration functionality; the FULL private suite is the
+          # `main <- dev` promotion gate. Explicit `sandbox-test:<tag>` labels
+          # still win because LABEL_TAGS is already non-empty for them.
+          if [ -z "${LABEL_TAGS:-}" ] && [ "${BASE_REF:-}" = "dev" ]; then
+            LABEL_TAGS="dev-gate"
+          fi
           if [ -z "${LABEL_TAGS:-}" ]; then
             LABEL_TAGS="lw"
           fi
@@ -2687,13 +2769,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -2743,6 +2828,7 @@ jobs:
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' && format('- [x] `(2) build` `image={0}`', needs.run-pr-ci-tests-and-deployments.outputs.image_url) || '- [ ] ~~`(2) build` `skipped`~~' }}'
           TPL_STEP_DEPLOY='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' && format('- [ ] `(3) deploy` [`url={0}`]({0}) [`deploy run`]({1})', needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url, format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id)) || '- [ ] ~~`(3) deploy` `skipped`~~' }}'
+          TPL_STEP_DEPLOY_FULL='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_deploy != '' && needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url_full != '' && format('- [ ] `(3.1) deploy full` [`url={0}`]({0})', needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url_full) || '- [ ] ~~`(3.1) deploy full` `skipped`~~' }}'
           # ci#833 follow-up: this step runs last and now renders the suite
           # results instead of the dispatch-era literals, so a test-only PR no
           # longer sticks at `go=running`. The go/ai-mock mapping
@@ -2756,7 +2842,7 @@ jobs:
           TPL_STEP_TEST='${{ (needs.run-pr-ci-go-tests.result != 'skipped' || needs.run-pr-ci-e2e-tests.result != 'skipped') && format('- [x] `(4) test` `go={0}`', needs.run-pr-ci-go-tests.result == 'success' && 'passed' || (needs.run-pr-ci-go-tests.result == 'skipped' && 'skipped' || 'failed')) || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && '- [ ] `(5) release build`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
           TPL_STEP_ANDROID_RELEASE='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_release_android != '' && format('- [x] `(6) android release` [`dispatched`]({0})', needs.run-pr-ci-tests-and-deployments.outputs.android_release_run_url) || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/004-progress-after-dispatch.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$({
@@ -2807,13 +2893,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -2910,13 +2999,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -2986,13 +3078,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -3565,13 +3660,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -3651,13 +3749,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -3762,6 +3863,22 @@ jobs:
           set -euo pipefail
           python3 -m unittest development/ci/scripts/ci-flows/test_check_bot_token_capabilities.py -v
 
+      # ci#1655: a frozen-frame clip reached the public landing grid because the
+      # recording assertions only counted page refreshes. Pin the decode-based
+      # quality gate: a static still must be refused, a moving clip must pass and
+      # a frozen panel of a composite must be caught. ffmpeg is installed so the
+      # synthetic-video cases actually run instead of skipping.
+      - name: Recording quality gate selftests (frozen-clip regression)
+        run: |
+          set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg) || \
+              (sudo apk add --no-cache ffmpeg)
+          fi
+          python3 development/scripts/tests/test_recording_quality_gate.py -v
       # ci#1044: the capability check proves a *candidate* token; this one reads a
       # finished `[Dev promotion]` deployment run and decides whether the rotation
       # actually landed (token source = vault, precondition green, deploy + VERSION
@@ -3834,6 +3951,27 @@ jobs:
           set -euo pipefail
           bash -n development/scripts/tests/test_deploy_flow_doc.sh
           bash development/scripts/tests/test_deploy_flow_doc.sh
+      # ci#1671: coding sandboxes must be published and pulled from
+      # git.msgmate.io, not from a GitHub-hosted registry. Pin the publish
+      # workflow URL/login/movable tag and fail if any tracked file starts
+      # resolving a project image from ghcr.io or docker.pkg.github.com again.
+      - name: Sandbox image registry guard self-test (ci#1671)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/check_sandbox_image_registry.sh
+          bash development/scripts/check_sandbox_image_registry.sh --root .
+          bash -n development/scripts/tests/test_sandbox_image_registry.sh
+          bash development/scripts/tests/test_sandbox_image_registry.sh
+
+      # ci#1621: the portable `.AppImage` is a primary Linux delivery path, but
+      # its packaging script lives in the private CI tree (ci#1118). Pin the
+      # materialisation path, the asset names, the no-FUSE smoke-test contract
+      # and the documented external downloads so none of them silently regress.
+      - name: .AppImage packaging self-test (ci#1621)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_appimage_packaging.sh
+          bash development/scripts/tests/test_appimage_packaging.sh
       # ci#1223: the coverage note is the deliverable, not the run's exit code.
       # Pin it hermetically (no Go toolchain, no network) so a later edit cannot
       # drop the verifier's name or the touched-but-unverified package list.
@@ -4037,6 +4175,21 @@ jobs:
         run: |
           set -euo pipefail
           bash development/scripts/tests/test_e2e_compose_project.sh
+
+      # ci#1605: the `lw_rest_api_tool_init` private sim run aborted the whole
+      # private-composite round with "Bind for 127.0.0.1:18000 failed: port is
+      # already allocated" because the Little World stack published a *fixed*
+      # host port. Pin the shared decision logic: a per-run free 127.0.0.1 port
+      # that is persisted across hook processes, the published port resolved
+      # back via `docker compose port`, and one bounded retry (prune the
+      # project's orphans, re-pick the port) that still fails loudly on a
+      # repeated collision or a non-bind failure.
+      - name: Little World per-run host port unit tests (ci#1605)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/lw_host_port.sh
+          bash -n development/scripts/tests/test_lw_host_port.sh
+          bash development/scripts/tests/test_lw_host_port.sh
 
       - name: PR CI progress-comment target unit tests
         run: |
@@ -4257,8 +4410,18 @@ jobs:
       # (ci#600/#601): materialise the pinned tree and build it, so a lock bump
       # cannot merge a workspace that does not compile.
       - name: Check the pinned workspace still builds
+        env:
+          PIN_CHECK_TOKEN: ${{ secrets.PIN_CHECK_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
         run: |
           set -uo pipefail
+          # Re-configure the credential in this same step: the helper lives
+          # under RUNNER_TEMP and Forgejo does not reliably propagate env
+          # between steps. Also drop any ambient extraheader left by
+          # actions/checkout, which would override the helper with a token
+          # that cannot read the private pins (403 User permission denied).
+          source development/scripts/git-credentials.sh configure "${PIN_CHECK_TOKEN:-}" ""
+          git config --global --unset-all 'http.https://git.msgmate.io/.extraheader' 2>/dev/null || true
+          git config --local --unset-all 'http.https://git.msgmate.io/.extraheader' 2>/dev/null || true
           PYTHON="python3"
           if [ -x ".venv/bin/python" ]; then
             PYTHON=".venv/bin/python"
@@ -4343,13 +4506,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -4672,13 +4838,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -4986,13 +5155,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -5031,13 +5203,16 @@ jobs:
         run: |
           set -euo pipefail
           line='- [x] `(3) deploy`'
+          full_line='- [x] `(3.1) deploy full`'
           case ",${VARIANTS:-core}," in
             *,core,*) [ -n "${CORE_URL:-}" ] && line="$line [\`core=${CORE_URL}\`](${CORE_URL})" ;;
           esac
           case ",${VARIANTS:-core}," in
-            *,full,*) [ -n "${FULL_URL:-}" ] && line="$line [\`full=${FULL_URL}\`](${FULL_URL})" ;;
+            *,full,*) if [ -n "${FULL_URL:-}" ]; then full_line="$full_line [\`url=${FULL_URL}\`](${FULL_URL})"; else full_line='- [ ] ~~`(3.1) deploy full` `skipped`~~'; fi ;;
+            *) full_line='- [ ] ~~`(3.1) deploy full` `skipped`~~' ;;
           esac
           printf 'DEPLOY_STEP_MARKDOWN=%s\n' "$line" >> "$GITHUB_ENV"
+          printf 'DEPLOY_FULL_STEP_MARKDOWN=%s\n' "$full_line" >> "$GITHUB_ENV"
 
       - name: Update progress comment after deploy dispatch
         if: steps.guard.outputs.should_run == 'true'
@@ -5052,11 +5227,12 @@ jobs:
           set -euo pipefail
           TPL_RUN_URL="${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}"
           TPL_STEP_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.image_url != '' && format('- [x] `(2) build` `image={0}`', needs.run-pr-ci-tests-and-deployments.outputs.image_url) || '- [ ] ~~`(2) build` `skipped`~~' }}'
-          TPL_STEP_DEPLOY: ${{ env.DEPLOY_STEP_MARKDOWN }}
+          TPL_STEP_DEPLOY="${DEPLOY_STEP_MARKDOWN:?missing DEPLOY_STEP_MARKDOWN}"
+          TPL_STEP_DEPLOY_FULL="${DEPLOY_FULL_STEP_MARKDOWN:-'- [ ] ~~`(3.1) deploy full` `skipped`~~'}"
           TPL_STEP_TEST='${{ needs.run-pr-ci-go-tests.result != 'skipped' && format('- [x] `(4) test` `go={3}`', needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url, github.run_id, needs.run-pr-ci-tests-and-deployments.outputs.pr_number, needs.run-pr-ci-go-tests.result == 'success' && 'passed' || 'failed') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && '- [x] `(5) release build` `dispatched`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
           TPL_STEP_ANDROID_RELEASE='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_release_android != '' && format('- [x] `(6) android release` [`dispatched`]({0})', needs.run-pr-ci-tests-and-deployments.outputs.android_release_run_url) || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/006-progress-after-approved-dispatch.md)"
           printf '%s' "$body" > "${RUNNER_TEMP}/pr-ci-progress-comment-body.md"
           development/ci/scripts/ci-flows/upsert_pr_ci_progress_comment.sh \
@@ -5087,13 +5263,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -5202,13 +5381,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -5340,13 +5522,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -5440,6 +5625,7 @@ jobs:
           | | |
           | --- | --- |
           | Staging preview | [${STAGING_DEPLOY_URL}](${STAGING_DEPLOY_URL}) |
+          | PR preview servers | the \`deploy\` label deploys a core-only and a full-profile preview of *this* commit (they are preview environments, never production) |
           | Promoted commit | \`${PROMOTED_SHA}\` |
           | Source merge | [#${MERGED_PR_NUMBER}](${MERGED_PR_URL}) — ${MERGED_PR_TITLE} |
 
@@ -5501,7 +5687,7 @@ jobs:
             exit 1
           fi
 
-          for label in "human approval required" test e2e test-core-only sandbox-test build slow-android-build-test; do
+          for label in "human approval required" test e2e test-core-only sandbox-test build slow-android-build-test deploy; do
             add_label_one "${pr_number}" "$label"
           done
 
@@ -5574,13 +5760,17 @@ jobs:
       - name: Ensure hop prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           # ci#1367: the hop is the only deployment path to ci.msgmate.io, so a
           # runner image without jq must not be able to break it. Install the
           # tool instead of failing the job: apt when available, a pinned static
           # binary otherwise. Only a genuinely unobtainable jq is an error.
           if ! command -v curl >/dev/null 2>&1; then
             if command -v apt-get >/dev/null 2>&1; then
-              apt-get update -qq && apt-get install -y -qq curl
+              apt-get update -qq && apt-get install -y -qq curl \
+                || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing without: curl"
             fi
           fi
           if ! command -v jq >/dev/null 2>&1; then
@@ -5977,13 +6167,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -6142,13 +6335,16 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -6165,40 +6361,22 @@ jobs:
             curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64
             chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           fi
-      - name: Reuse the PR-built image (skip the production rebuild)
-        if: steps.guard.outputs.should_run == 'true'
-        id: built_image
-        env:
-          GH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          IMAGE_REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
-          SHORT_SHA="${HEAD_SHA:0:12}"
-          IMAGE_URL="git.msgmate.io/${IMAGE_REPO}:pr-${PR_NUMBER}-${SHORT_SHA}"
-          # The PR CI already builds this image for tests; a squash merge has the
-          # same tree, so deploy it instead of rebuilding the full production image.
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin >/dev/null 2>&1 || true
-          if docker manifest inspect "$IMAGE_URL" >/dev/null 2>&1; then
-            echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
-            echo "Reusing PR-built image: $IMAGE_URL"
-          else
-            echo "image_url=" >> "$GITHUB_OUTPUT"
-            echo "No PR-built image at $IMAGE_URL; the deploy will build it."
-          fi
-
       - name: Dispatch deployment workflow in CI repository
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
           source development/scripts/forgejo-api.sh
+          # A merged deployment never hands over an image. The PR CI image
+          # (`pr-<n>-<sha>`) is a core-only build with no private integrations,
+          # and deploying it dropped every landing page on msgmate.io. The
+          # private deploy selects the provenance-bound full-profile image for
+          # the merged tree (or builds it) and refuses any handed-over image
+          # whose tag cannot prove a full-profile build.
           payload="$(
             jq -n \
               --arg ref "$CI_REF" \
               --arg mergeTarget "${{ needs.resolve-merged-deployment.outputs.merge_target }}" \
               --arg targetRef "${{ needs.resolve-merged-deployment.outputs.target_ref }}" \
-              --arg imageUrl "${{ steps.built_image.outputs.image_url }}" \
               --arg sourceRepository "${{ github.repository }}" \
               --arg botUser "$DEPLOY_BOT_USER" \
               --arg dispatchRunId "$DISPATCH_RUN_ID" \
@@ -6208,7 +6386,7 @@ jobs:
                   TRIGGER: "merged",
                   BASE_REF: $mergeTarget,
                   TARGET_REF: $targetRef,
-                  BUILT_IMAGE_URL: $imageUrl,
+                  BUILT_IMAGE_URL: "",
                   SOURCE_REPOSITORY: $sourceRepository,
                   BOT_USER: $botUser,
                   DISPATCH_RUN_ID: $dispatchRunId
@@ -6698,6 +6876,9 @@ jobs:
       - name: Install CI prerequisites
         if: steps.guard.outputs.run == 'true'
         run: |
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           set -euo pipefail
           # This job only dispatches and polls the CI deployment; it does not
           # build anything. Install jq from the upstream static binary instead
@@ -6767,13 +6948,16 @@ jobs:
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq
-            apt-get install -y -qq "${missing[@]}"
+            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz

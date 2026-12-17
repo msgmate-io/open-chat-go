@@ -8,14 +8,22 @@
       "gorm.DB": 6,
       "gorm.io/gorm": 1
     },
+    "host_sessions.go": {
+      "gorm.DB": 2,
+      "gorm.io/gorm": 1
+    },
     "types.go": {
       "fs.FS": 1,
       "gorm.DB": 2,
       "gorm.io/gorm": 1,
       "http.ServeMux": 2
+    },
+    "interaction_events.go": {
+      "gorm.DB": 1,
+      "gorm.io/gorm": 1
     }
   },
-  "host_version": 5,
+  "host_version": 6,
   "requirements": [
     "github.com/msgmate-io/go-tool-interface v0.0.0",
     "github.com/urfave/cli/v3 v3.11.0",

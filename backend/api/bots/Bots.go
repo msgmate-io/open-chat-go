@@ -52,6 +52,8 @@ func applyIntegrationDefaultsForUser(DB *gorm.DB, user *database.User, config ma
 }
 
 type BotDTO struct {
+	// Tags are the bot labels exposed to the UI (open-chat-go-ci#1649).
+	Tags                []string               `json:"tags"`
 	UUID                string                 `json:"uuid"`
 	OwnerUserUUID       string                 `json:"owner_user_uuid"`
 	BotUserUUID         string                 `json:"bot_user_uuid"`
@@ -442,7 +444,7 @@ func integrationNameForBot(runtime database.BotRuntimeConfig) string {
 }
 
 func toDTO(runtime database.BotRuntimeConfig) BotDTO {
-	return BotDTO{
+	dto := BotDTO{
 		UUID:                runtime.UUID,
 		OwnerUserUUID:       runtime.OwnerUser.UUID,
 		BotUserUUID:         runtime.BotUser.UUID,
@@ -454,7 +456,29 @@ func toDTO(runtime database.BotRuntimeConfig) BotDTO {
 		IsPublic:            runtime.IsPublic,
 		IsActive:            runtime.IsActive,
 		IntegrationName:     integrationNameForBot(runtime),
+		// Bots registered through a compiled integration always carry the derived
+		// `integration:<name>` label (open-chat-go-ci#1649).
+		Tags: mergeBotTags(runtime.Tags, integrationNameForBot(runtime)),
 	}
+	return dto
+}
+
+// mergeBotTags combines the stored self-service tags with the automatic
+// integration label derived from the bot bootstrap config.
+func mergeBotTags(stored []string, integrationName string) []string {
+	tags := database.NormalizeTagsLenient(stored)
+	if integrationName == "" {
+		return tags
+	}
+	tag := database.IntegrationTag(integrationName)
+	if tag == "" {
+		return tags
+	}
+	merged, err := database.AddTag(database.StringSliceJSON(tags), tag)
+	if err != nil {
+		return tags
+	}
+	return []string(merged)
 }
 
 func getString(config map[string]interface{}, key string) (string, bool) {

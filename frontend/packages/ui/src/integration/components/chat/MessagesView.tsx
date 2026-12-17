@@ -32,6 +32,7 @@ import {
     interactionStatusRefreshInterval,
     type InteractionStatusLike,
 } from "./interactionStatusPolling";
+import { resolveChatTurnStatus } from "../../lib/status-indicator";
 
 const ScrollButton = React.memo(({ scrollRef }: { scrollRef: React.RefObject<HTMLDivElement> }) => {
     const [shouldShow, setShouldShow] = useState(false);
@@ -378,6 +379,42 @@ export function MessagesScroll({
         })
     }
     
+    // One in-place status widget for the opening of a bot turn: the chat-level
+    // queue/booting lifecycle and an empty in-flight partial message are merged
+    // into a SINGLE placeholder row, so a "queued" bubble and a "booting"
+    // bubble can never be rendered side by side. Once the turn produces content
+    // the placeholder resolves to null and the row disappears.
+    const partialQueuePending =
+        (partialMessage as any)?.meta_data?.queue_state === "queued" ||
+        String((partialMessage as any)?.uuid ?? "").startsWith("queued_");
+    const turnStatus =
+        chatUUID && chat && user
+            ? resolveChatTurnStatus({
+                  isActive: Boolean((chat as any)?.status?.is_active),
+                  source: (chat as any)?.status?.source ?? null,
+                  state: (chat as any)?.status?.state ?? null,
+                  queuePendingMessage: Boolean(partialQueuePending),
+                  hasText: (partialMessage?.text?.length ?? 0) > 0,
+                  hasThoughts: (partialMessage?.thoughts?.length ?? 0) > 0,
+                  toolCallCount: partialMessage?.tool_calls?.length ?? 0,
+              })
+            : null;
+    const statusPlaceholder = turnStatus
+        ? {
+              kind: turnStatus.kind,
+              message: {
+                  uuid: `status_${chatUUID}`,
+                  text: "",
+                  thoughts: [],
+                  meta_data:
+                      turnStatus.kind === "queued"
+                          ? { queue_state: "queued", finished: false }
+                          : { finished: false },
+                  tool_calls: [],
+                  is_generating: true,
+              },
+          }
+        : null;
     const hasPartialMessage = chatUUID ? (
         (partialMessage?.text?.length ?? 0) > 0 ||
         (partialMessage?.thoughts?.length ?? 0) > 0 ||
@@ -477,17 +514,10 @@ export function MessagesScroll({
                 }}
             >
                 {renderMessages()}
-                {chatUUID && chat && user && (chat as any)?.status?.is_active && (chat as any)?.status?.source === "queue" && !hasPartialMessage && (
+                {chatUUID && chat && user && statusPlaceholder && (
                     <MessageItem
-                        key={`queued_${chatUUID}`}
-                        message={{
-                            uuid: `queued_${chatUUID}`,
-                            text: "",
-                            thoughts: [],
-                            meta_data: { queue_state: "queued", finished: false },
-                            tool_calls: [],
-                            is_generating: true,
-                        }}
+                        key={`status_${chatUUID}`}
+                        message={statusPlaceholder.message}
                         chat={chat}
                         chatUUID={chatUUID || undefined}
                         selfIsSender={false}
@@ -495,7 +525,7 @@ export function MessagesScroll({
                         interactionState={(chat as any)?.status?.state}
                     />
                 )}
-                {chatUUID && chat && user && partialMessage && (
+                {chatUUID && chat && user && !statusPlaceholder && partialMessage && (
                     <MessageItem 
                         key={`msg_${chatUUID}`} 
                         message={{

@@ -4,7 +4,7 @@ import { Button, Text, TextTypes } from "@open-chat-go/ui";
 import { MobileServerSelector } from "@/components/mobile/MobileServerSelector";
 import {
   clearMobileRuntimeErrorState,
-  isMobileAppRuntime,
+  isNativeAppRuntime,
   readMobileRuntimeErrorState,
   retryActiveMobileServerStart,
   type MobileRuntimeErrorState,
@@ -14,8 +14,8 @@ export default function Page() {
   const [state, setState] = useState<MobileRuntimeErrorState | null>(null);
   const [status, setStatus] = useState("");
 
-  const refresh = () => {
-    const result = readMobileRuntimeErrorState();
+  const refresh = async () => {
+    const result = await readMobileRuntimeErrorState();
     if (!result.ok) {
       setStatus(result.message || "Failed to load runtime error details");
       setState(null);
@@ -27,11 +27,11 @@ export default function Page() {
   };
 
   useEffect(() => {
-    if (!isMobileAppRuntime()) {
+    if (!isNativeAppRuntime()) {
       navigate("/mobile/config");
       return;
     }
-    refresh();
+    void refresh();
   }, []);
 
   const happenedAtText = useMemo(() => {
@@ -45,21 +45,21 @@ export default function Page() {
     }
   }, [state?.happenedAtUnixMs]);
 
-  const retry = () => {
-    const result = retryActiveMobileServerStart();
+  const retry = async () => {
+    const result = await retryActiveMobileServerStart();
     if (!result.ok) {
       setStatus(result.message || "Failed to restart backend");
-      refresh();
+      await refresh();
       return;
     }
 
-    clearMobileRuntimeErrorState();
+    await clearMobileRuntimeErrorState();
     setStatus(result.message || "Server restarted");
     navigate("/login");
   };
 
   const dismiss = () => {
-    clearMobileRuntimeErrorState();
+    void clearMobileRuntimeErrorState();
     navigate("/mobile/config");
   };
 

@@ -14,6 +14,7 @@ import assert from "node:assert/strict"
 
 import {
   SIGNUP_UNAVAILABLE_INTEGRATION_ABSENT_MESSAGE,
+  isGoogleLoginVisibleByDefault,
   landingTabForPathname,
   normalizePathname,
   resolveAccountManagementGate,
@@ -71,4 +72,23 @@ test("/sign-up selects the register tab when served by the landing shell", () =>
   assert.equal(landingTabForPathname(""), null)
   assert.equal(landingTabForPathname(null), null)
   assert.equal(normalizePathname("/sign-up//"), "/sign-up")
+})
+
+// ci#1594: the Google login control renders expanded only when the deployment
+// opts in via `OCI_GOOGLE_LOGIN_VISIBLE_BY_DEFAULT`, surfaced by the
+// account-management integration as `google_login_visible_by_default`.
+test("keeps the Google login control collapsed by default", () => {
+  assert.equal(isGoogleLoginVisibleByDefault(null), false)
+  assert.equal(isGoogleLoginVisibleByDefault({}), false)
+  assert.equal(
+    isGoogleLoginVisibleByDefault({ google_login_visible_by_default: false }),
+    false,
+  )
+})
+
+test("expands the Google login control when the deployment opts in", () => {
+  assert.equal(
+    isGoogleLoginVisibleByDefault({ google_login_visible_by_default: true }),
+    true,
+  )
 })

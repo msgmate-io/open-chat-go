@@ -7,10 +7,11 @@ section: Self-hosting
 ---
 
 The `open-chat server` command starts the API, optionally embeds the Asynq
-worker, and serves the compiled frontend. Configuration is driven by CLI flags
-and their matching environment variables.
+worker, and serves the compiled frontend. Configuration is driven by CLI flags,
+their matching environment variables, and an optional
+[Open-Chat Configuration](/docs#open-chat-config) document.
 
-> For the complete command, flag and `open-chat.json` reference see
+> For the complete command, flag and `open-chat.yaml` / `open-chat.json` reference see
 > [Server CLI](/docs#server-cli).
 
 ## Quick start
@@ -134,7 +135,7 @@ Queue depth is observable directly in Redis, so no exporter is needed. asynq
 prefixes every queue key with `asynq:{<queue>}:`; the default queue is
 `default`, and pending tasks are a Redis list:
 
-```
+```text
 asynq:{default}:pending    # list  — LLEN == pending tasks
 asynq:{default}:active     # list  — tasks currently being processed
 ```
@@ -198,7 +199,7 @@ volume and run no config-seed init container.
 
 Model providers read their API keys from the environment, for example:
 
-```
+```ini
 OPENAI_API_KEY
 ANTHROPIC_API_KEY
 DEEPINFRA_API_KEY
@@ -216,7 +217,7 @@ through your orchestrator's secret store rather than committing them.
 Any `<NAME>_API_KEY` variable registers a provider `<name>` (ci#1208), so no code
 change is needed to add a backend:
 
-```
+```ini
 CUSTOM1_API_KEY=...
 CUSTOM1_API_HOST=https://custom1.internal/v1   # optional, overrides the endpoint
 CUSTOM1_HOST_URL=https://custom1.internal/v1   # older alias, also honoured
@@ -229,16 +230,7 @@ The same registrations can be declared up front in the config file, which is the
 place to pin a default base URL, rename the key variable or repoint a built-in
 provider (for example `openai`) at a self-hosted gateway:
 
-```yaml
-providers:
-  custom1:
-    api_key_env: CUSTOM1_API_KEY        # default: <NAME>_API_KEY
-    api_host_env: CUSTOM1_API_HOST      # default: <NAME>_API_HOST
-    base_url: https://custom1.internal/v1
-    requires_host: true                 # error instead of a localai fallback
-  openai:
-    base_url: https://openai-gateway.internal/v1
-```
+<ConfigExample id="self-hosting-providers" />
 
 Every field is optional, and config entries win over the built-ins of the same
 name. Prefer `api_key_env` (or your secret store) over an inline `api_key`.
@@ -249,11 +241,23 @@ settings API) like the built-in provider keys, and they resolve through the same
 lookup used for `OPENAI_API_KEY` and friends. The server logs only the names of
 the registered custom providers, never their key or host values.
 
+See [Server CLI](/docs#server-cli) for the flag/env reference,
+[Open-Chat Configuration](/docs#open-chat-config) for the document schema and
+[Configuration Examples](/docs#open-chat-config-examples) for complete
+deployments.
+
 ## Bootstrap configuration
 
-In addition to flags, the server can be configured through `open-chat.json`
-(bootstrap users and bots). Precedence is environment variable / flag first,
-then the configuration file.
+In addition to flags, the server can be configured through `open-chat.yaml` /
+`open-chat.json` (bootstrap users and bots). Precedence is environment variable /
+flag first, then the configuration document. The complete schema, anchors and
+validation rules live in [Open-Chat Configuration](/docs#open-chat-config); ready
+made deployments are in
+[Configuration Examples](/docs#open-chat-config-examples), and the server
+command line that consumes the document is documented in
+[Server CLI](/docs#server-cli).
+
+<ConfigExampleSelector />
 
 Bootstrap users accept an optional `two_factor_secret` (base32 TOTP secret) and
 `two_factor_recovery_codes`, letting deployments enforce 2FA from the start.

@@ -14,8 +14,11 @@ and integrations.
 
 This documentation covers the **public** surface of the platform: the REST and
 WebSocket APIs, the chat and interaction model, bots and agents, models and
-tools, the supported clients, and how to self-host the server. Internal
-administration material is intentionally excluded.
+tools, the supported clients, and how to self-host the server. Private
+integrations do not add pages to this public tree; each one documents itself on
+its own integration overview (`/integrations/<name>`) and is visible only to
+signed-in users with access. Internal administration material is intentionally
+excluded.
 
 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
   <a href="/docs#architecture">
@@ -68,13 +71,23 @@ administration material is intentionally excluded.
     </Card>
   </a>
 
-  <a href="/docs#integrations">
+  <a href="/docs#open-chat-config">
     <Card className="h-full transition-colors hover:bg-muted/30">
       <CardHeader>
-        <CardTitle className="text-base">Terminal UI</CardTitle>
-        <CardDescription>Chat with your bot from the terminal.</CardDescription>
+        <CardTitle className="text-base">Open-Chat Configuration</CardTitle>
+        <CardDescription>One YAML or JSON document for the whole deployment.</CardDescription>
       </CardHeader>
-      <CardContent className="text-sm text-muted-foreground">Available when the private `tui` integration is part of the build; see its integration docs.</CardContent>
+      <CardContent className="text-sm text-muted-foreground">Schema, anchors, integration settings and validation.</CardContent>
+    </Card>
+  </a>
+
+  <a href="/docs#open-chat-config-examples">
+    <Card className="h-full transition-colors hover:bg-muted/30">
+      <CardHeader>
+        <CardTitle className="text-base">Configuration Examples</CardTitle>
+        <CardDescription>Complete, copyable deployments for each use case.</CardDescription>
+      </CardHeader>
+      <CardContent className="text-sm text-muted-foreground">Switch between YAML and JSON and copy the document.</CardContent>
     </Card>
   </a>
 </div>

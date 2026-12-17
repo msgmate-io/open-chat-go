@@ -92,6 +92,25 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.target_ref || github.sha }}
           submodules: recursive
 
+      # ci#1620: the build-tools bootstrap needs a working `python3 -m venv`
+      # (ensurepip). Install it best-effort so the release job does not die
+      # before compiling anything on images that ship python3 without venv.
+      - name: Ensure python3 venv/pip support
+        run: |
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          set -uo pipefail
+          if python3 -m venv --help >/dev/null 2>&1 &&
+            python3 -c 'import ensurepip' >/dev/null 2>&1; then
+            echo "python3 venv/ensurepip already available"
+            exit 0
+          fi
+          if command -v apt-get >/dev/null 2>&1; then
+            sudo apt-get update -qq >/dev/null 2>&1 || true
+            sudo apt-get install -y -qq --no-install-recommends python3-venv python3-pip >/dev/null 2>&1 || true
+          fi
+
       - name: Materialize core-only integrations
         run: |
           set -euo pipefail
@@ -261,8 +280,14 @@ jobs:
 
       - name: Install packaging dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends file
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          set -euo pipefail
+          if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+          command -v file >/dev/null 2>&1 && exit 0
+          $SUDO apt-get update -qq && $SUDO apt-get install -y -qq --no-install-recommends file \
+            || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: file"
 
       - name: Download build artifact
         uses: actions/download-artifact@v3
@@ -270,6 +295,22 @@ jobs:
           pattern: open-chat-*-linux-${{ matrix.goarch }}
           path: packaged-artifact
 
+      # packaging/ was moved out of this repository into the private CI repo
+      # (ci#1118), so the script path is development/ci/packaging/appimage.
+      # Fail fast with an actionable message if the full-ci profile did not
+      # materialise it.
+      - name: Verify packaging tooling (development/ci/packaging/appimage)
+        run: |
+          set -euo pipefail
+          SCRIPT="development/ci/packaging/appimage/build-appimage.sh"
+          if [ ! -f "$SCRIPT" ]; then
+            echo "::error::${SCRIPT} missing: profile 'full-ci' did not materialise the private packaging tree"
+            ls -la development 2>/dev/null || true
+            ls -la development/ci 2>/dev/null || true
+            exit 1
+          fi
+          echo "Using ${SCRIPT}"
+          ls -la development/ci/packaging/appimage
       - name: Build .AppImage
         shell: bash
         env:
@@ -287,9 +328,108 @@ jobs:
             echo "::error::could not determine version from $BIN"
             exit 1
           fi
+          # The packaging script must come from the private CI tree materialised by
+          # the full-ci profile (development/ci/packaging/...), never from the
+          # retired development/packaging/... path (ci#1118). Fail fast with a
+          # readable error instead of an obscure "file not found".
+          PACKAGING_SCRIPT="development/ci/packaging/appimage/build-appimage.sh"
+          if [ ! -f "$PACKAGING_SCRIPT" ]; then
+            echo "::error::$PACKAGING_SCRIPT missing - the full-ci profile did not materialise the private packaging/ tree"
+            ls -la development development/ci 2>/dev/null || true
+            exit 1
+          fi
           ARCH="$ARCH" VERSION="$VERSION" BIN="$BIN" OUT_DIR="$PWD/appimage-out" \
-            development/ci/packaging/appimage/build-appimage.sh
+            bash "$PACKAGING_SCRIPT"
           ls -la appimage-out
+          # Guard the published asset names (ci#1621): x86_64 / aarch64.
+          case "$ARCH" in
+            amd64) ASSET_ARCH="x86_64" ;;
+            arm64) ASSET_ARCH="aarch64" ;;
+            *)
+              echo "::error::unsupported AppImage architecture: $ARCH"
+              exit 1
+              ;;
+          esac
+          if ! ls appimage-out/open-chat-*-"${ASSET_ARCH}".AppImage >/dev/null 2>&1; then
+            echo "::error::no open-chat-<version>-${ASSET_ARCH}.AppImage produced in appimage-out"
+            ls -la appimage-out || true
+            exit 1
+          fi
+
+      # Contract check for the AppRun wrapper (ci#1621): OPEN_CHAT_DATA_DIR /
+      # OPEN_CHAT_CONFIG_DIR must be honoured, OPEN_CHAT_OPEN_BROWSER must be
+      # accepted, and a second launch must take the already-running
+      # single-instance path instead of dying on "address already in use".
+      - name: Verify AppRun dirs + single instance (amd64)
+        if: matrix.goarch == 'amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPIMAGE="$(find appimage-out -type f -name '*.AppImage' -print -quit)"
+          if [ -z "$APPIMAGE" ]; then
+            echo "::error::AppImage not found"
+            exit 1
+          fi
+          chmod +x "$APPIMAGE"
+          RUN_DIR="$(mktemp -d)"
+          export HOME="$RUN_DIR/home"
+          export XDG_DATA_HOME="$RUN_DIR/xdg-data"
+          export XDG_CONFIG_HOME="$RUN_DIR/xdg-config"
+          export OPEN_CHAT_DATA_DIR="$RUN_DIR/explicit-data"
+          export OPEN_CHAT_CONFIG_DIR="$RUN_DIR/explicit-config"
+          export OPEN_CHAT_OPEN_BROWSER=0
+          # Do not reuse 1984: a stale server from another job on this
+          # self-hosted runner would make both launches take the
+          # already-running path and skip the explicit-dir assertions.
+          export PORT="$((19840 + RANDOM % 1000))"
+          mkdir -p "$HOME" "$OPEN_CHAT_DATA_DIR" "$OPEN_CHAT_CONFIG_DIR"
+
+          "$APPIMAGE" --appimage-extract-and-run server >"$RUN_DIR/first.log" 2>&1 &
+          FIRST_PID=$!
+          cleanup() { kill "$FIRST_PID" 2>/dev/null || true; wait "$FIRST_PID" 2>/dev/null || true; }
+          trap cleanup EXIT
+
+          status=""
+          for _ in $(seq 1 90); do
+            status="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT}/" || true)"
+            [ "$status" = "200" ] && break
+            sleep 1
+          done
+          if [ "$status" != "200" ]; then
+            echo "::error::AppImage did not serve HTTP 200 on port ${PORT} with OPEN_CHAT_DATA_DIR set (last: ${status:-none})"
+            cat "$RUN_DIR/first.log" || true
+            exit 1
+          fi
+
+          CREDS="${OPEN_CHAT_CONFIG_DIR}/root-credentials"
+          DB="${OPEN_CHAT_DATA_DIR}/data.db"
+          if [ ! -s "$CREDS" ]; then
+            echo "::error::first run did not create ${CREDS} (OPEN_CHAT_CONFIG_DIR not honoured?)"
+            find "$RUN_DIR" -maxdepth 4 -type f || true
+            exit 1
+          fi
+          if [ ! -s "$DB" ]; then
+            echo "::error::first run did not create ${DB} (OPEN_CHAT_DATA_DIR not honoured?)"
+            find "$RUN_DIR" -maxdepth 4 -type f || true
+            exit 1
+          fi
+          echo "First run wrote ${CREDS} and ${DB}"
+
+          set +e
+          timeout 120 "$APPIMAGE" --appimage-extract-and-run server >"$RUN_DIR/second.log" 2>&1
+          second_rc=$?
+          set -e
+          cat "$RUN_DIR/second.log" || true
+          if grep -qi 'address already in use' "$RUN_DIR/second.log"; then
+            echo "::error::second launch crashed on 'address already in use' instead of the single-instance path"
+            exit 1
+          fi
+          if [ "$second_rc" -ne 0 ]; then
+            echo "::error::second launch exited ${second_rc}"
+            exit 1
+          fi
+          grep -qi 'already appears to be running' "$RUN_DIR/second.log" \
+            || echo "::warning::second launch exited cleanly but logged no already-running notice"
 
       - name: Smoke test AppImage (amd64, no FUSE)
         if: matrix.goarch == 'amd64'
@@ -305,13 +445,20 @@ jobs:
           export HOME="$(mktemp -d)"
           export XDG_DATA_HOME="$HOME/.local/share"
           export XDG_CONFIG_HOME="$HOME/.config"
+          # Never reuse the default 1984 port: a leftover server from an earlier
+          # job on this self-hosted runner would answer the probe, and the
+          # AppImage under test would then exit "already running" before it ever
+          # wrote its XDG credentials/database - exactly the false positive that
+          # failed package-appimage (amd64). AppRun honours PORT from the
+          # environment.
+          export PORT="$((19840 + RANDOM % 1000))"
           # FUSE is unavailable on GitHub-hosted runners, so exercise the
           # documented --appimage-extract-and-run fallback.
           "$APPIMAGE" --appimage-extract-and-run >"$HOME/appimage.log" 2>&1 &
           APP_PID=$!
           status=""
           for _ in $(seq 1 90); do
-            status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:1984/ || true)"
+            status="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT}/" || true)"
             if [ "$status" = "200" ]; then
               break
             fi
@@ -319,11 +466,11 @@ jobs:
           done
           kill "$APP_PID" 2>/dev/null || true
           if [ "$status" != "200" ]; then
-            echo "::error::AppImage server did not become reachable (last status: ${status:-none})"
+            echo "::error::AppImage server did not become reachable on port ${PORT} (last status: ${status:-none})"
             tail -50 "$HOME/appimage.log" || true
             exit 1
           fi
-          echo "AppImage server reachable at http://127.0.0.1:1984 (HTTP ${status})"
+          echo "AppImage server reachable at http://127.0.0.1:${PORT} (HTTP ${status})"
           test -f "$XDG_CONFIG_HOME/open-chat/root-credentials" || {
             echo "::error::expected generated root credentials under the XDG config dir"
             exit 1
@@ -363,6 +510,16 @@ jobs:
         with:
           profile: full-ci
           token: ${{ secrets.BOT_TOKEN || github.token }}
+      - name: Install jq for the release API
+        run: |
+          set -euo pipefail
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          command -v jq >/dev/null 2>&1 && exit 0
+          if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
+          $SUDO apt-get update -qq && $SUDO apt-get install -y -qq jq \
+            || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: jq"
       - name: Download all build artifacts
         uses: actions/download-artifact@v3
         with:
@@ -371,6 +528,32 @@ jobs:
           # collapse into a single release asset (duplicate asset names make
           # action-gh-release fail on upload/overwrite).
           merge-multiple: true
+
+      # ci#1621: a core release without the portable .AppImage is a broken
+      # delivery, and the previous pipeline could publish one silently when the
+      # packaging job degraded. Refuse to publish unless both architectures
+      # produced their asset before anything is uploaded.
+      - name: Verify .AppImage release assets
+        id: appimage_guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for asset_arch in x86_64 aarch64; do
+            # Capture the find output instead of piping into `grep -q`: under
+            # `set -o pipefail` a `grep -q` that exits early SIGPIPEs find and
+            # would make a present file look missing.
+            matches="$(find all-artifacts -type f -name "open-chat-*-${asset_arch}.AppImage")"
+            if [ -z "$matches" ]; then
+              echo "::error::missing open-chat-<version>-${asset_arch}.AppImage in the release artifacts"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            ls -la all-artifacts || true
+            exit 1
+          fi
+          find all-artifacts -type f -name "open-chat-*.AppImage" -printf '%f\n' | sort
 
       - name: Resolve release metadata
         id: release_meta
@@ -452,12 +635,36 @@ jobs:
           echo "Created code.zip including the in-tree frontend source"
           ls -la code.zip
 
+      # ci#1620: the release must never be an empty tag - checksum every
+      # collected artifact first, then verify all assets are attached below.
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -d all-artifacts ]; then
+            echo "::warning::No artifact directory - skipping SHA256SUMS generation."
+            exit 0
+          fi
+          cd all-artifacts
+          rm -f SHA256SUMS
+          find . -type f ! -name SHA256SUMS | sed 's|^\./||' | sort > /tmp/release-asset-list.txt
+          # A failed upstream packaging job leaves no artifacts; do not fail the
+          # release job on an empty directory, the publish/verify step below
+          # already reports the incomplete release.
+          if [ ! -s /tmp/release-asset-list.txt ]; then
+            echo "::warning::No artifacts collected - skipping SHA256SUMS generation."
+            exit 0
+          fi
+          while IFS= read -r asset; do sha256sum "${asset}"; done < /tmp/release-asset-list.txt > SHA256SUMS
+          cat SHA256SUMS
+          test -s SHA256SUMS
+
       # Forgejo-native release publishing. `softprops/action-gh-release` talks
       # to api.github.com, so on git.msgmate.io it created the tag but never a
       # release (all `open-chat-*` tags exist with zero releases). Publish
       # through the Forgejo API instead and upload every artifact explicitly.
       - name: Publish release (Forgejo API)
-        if: always()
+        if: always() && steps.appimage_guard.outcome == 'success'
         env:
           RELEASE_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -471,12 +678,29 @@ jobs:
           target_commitish="$(git rev-parse HEAD)"
           prerelease_json=false
           if [ "${PRERELEASE}" = "true" ]; then prerelease_json=true; fi
+          # The body lives in a template file (ci#1620) so the markdown stays
+          # readable and the heredoc-indentation pitfalls of a YAML block
+          # scalar are avoided.
+          BODY_TEMPLATE=".forgejo/release-body-core-only.md"
+          if [ ! -f "${BODY_TEMPLATE}" ]; then
+            echo "::error::Missing release body template ${BODY_TEMPLATE}."
+            exit 1
+          fi
+          BODY_VERSION="${TAG_NAME#open-chat-}"
+          BODY_VERSION="${BODY_VERSION#staging-}"
+          RELEASE_BODY="$(sed -e "s|__TAG__|${TAG_NAME}|g" -e "s|__VERSION__|${BODY_VERSION}|g" "${BODY_TEMPLATE}")"
+          if [ -z "${RELEASE_BODY}" ]; then
+            echo "::error::Rendered release body is empty."
+            exit 1
+          fi
+
           payload="$(jq -n \
             --arg tag "${TAG_NAME}" \
             --arg name "${RELEASE_NAME}" \
+            --arg body "${RELEASE_BODY}" \
             --arg sha "${target_commitish}" \
             --argjson prerelease "${prerelease_json}" \
-            '{tag_name: $tag, target_commitish: $sha, name: $name, body: "", draft: false, prerelease: $prerelease}')"
+            '{tag_name: $tag, target_commitish: $sha, name: $name, body: $body, draft: false, prerelease: $prerelease}')"
 
           release_json="$(curl -sS \
             -H "Authorization: Bearer ${RELEASE_TOKEN}" \
@@ -528,6 +752,47 @@ jobs:
               "${api}/repos/${REPOSITORY}/releases/${release_id}/assets?name=code.zip" >/dev/null
           fi
           echo "Published ${TAG_NAME} with $(find all-artifacts -type f | wc -l) artifacts."
+          # ci#1620: a release must never be an empty tag - verify that every
+          # platform asset and the checksum manifest is really attached.
+          release_url="${{ github.server_url }}/${{ github.repository }}/releases/tag/${TAG_NAME}"
+          if [ "${{ needs.build.result }}" = "success" ] \
+            && [ "${{ needs.package-deb.result }}" = "success" ] \
+            && [ "${{ needs.package-appimage.result }}" = "success" ]; then
+            published="$(curl -fsSL "${auth[@]}" \
+              "${api}/repos/${REPOSITORY}/releases/tags/${TAG_NAME}" \
+              | jq -r '.assets[]?.name' | sort)"
+            asset_count="$(printf '%s\n' "${published}" | grep -c . || true)"
+            missing=0
+            check_asset() {
+              if ! printf '%s\n' "${published}" | grep -Eq "$1"; then
+                echo "::error::Release ${TAG_NAME} is missing an asset matching ${1}"
+                missing=1
+              fi
+            }
+            check_asset '^open-chat-[^/]+-linux-amd64$'
+            check_asset '^open-chat-[^/]+-linux-arm64$'
+            check_asset '^open-chat-[^/]+-darwin-amd64$'
+            check_asset '^open-chat-[^/]+-darwin-arm64$'
+            check_asset '^open-chat-[^/]+-windows-amd64\.exe$'
+            check_asset '^open-chat-[^/]+-windows-arm64\.exe$'
+            check_asset '^open-chat_[^/]+_amd64\.deb$'
+            check_asset '^open-chat_[^/]+_arm64\.deb$'
+            check_asset '^open-chat-[^/]+-x86_64\.AppImage$'
+            check_asset '^open-chat-[^/]+-aarch64\.AppImage$'
+            check_asset '^SHA256SUMS$'
+            if [ "${missing}" -ne 0 ]; then
+              echo "::error::Release ${TAG_NAME} at ${release_url} is incomplete."
+              exit 1
+            fi
+            echo "Release ${TAG_NAME} published with ${asset_count} downloadable assets: ${release_url}"
+            {
+              echo "### Release ${TAG_NAME}"
+              echo
+              echo "Published core-only release with ${asset_count} assets: ${release_url}"
+            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          else
+            echo "::warning::Skipping release asset verification: an upstream packaging job did not succeed."
+          fi
 
       - name: Update PR progress comment from template
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.source_pr_number != ''
@@ -572,6 +837,12 @@ jobs:
             exit 1
           fi
           TPL_DEPLOY_STEP="- [x] \`(3) deploy\` [\`url=${DEPLOY_URL}\`](${DEPLOY_URL})"
+          DEPLOY_FULL_URL="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // ""' <<< "$comments_json" | sed -n 's/.*`(3\.1) deploy full` \[`url=[^`]*`\](\(https:[^)]*\)).*/\1/p')"
+          if [ -n "$DEPLOY_FULL_URL" ]; then
+            TPL_STEP_DEPLOY_FULL="- [x] \`(3.1) deploy full\` [\`url=${DEPLOY_FULL_URL}\`](${DEPLOY_FULL_URL})"
+          else
+            TPL_STEP_DEPLOY_FULL='- [ ] ~~`(3.1) deploy full` `skipped`~~'
+          fi
           existing_step_test="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select(.user.login == $bot_user and (.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // "" | split("\n") | map(select(startswith("- [") and contains("`(4) test`"))) | .[0] // ""' <<< "$comments_json")"
           if [ -n "$existing_step_test" ]; then
             TPL_STEP_TEST="$existing_step_test"
@@ -593,7 +864,7 @@ jobs:
             TPL_STEP_ANDROID_RELEASE='- [ ] ~~`(6) android release` `skipped`~~'
           fi
 
-          export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_TEST TPL_STEP_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_BUILD TPL_STEP_ANDROID_RELEASE
           python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/007-release-complete.md > /tmp/pr_comment_body.md
 
           payload="$(jq -Rs '{body: .}' < /tmp/pr_comment_body.md)"

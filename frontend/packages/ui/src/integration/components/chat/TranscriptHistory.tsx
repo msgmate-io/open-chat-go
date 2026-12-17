@@ -2,6 +2,7 @@ import React, { useMemo } from "react";
 
 import { BotMessageGroup, MessageItem } from "./MessageItem";
 import { prepareHistoryNodes } from "./transcriptMemo";
+import { windowTranscriptNodes } from "./transcriptWindow";
 
 /**
  * ci#1271: the persisted transcript is a memoised subtree of its own.
@@ -39,19 +40,64 @@ export interface TranscriptHistoryProps {
 }
 
 /**
- * Pure, exported so the memo contract can be asserted without a DOM renderer.
+ * ci#1271: stable identity key for the `chat` prop.
  *
- * Returns `true` when the history subtree must be skipped (nothing that it
- * renders changed). A streamed delta changes none of these props: it only
- * mutates the partial-message store.
+ * The chat store hands out a fresh chat object on every streamed delta, so
+ * comparing `prev.chat === next.chat` busted the memo comparator and re-rendered
+ * every persisted message once per delta. Only the chat's own *config* decides
+ * what the history subtree renders, so key on the sorted primitive members and
+ * ignore object/function members (extension instances, callbacks), which are
+ * derived from that config.
  */
+const CHAT_KEY_MAX_DEPTH = 3;
+
+function isPlainObject(value: any): boolean {
+    if (value === null || typeof value !== "object") return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+}
+
+function appendChatKeyPart(parts: string[], prefix: string, value: any, depth: number): void {
+    if (value === null || value === undefined) {
+        parts.push(`${prefix}=${value === null ? "null" : "undefined"}`);
+        return;
+    }
+    const kind = typeof value;
+    if (kind === "string" || kind === "number" || kind === "boolean") {
+        parts.push(`${prefix}=${String(value)}`);
+        return;
+    }
+    // Callbacks and class instances (UI extension handlers, Dates, ...) are
+    // derived from the data fields, so they never decide the history output.
+    if (kind === "function" || depth >= CHAT_KEY_MAX_DEPTH) return;
+    if (Array.isArray(value)) {
+        value.forEach((item, index) => appendChatKeyPart(parts, `${prefix}[${index}]`, item, depth + 1));
+        return;
+    }
+    if (!isPlainObject(value)) return;
+    for (const key of Object.keys(value).sort()) {
+        appendChatKeyPart(parts, `${prefix}.${key}`, value[key], depth + 1);
+    }
+}
+
+export function chatTranscriptKey(chat: any): string {
+    if (chat === null || chat === undefined) return "";
+    if (typeof chat !== "object") return String(chat);
+
+    const parts: string[] = [];
+    for (const key of Object.keys(chat).sort()) {
+        appendChatKeyPart(parts, key, chat[key], 1);
+    }
+    return parts.join("\u0001");
+}
+
 export function areTranscriptHistoryPropsEqual(
     prev: TranscriptHistoryProps,
     next: TranscriptHistoryProps,
 ): boolean {
     return (
         prev.rows === next.rows &&
-        prev.chat === next.chat &&
+        chatTranscriptKey(prev.chat) === chatTranscriptKey(next.chat) &&
         prev.chatUUID === next.chatUUID &&
         prev.userUUID === next.userUUID &&
         prev.groupConsecutive === next.groupConsecutive &&
@@ -69,13 +115,28 @@ export const TranscriptHistory = React.memo(function TranscriptHistory({
     suppressConfirmableEvents,
     interactionState,
 }: TranscriptHistoryProps) {
-    const nodes = useMemo(
+    const allNodes = useMemo(
         () => prepareHistoryNodes({ rows, userUUID, groupConsecutive, suppressConfirmableEvents }),
         [rows, userUUID, groupConsecutive, suppressConfirmableEvents],
     );
 
+    // ci#1640: keep a constant ceiling on mounted history nodes. Without it a
+    // long-running interaction grows the DOM (and with it Chrome's renderer
+    // memory) until the tab dies. Short transcripts are returned untouched.
+    const nodes = useMemo(() => windowTranscriptNodes(allNodes), [allNodes]);
+    const hiddenNodes = allNodes.length - nodes.length;
+
     return (
         <>
+            {hiddenNodes > 0 && (
+                <p
+                    className="px-2 py-1 text-center text-xs text-muted-foreground"
+                    data-testid="transcript-window-note"
+                >
+                    {hiddenNodes} earlier {hiddenNodes === 1 ? "entry" : "entries"} hidden
+                    to keep this tab responsive.
+                </p>
+            )}
             {nodes.map((node) =>
                 node.kind === "group" ? (
                     <BotMessageGroup

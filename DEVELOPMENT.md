@@ -583,6 +583,88 @@ process to render per request.
   `frontend/scripts/ensure-extensions-gen.mjs` creates an empty placeholder
   before install/dev/build.
 
+## Portable Linux .AppImage packaging
+
+Every release ships a portable `.AppImage` next to the `.deb`/`.rpm` and the
+tarballs (see the "Linux (portable AppImage)" section of the install docs):
+
+```
+open-chat-<version>-x86_64.AppImage    # amd64
+open-chat-<version>-aarch64.AppImage   # arm64
+```
+
+The build itself is *not* in this repository. `packaging/` lives in the private
+CI repository (`msgmate-io/open-chat-go-ci`) and is materialised at
+`development/ci/packaging/` by the `full-ci` profile
+(`./.forgejo/actions/profile-setup` driven by `profile_setup.yaml`). Since
+ci#1118 nothing may reference the retired `development/packaging/...`
+location; `development/scripts/tests/test_appimage_packaging.sh` guards that
+invariant in PR CI.
+
+Packaging is run by `.forgejo/workflows/build.yaml` (`package-appimage`) in two
+places:
+
+- the public core release (`Build and Release`, `workflow_dispatch`), which
+  builds the `core-only` profile binary with `CGO_ENABLED=0` and packages both
+  `amd64` and `arm64`, attaching both `.AppImage` files to the Forgejo core
+  release through the Forgejo release API step;
+- the private full release (`.forgejo/workflows/build-full-release.yaml`), whose
+  assets keep the `-full` naming.
+
+Concretely, the `package-appimage` job:
+
+1. checks out the repository and materialises the private profile tree,
+2. downloads the `open-chat-<version>-linux-<goarch>` build artifact, derives
+   `<version>` from that filename,
+3. runs `development/ci/packaging/appimage/build-appimage.sh` with
+   `ARCH`, `VERSION`, `BIN` and `OUT_DIR=appimage-out`, failing fast (with a
+   readable error and a `development/ci` listing) when the profile did not
+   materialise the script,
+4. asserts that `open-chat-*-<x86_64|aarch64>.AppImage` was actually produced
+   before uploading the `open-chat-appimage-<goarch>` artifact,
+5. on `amd64` only, runs the no-FUSE smoke test below.
+
+The `AppRun` wrapper inside the AppImage resolves portable XDG directories
+(`OPEN_CHAT_DATA_DIR` / `OPEN_CHAT_CONFIG_DIR` override the defaults below
+`$XDG_DATA_HOME` / `$XDG_CONFIG_HOME`), generates the first-run credentials
+(`$XDG_CONFIG_HOME/open-chat/root-credentials`) and SQLite database, honours
+`OPEN_CHAT_OPEN_BROWSER` (never opening a browser on a headless host), and takes
+the already-running single-instance path instead of starting a second server on
+the same port.
+
+### Smoke test
+
+Runner images have no FUSE, so the workflow exercises the documented
+`--appimage-extract-and-run` fallback: it launches the freshly built
+`amd64` AppImage with a scratch `HOME`/`XDG_*` tree, polls
+`http://127.0.0.1:1984/` for up to 90 seconds waiting for HTTP 200, and then
+asserts that the first-run credentials file and the SQLite database exist under
+the XDG dirs. The same command works on a clean host:
+
+```bash
+mkdir -p /tmp/appimage-smoke && HOME=/tmp/appimage-smoke \
+  ./open-chat-<version>-x86_64.AppImage --appimage-extract-and-run
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:1984/
+```
+
+### External downloads and reproducibility
+
+`build-appimage.sh` is not fully hermetic: it fetches two helpers from GitHub
+releases because AppImage tooling is not in the distribution packages:
+
+| Download | Source | Handling |
+| --- | --- | --- |
+| `appimagetool-<arch>.AppImage` | `github.com/AppImage/appimagetool` releases | version pinned by `APPIMAGETOOL_VERSION`, cached in `CACHE_DIR`, no checksum |
+| `runtime-<arch>` (type 2 runtime) | `github.com/AppImage/type2-runtime` releases | version pinned by `RUNTIME_VERSION`, cached in `CACHE_DIR`, no checksum |
+
+Both are version-pinned (not tip-following), which is what keeps repeat builds
+bit-identical apart from the bundled binary. They are still an external
+dependency of the release path, so a mirror under `git.msgmate.io` plus SHA-256
+verification is the recommended follow-up if GitHub becomes a supply-chain or
+availability risk; until then the pins are the reproducibility contract and the
+`Pin Freshness Gate` is not expected to track them (they are not listed in
+`pin-policy.yaml`).
+
 ## Dependency-surface baseline
 
 `integrations.dep-surface.json` records integrations whose shipped packages no
@@ -615,6 +697,82 @@ User- and developer-facing documentation lives in the frontend docs pages at
 
 Also see [`development/build-tools/README.md`](development/build-tools/README.md)
 for the `openchat-integrations` CLI.
+
+## Landing recordings: reproducible runs, manifest diff, freshness gate (ci#1661)
+
+The landing grid is fed by CI recordings of the Forgejo suite and the multi-app
+training scenarios. Those runs are driven from the private
+`msgmate-io/open-chat-go-ci` workflow against the currently pinned public/private
+trees; the reviewable half of that job lives here in the public tree so it can
+be unit-tested and reviewed with the code.
+
+`development/scripts/landing_manifest.py` provides both halves as pure stdlib
+(the private workflow only has to call them):
+
+```bash
+# 1. manifest diff for the run summary / optional PR comment
+#    -> added | replaced | unchanged | removed, per scenario/theme/actor/clip,
+#       with run id, duration, dimensions, QA status
+python3 development/scripts/landing_manifest.py diff \
+  --committed landing/manifest.json --current "$RUN_DIR/landing/manifest.json" \
+  --run-id "$RUN_ID" --markdown "$RUN_DIR/manifest-diff.md" \
+  --json "$RUN_DIR/manifest-diff.json" --strict
+
+# 2. freshness / consistency gate: every advertised clip must exist in the
+#    branch with a matching sha256 and provenance, and every recordable scenario
+#    must have current clips in both themes or an explicit exemption.
+python3 development/scripts/landing_manifest.py check \
+  --manifest landing/manifest.json --worktree . \
+  --suite sim/cases/landing-suite.json \
+  --exemptions landing/manifest-exemptions.json \
+  --markdown "$RUN_DIR/manifest-check.md"
+```
+
+Contract in one paragraph: a clip slot is identified by scenario, theme, actor,
+kind and path, so a deterministic re-record of an unchanged scenario reports
+`unchanged` and produces no churn; changed bytes are `replaced`, new slots
+`added`, vanished slots `removed` (`--strict` fails the run on removals unless
+the slot was intentionally retired). `check` exits non-zero on a missing clip, a
+sha256 mismatch, a clip without provenance (`no_provenance`), a recordable
+scenario with no current clip (`stale`) or a scenario missing one of the two
+themes (`theme_gap`); exemptions are a scenario→reason JSON mapping and are
+echoed in the report so an intentionally skipped recording stays visible.
+
+The recording run itself is dispatched from the private workflow with a
+tag/scenario filter (`tag`, `scenario`, `profile`) and always records both
+themes plus the side-by-side composite assets; the run summary carries the
+markdown produced by the two commands above. `development/scripts/tests/test_landing_manifest.py`
+pins the behavior hermetically (no token, no network, no sandbox) and runs in
+`integration-module-ci`.
+
+### Deterministic record plan (record-run matrix)
+
+`development/scripts/landing_record_plan.py` turns a landing scenario suite plus
+a tag/scenario filter into the exact recording matrix a record run must produce,
+so a re-run cannot invent new paths or ordering:
+
+```bash
+# whole landing profile: both themes + side-by-side assets, one record run
+python3 development/scripts/landing_record_plan.py plan \
+    --suite landing/suite.yaml --profile landing \
+    --out build/record-plan.json --matrix-out build/record-matrix.json
+
+# narrow a record run to a tag or a single scenario (both themes still emitted)
+python3 development/scripts/landing_record_plan.py plan \
+    --suite landing/suite.yaml --tags forgejo --out build/record-plan.json
+python3 development/scripts/landing_record_plan.py plan \
+    --suite landing/suite.yaml --scenario multi-app-training --out build/record-plan.json
+```
+
+Plan guarantees: scenario order, theme order (`dark`, `light`), clip paths
+(`<profile>/<scenario>/<theme>.mp4`) and side-by-side paths
+(`<profile>/<scenario>/<theme>.sbs.mp4`) are derived from the plan only, never
+from input or filesystem ordering. The `--matrix-out` document is the CI matrix
+the recorder shards on (`scenario`, `theme`, `clip`, `side_by_side`), so an
+unchanged scenario reproduces the same clip path and sha256 and the publish step
+reports it as `unchanged` instead of churning the grid. The recorder pairs it
+with the diff/consistency commands above; an empty filter exits non-zero unless
+`--allow-empty` is passed, so a typo cannot silently publish zero clips.
 
 ## Confirmable confirmation stalls (ci#1172 / ci#1177 / ci#1178)
 
@@ -798,3 +956,167 @@ This complements, and does not replace, the per-task prompt-cache gate above:
 the shell gate proves the *prefix* is stable within one sandbox test, the
 `coderperf` gate checks the aggregate hit ratio and volume metrics across a
 whole coder chat.
+
+## Plan lane model routing (ci#1666)
+
+The development loop runs the coder bots in lanes, and the lanes do not need the
+same model:
+
+| lane | bot | model |
+| --- | --- | --- |
+| plan | `msgmate-coder-plan-bot` | `deepseek/deepseek-v4-flash-0731` (fast) |
+| implement | `msgmate-coder-repl-bot` | implementation model |
+| review / consolidate | `msgmate-coder-review-bot`, development lead | implementation model |
+
+Planning is a bounded read/analysis/summarize task - it reads the ticket, the
+relevant files and this playbook and emits a plan - so it is routed to the
+smaller/faster model. That cuts plan-lane token usage and speeds up dispatch
+without touching the lanes that write code.
+
+The routing is a **deployment config delta**, not a code change. It lives in the
+CI tracker repository `msgmate-io/open-chat-go-ci` as
+`config-deltas/plan-bot-fast-model.yaml` and is published to the live
+`msgmate-io-ci` deployment by the `publish-open-chat-config` workflow with
+`CONFIG_DELTA_PATH` set to that file: the workflow fetches the deployment's live
+config, merges the committed delta onto it with
+`scripts/apply-open-chat-config-delta.py`, and pushes the result, so the private
+config never leaves the cluster. The same delta can be applied by hand with the
+server config CLI (`open-chat-server config set <path> <value>`, see
+`backend/cmd/config.go`).
+
+The delta sets, only for `msgmate-coder-plan-bot`:
+
+```yaml
+set:
+  - path: bootstrap.bots[bot.name=msgmate-coder-plan-bot].default_shared_config.model
+    value: deepseek/deepseek-v4-flash-0731
+  - path: bootstrap.bots[bot.name=msgmate-coder-plan-bot].default_shared_config.tool_call_max_total
+    value: 100
+  - path: bootstrap.bots[bot.name=msgmate-coder-plan-bot].default_shared_config.tool_call_max_failed
+    value: 10
+```
+
+A bounded execution allowance keeps a planning run from fanning out indefinitely.
+`msgmate-coder-repl-bot`, `msgmate-coder-review-bot` and the development lead
+are deliberately **not** in the delta and stay on the implementation model.
+
+Keeping the delta committed in `config-deltas/` means a restart or redeploy
+re-applies it instead of silently falling back to the shared default model.
+
+Verification: after applying the delta, run one smoke plan on a single ticket
+and confirm the plan interaction still performs tool calls and surfaces
+confirmations - the fast model must keep the tool-calling contract intact - then
+record before/after wall-clock latency and token usage (prompt/completion) for
+the plan interaction from the interaction record.
+
+Rollback: drop the plan-bot `model` override from the delta (or set it back to
+the implementation model) and re-apply the config, or revert the delta commit in
+`msgmate-io/open-chat-go-ci` and redeploy. The plan lane then falls back to the
+shared default model; no code change or migration is involved, so rollback is a
+single config apply.
+
+## Plan lane budget, fast lane and escalation (ci#1665)
+
+The plan lane is not a second implementation lane: it is a bounded
+read/analyse/summarise turn whose only deliverable is one plan comment on the
+ticket. `backend/planlane` holds that contract as plain, unit-tested data
+(`DefaultPlanBudget`, `PlanPromptGuidance`, `FastLaneSettings`, `Evaluate`,
+`MetricsFor`); the dispatcher, the coder runtime and reporting consume it
+instead of each re-deriving the rules.
+
+**Budget.** A planning interaction runs with a much smaller allowance than an
+implementation interaction:
+
+| knob | plan lane | implementation lane |
+| --- | --- | --- |
+| total execution allowance | `100` | per-chat default (`500`) |
+| failed-call allowance | `10` | per-chat default |
+| wall clock | `900s` | unbounded per turn |
+
+Plan mode already rejects mutating calls, so every rejected `coder_bash` is a
+*paid* no-op: the failed-call allowance is what stops a plan turn from looping
+on `This chat is in plan mode` 400s.
+
+**Prompt guidance.** `planlane.PlanPromptGuidance` is appended to the plan bot
+instructions and states the contract in four rules: explore read-only, batch the
+reads and stop early, post exactly one plan comment (what changes / which files /
+the verification command / risks) and stop, and say in one line when the ticket
+is small enough to implement directly.
+
+**Fast lane.** A ticket skips the plan lane when any of `direct_implement_labels`
+(`direct-implement`, `ready-for-implement`, `ready-for-agent`, `lane:implement`,
+`plan-skip`, matching `direct_implement_labels` of the code-factory settings and
+the CI planner) is present, or when the ticket carries a diff hint at or below
+`2` files / `40` lines. Those tickets are dispatched straight to the implementer,
+which removes one workspace setup and one tool-context load per ticket.
+
+**Escalation.** When a plan interaction has not posted a plan, the loop
+escalates the ticket to the implement lane (or flags it for a human) instead of
+planning again as soon as one of these holds: the failed-call allowance reached
+(`failed_tool_budget_exhausted`), the total execution allowance reached
+(`tool_budget_exhausted`), `escalate_after_calls` (`60`) reached without a plan,
+or the wall-clock budget spent. A posted plan always wins, so a long but
+productive planning turn is never penalised.
+
+**Metrics.** Each plan interaction records lane, model, tool calls, failed tool
+calls, duration, whether planning was skipped (and why) and whether it was
+escalated (and why) — `planlane.Metrics`. The acceptance signal for this ticket
+is the plan-lane `tool_calls` and `duration_seconds` medians dropping against
+the implementation lane while the PR quality gate stays green, not a lower
+absolute count of plan comments.
+
+**Deployment.** The numbers above are applied as a config delta in
+`msgmate-io/open-chat-go-ci` (`config-deltas/plan-bot-fast-model.yaml`) together
+with the plan-only model routing described in the previous section, so the budget
+and the model move together and roll back together.
+
+## .AppImage packaging (ci#1621)
+
+The portable Linux `.AppImage` is built by `packaging/appimage/build-appimage.sh`,
+which lives in the **private** `msgmate-io/open-chat-go-ci` repository and is
+materialised into `development/ci/` by the `full-ci` profile
+(`profile_setup.yaml` + `.forgejo/actions/profile-setup`). Both workflows call the
+post-migration path `development/ci/packaging/appimage/build-appimage.sh`; the old
+`development/packaging/appimage/...` path must never come back.
+
+* Public core release: `.forgejo/workflows/build.yaml`, job `package-appimage`
+  (matrix `amd64`/`arm64`), assets `open-chat-<version>-x86_64.AppImage` and
+  `open-chat-<version>-aarch64.AppImage`, built from the static `CGO_ENABLED=0`
+  binary produced by the `build` job.
+* Private full release: `.forgejo/workflows/build-full-release.yaml` keeps the
+  `-full` asset naming.
+
+The `package-appimage` job fails fast when the packaging tree is missing, asserts
+the expected asset name, and runs two amd64 verifications without FUSE
+(`--appimage-extract-and-run`): an HTTP 200 check on `127.0.0.1:1984` with first-run
+credentials/SQLite assertions, plus a check that `OPEN_CHAT_DATA_DIR`,
+`OPEN_CHAT_CONFIG_DIR`, `OPEN_CHAT_OPEN_BROWSER` are honoured and that a second
+launch takes the already-running single-instance path.
+
+### External downloads (pinning / mirroring)
+
+`build-appimage.sh` still downloads two tools at build time:
+
+| tool | source | pinned |
+| --- | --- | --- |
+| `appimagetool` | GitHub release `AppImage/appimagetool` | yes, via `APPIMAGETOOL_VERSION` in the script |
+| `type2-runtime` | GitHub release `AppImage/type2-runtime` | yes, via `RUNTIME_VERSION` in the script |
+
+Both are fetch-once into `${XDG_CACHE_HOME:-$HOME/.cache}/open-chat-appimage` and
+verified by the AppImage magic bytes, but they are **not** checksum-verified and
+they are **not** mirrored inside `git.msgmate.io`. A GitHub outage or a rewritten
+upstream release therefore breaks release builds. Recommended follow-up (private
+CI repo, folded into ci#1621 rather than a separate ticket): mirror both artefacts
+on the Forgejo instance (or a MinIO bucket), verify sha256 against the pinned
+digests, and add `APPIMAGETOOL_URL` / `APPIMAGE_RUNTIME_URL` overrides so CI can
+point at the mirror.
+
+### Verifying a published AppImage
+
+```bash
+curl -fLO "https://git.msgmate.io/open-chat/open-chat-go/releases/download/<tag>/open-chat-<version>-x86_64.AppImage"
+chmod +x open-chat-<version>-x86_64.AppImage
+./open-chat-<version>-x86_64.AppImage --appimage-extract-and-run server
+# expect: HTTP 200 on http://127.0.0.1:1984 and first-run credentials under
+# ${XDG_CONFIG_HOME:-~/.config}/open-chat/
+```

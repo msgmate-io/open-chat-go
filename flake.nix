@@ -16,12 +16,22 @@
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
       open-chat = system: nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
+      open-chat-desktop =
+        system: nixpkgs.legacyPackages.${system}.callPackage ./nix/open-chat-desktop.nix { };
+      # The core desktop release is currently published for Linux amd64 only.
+      desktopSystems = [ "x86_64-linux" ];
     in
     {
-      packages = forAllSystems (system: {
-        open-chat = open-chat system;
-        default = self.packages.${system}.open-chat;
-      });
+      packages = forAllSystems (
+        system:
+        {
+          open-chat = open-chat system;
+          default = self.packages.${system}.open-chat;
+        }
+        // nixpkgs.lib.optionalAttrs (builtins.elem system desktopSystems) {
+          open-chat-desktop = open-chat-desktop system;
+        }
+      );
 
       apps = forAllSystems (
         system:
@@ -36,11 +46,23 @@
           default = app;
           open-chat = app;
         }
+        // nixpkgs.lib.optionalAttrs (builtins.elem system desktopSystems) {
+          open-chat-desktop = {
+            type = "app";
+            program = "${self.packages.${system}.open-chat-desktop}/bin/open-chat-desktop";
+            meta.description = "Run the Open-Chat core desktop client";
+          };
+        }
       );
 
-      overlays.default = final: prev: {
-        open-chat = open-chat final.stdenv.hostPlatform.system;
-      };
+      overlays.default =
+        final: prev:
+        {
+          open-chat = open-chat final.stdenv.hostPlatform.system;
+        }
+        // nixpkgs.lib.optionalAttrs (builtins.elem final.stdenv.hostPlatform.system desktopSystems) {
+          open-chat-desktop = open-chat-desktop final.stdenv.hostPlatform.system;
+        };
 
       nixosModules = {
         open-chat = import ./nix/nixos-module.nix;

@@ -49,8 +49,8 @@ without access.
 
 | Interface | Repository | Purpose |
 | --- | --- | --- |
-| Integration | [`go_integration_interface`](https://git.msgmate.io/msgmate-io/open-chat-go-integration-interface) | Register routes, frontend pages, migrations, bootstrap data and tools. |
-| Tool | [`go_tool_interface`](https://git.msgmate.io/msgmate-io/open-chat-go-tool-interface) | Define callable tools (models invoke these). |
+| Integration | [`go_integration_interface`](https://git.msgmate.io/open-chat/open-chat-go-integration-interface) | Register routes, frontend pages, migrations, bootstrap data and tools. |
+| Tool | [`go_tool_interface`](https://git.msgmate.io/open-chat/open-chat-go-tool-interface) | Define callable tools (models invoke these). |
 
 An integration registers itself once, from an `init()` function:
 
@@ -88,7 +88,7 @@ inputs to the monorepo and drags every backend dependency into the integration's
 own build, which is what blocks per-integration prebuilds (ci#345 design,
 ci#410 footprint, ci#423). Everything an integration needs from the core is
 reached through the versioned Host interface in
-[`go_integration_interface`](https://git.msgmate.io/msgmate-io/open-chat-go-integration-interface)
+[`go_integration_interface`](https://git.msgmate.io/open-chat/open-chat-go-integration-interface)
 (`integrationinterface.RequireHost()`); the backend implements it in
 `backend/integrationhost`. The Host surface deliberately exposes *capabilities*,
 never `fs.FS`, `http.ServeMux` or `*gorm.DB`.
@@ -206,19 +206,21 @@ explicit user confirmation before they run (`requires_confirmation`).
 ## Manifest and profiles
 
 Integrations are declared in
-[`integrations.yaml`](https://git.msgmate.io/open-chat/open-chat-go/blob/main/integrations.yaml)
+[`integrations.yaml`](https://git.msgmate.io/open-chat/open-chat-go/src/branch/dev/integrations.yaml)
 at the repository root and fetched on demand by the `openchat-integrations`
 manager from
-[`open-chat-go-build-tools`](https://git.msgmate.io/msgmate-io/open-chat-go-build-tools)
+[`open-chat-go-build-tools`](https://git.msgmate.io/open-chat/open-chat-go-build-tools)
 (vendored at `development/build-tools`). No integration is a git submodule.
 
 A **profile** selects which integrations are compiled and served:
 
-- `core-only` (the public default) includes `mcp`, `rest_api_tool` and
-  `go_client`.
+- `core-only` (the public default, and what a release binary ships) includes
+  `mcp`, `rest_api_tool`, `go_client` and `community_coder` — see
+  [Public Modules](/docs/public-modules) for the module list.
 - Deployments can define additional profiles in their own manifest to pull in
-  further integrations. The manager is not tied to a fixed list: whatever a
-  profile names is fetched, linked and compiled.
+  further integrations (`default`, `full` and `full-ci` are the ones the
+  deployment uses). The manager is not tied to a fixed list: whatever a profile
+  names is fetched, linked and compiled.
 
 `integrations.lock.json` pins the resolved commits so `sync --frozen` checks out
 exactly the recorded revisions (used by CI and release builds).
@@ -234,10 +236,23 @@ python3 -m venv .venv
 `prepare` is the high-level path: it fetches checkouts, generates the Go
 workspace (`backend/go.work`) and the side-effect import file, and links
 integration frontend pages. See the
-[build tools README](https://git.msgmate.io/msgmate-io/open-chat-go-build-tools)
+[build tools README](https://git.msgmate.io/open-chat/open-chat-go-build-tools)
 for the full CLI.
 
 ## Frontend pages owned by an integration
+
+> **Admin/settings surfaces must be real integration pages, not shipped assets.**
+> A hand-written HTML document placed directly in an integration's
+> `frontend_assets/` directory is served as an opaque asset: it renders outside
+> the Open-Chat app shell, so the integration pages sidebar, the
+> `@open-chat/go/ui` design tokens/components and the route chrome are all
+> missing. (This is exactly the whitelabel settings bug: its
+> `/integrations/whitelabel/settings` surface was a bespoke document instead of a
+> Vike page.) Ship a page under `frontend/pages/...`, render it with
+> `IntegrationPageShell` and the `@open-chat/go/ui` primitives, declare the
+> page -> asset mapping in `integration.frontend.json`, and let the frontend
+> build export the rendered document into `frontend_assets/`. Never
+> hand-maintain the exported `index.html`.
 
 Integration React/Vike pages live in the integration repository under
 `frontend/pages/`. An `integration.frontend.json` at the integration root
@@ -307,6 +322,15 @@ placeholder, or the closed-beta placeholder when the integration is deployed but
 `signup_enabled` is `false`. A single integration therefore controls the whole
 account creation surface — there is no separate core sign-up page to keep in
 sync.
+
+#### Google login is expanded only when the deployment opts in
+
+The `/login` form keeps the Google login control collapsed behind the
+"or login with Google" toggle unless the account management integration reports
+`google_login_visible_by_default: true` in its public config. Deployments opt in
+with the `OCI_GOOGLE_LOGIN_VISIBLE_BY_DEFAULT` setting (msgmate.io enables it);
+without the key the compact password-first form is rendered, so existing
+deployments are unaffected.
 
 ### Integration documentation pages
 
@@ -422,7 +446,7 @@ Keep a page set small and stable — three pages are enough and age well:
 | Page | `Section` | `Order` | Contents |
 | --- | --- | --- | --- |
 | Overview | `Overview` | 1 | what the integration does, prerequisites, how access is granted |
-| Configuration | `Configuration` | 2 | runtime env vars / secrets and `open-chat.json` examples |
+| Configuration | `Configuration` | 2 | runtime env vars / secrets and YAML/JSON configuration examples |
 | Operations | `Guides` | 3 | day-two tasks, troubleshooting, limits |
 
 ### Page set layout
@@ -431,7 +455,7 @@ Documentation pages are written exactly like the integration's other frontend
 pages (`frontend/pages/<route>/+Page.tsx`, Vike, `@open-chat-go/ui`), and are
 prerendered into the integration's own embedded assets:
 
-```
+```text
 frontend/pages/docs/overview/+Page.tsx
 frontend/pages/docs/configuration/+Page.tsx
 frontend/pages/docs/operations/+Page.tsx
@@ -457,7 +481,7 @@ and in the Go definition (`FrontendDocs` requires `FrontendAssets`):
 ```go
 FrontendDocs: []integrationinterface.FrontendDoc{
     {Route: "/integrations/<name>/docs/overview", Title: "Overview", Description: "What the integration does and how to enable it.", AssetPath: "docs/overview/index.html", Section: "Overview", Order: 1},
-    {Route: "/integrations/<name>/docs/configuration", Title: "Configuration", Description: "Runtime env vars and open-chat.json examples.", AssetPath: "docs/configuration/index.html", Section: "Configuration", Order: 2},
+    {Route: "/integrations/<name>/docs/configuration", Title: "Configuration", Description: "Runtime env vars and YAML/JSON configuration examples.", AssetPath: "docs/configuration/index.html", Section: "Configuration", Order: 2},
     {Route: "/integrations/<name>/docs/operations", Title: "Operations", Description: "Day-two tasks and troubleshooting.", AssetPath: "docs/operations/index.html", Section: "Guides", Order: 3},
 },
 ```
@@ -471,7 +495,7 @@ overview as `frontend_routes` entries with `kind: "doc"`, and counts them in the
 ### Configuration examples
 
 When the integration can be configured through Open-Chat's own configuration,
-its `Configuration` page should carry short, copy-pasteable `open-chat.json`
+its `Configuration` page should carry short, copy-pasteable YAML/JSON
 examples (`integrations.<name>...`) alongside the matching runtime env vars.
 Document the shape of the values only:
 

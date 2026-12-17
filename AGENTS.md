@@ -266,6 +266,14 @@ behavioural acceptance run (login + non-login `command -v go`, populated
 `$GOMODCACHE/cache/download`, readiness probe verdict) that
 `build-sandbox-images.yaml` executes on the image it just pushed. Neither mode
 may be "verified" by a green build alone.
+The registry of those images is pinned by ci#1671:
+`development/scripts/check_sandbox_image_registry.sh` (with the self-test
+`development/scripts/tests/test_sandbox_image_registry.sh`) fails when the
+publish workflow stops resolving `image_url`/`latest_url` to `git.msgmate.io`,
+loses its Forgejo package-registry login or the movable
+`sandbox-<variant>-latest` tag, or when any tracked file starts resolving a
+project image from `ghcr.io`/`docker.pkg.github.com`. Coding sandboxes are
+pulled from `git.msgmate.io`, never from GitHub.
 In the pull request body (and
 in the final summary) state exactly which command ran and in which environment,
 or say that nothing ran and that PR CI is the gate. Claiming a suite that did not
