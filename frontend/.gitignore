@@ -176,3 +176,8 @@ styled-system-studio
 # /pages/landing/<variant>/overview).
 /pages/landing
 /pages/product_landing_pages
+
+# Generated page links materialised by the integration/profile sync must never
+# be committed (ci#1663): they point into local build caches and break clones.
+/pages/any_use_case
+/node_modules
