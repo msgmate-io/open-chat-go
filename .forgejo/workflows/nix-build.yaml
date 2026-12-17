@@ -47,10 +47,16 @@ jobs:
           mkdir -p "$HOME/.config/nix"
           cat > "$HOME/.config/nix/nix.conf" <<'NIXCONF'
           experimental-features = nix-command flakes
+          build-users-group =
           NIXCONF
           if [ -n "${GITHUB_TOKEN:-}" ]; then
             echo "access-tokens = github.com=${GITHUB_TOKEN}" >> "$HOME/.config/nix/nix.conf"
           fi
+          # This is a single-user install into a root container: there is no
+          # `nixbld` group, so an inherited build-users-group makes even the
+          # installer's own `nix-env` calls fail. Clear it for this step.
+          export NIX_CONFIG="build-users-group =
+          experimental-features = nix-command flakes"
           if ! command -v nix >/dev/null 2>&1; then
             for p in "$HOME/.nix-profile/bin" /nix/var/nix/profiles/default/bin; do
               if [ -x "$p/nix" ]; then
@@ -86,6 +92,15 @@ jobs:
             done
           fi
           nix --version
+          # Propagate the single-user config to the later nix steps as well, so
+          # `nix flake check`/`nix build` do not re-read a build-users-group from
+          # the runner image environment.
+          {
+            echo "NIX_CONFIG<<NIXCFG"
+            echo "build-users-group ="
+            echo "experimental-features = nix-command flakes"
+            echo "NIXCFG"
+          } >> "$GITHUB_ENV"
 
       # Builds are not pushed to an external binary cache. The self-hosted
       # runners keep the Nix store warm between runs.
