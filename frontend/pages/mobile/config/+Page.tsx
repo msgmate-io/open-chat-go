@@ -14,7 +14,7 @@ export default function Page() {
             Server settings
           </Text>
           <Text type={TextTypes.Body5} color="muted" className="mt-2">
-            Manage mobile server profiles and switch active runtime target before login.
+            Manage server profiles and switch the active runtime target.
           </Text>
 
           <div className="mt-4">

@@ -34,11 +34,73 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v27
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        # msgmate-io/open-chat-go-ci#1695: `cachix/install-nix-action@v27` cannot be
+        # fetched from github.com on this Forgejo instance, so the job died ~2s in
+        # before running a single step. Install Nix from the official installer
+        # instead (the self-hosted runners already ship a warm store, so this is
+        # normally a no-op) and write the same nix.conf the action used to write.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/nix"
+          cat > "$HOME/.config/nix/nix.conf" <<'NIXCONF'
+          experimental-features = nix-command flakes
+          build-users-group =
+          NIXCONF
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            echo "access-tokens = github.com=${GITHUB_TOKEN}" >> "$HOME/.config/nix/nix.conf"
+          fi
+          # This is a single-user install into a root container: there is no
+          # `nixbld` group, so an inherited build-users-group makes even the
+          # installer's own `nix-env` calls fail. Clear it for this step.
+          export NIX_CONFIG="build-users-group =
+          experimental-features = nix-command flakes"
+          if ! command -v nix >/dev/null 2>&1; then
+            for p in "$HOME/.nix-profile/bin" /nix/var/nix/profiles/default/bin; do
+              if [ -x "$p/nix" ]; then
+                export PATH="$p:$PATH"
+                echo "$p" >> "$GITHUB_PATH"
+              fi
+            done
+          fi
+          if ! command -v nix >/dev/null 2>&1; then
+            [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
+            getent hosts nixos.org >/dev/null 2>&1 || getent hosts github.com >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve nixos.org or github.com)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+            # The runner container has no sudo, so create /nix directly when we are
+            # already root, and only fall back to sudo on a non-root runner.
+            if [ "$(id -u)" -eq 0 ]; then
+              mkdir -p /nix
+              chown "$(id -u):$(id -g)" /nix
+            elif command -v sudo >/dev/null 2>&1; then
+              sudo mkdir -p /nix
+              sudo chown "$(id -u):$(id -g)" /nix
+            else
+              echo "BOOTSTRAP PRECHECK FAILED: not root and no sudo available, cannot create /nix"
+              exit 1
+            fi
+            curl -fsSL https://nixos.org/nix/install -o /tmp/nix-install.sh
+            # /nix now exists and is writable, so the installer never needs a
+            # privilege-escalation prefix for creating it.
+            NIX_BECOME= sh /tmp/nix-install.sh --no-daemon
+            for p in "$HOME/.nix-profile/bin" /nix/var/nix/profiles/default/bin; do
+              if [ -x "$p/nix" ]; then
+                echo "$p" >> "$GITHUB_PATH"
+                export PATH="$p:$PATH"
+              fi
+            done
+          fi
+          nix --version
+          # Propagate the single-user config to the later nix steps as well, so
+          # `nix flake check`/`nix build` do not re-read a build-users-group from
+          # the runner image environment.
+          {
+            echo "NIX_CONFIG<<NIXCFG"
+            echo "build-users-group ="
+            echo "experimental-features = nix-command flakes"
+            echo "NIXCFG"
+          } >> "$GITHUB_ENV"
 
       # Builds are not pushed to an external binary cache. The self-hosted
       # runners keep the Nix store warm between runs.
@@ -56,7 +118,17 @@ jobs:
         run: echo "::warning::open-chat core release assets are not published on git.msgmate.io yet (ci#1620); skipping nix build .#open-chat and the binary smoke test."
 
       - name: Check flake
-        run: nix flake check --print-build-logs
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.pin.outputs.published }}" = "true" ]; then
+            nix flake check --print-build-logs
+          else
+            # Evaluates every output and check without building: with the core
+            # release assets still unpublished (ci#1620) a full check would
+            # fail on the 404 of the pinned tarball, which proves nothing about
+            # this change.
+            nix flake check --no-build --print-build-logs
+          fi
 
       - name: Build default package
         if: steps.pin.outputs.published == 'true'
