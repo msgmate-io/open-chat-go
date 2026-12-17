@@ -607,12 +607,17 @@ jobs:
             # is opened, so each per-label event payload carries only a partial
             # label snapshot - deriving the flags from the event payload races
             # with cancel-in-progress and can skip every suite (all-suite gate
-            # then fails). The flags below are authoritative instead; the
-            # promotion PR must never deploy (production deploy happens after
-            # this PR merges via the merged-deployment flow).
+            # then fails). The flags below are authoritative instead.
+            #
+            # The `deploy` label stays label-driven here on purpose: it
+            # dispatches a *preview* of the exact commit that is waiting for
+            # human approval (TRIGGER=pr-preview), never a production deploy.
+            # The production (and little-world production) deployment only
+            # happens after this PR merges, via the merged-deployment flow, so
+            # the preview is the "final temporary server to view and test"
+            # without weakening the approval gate.
             if [ "${{ github.event.pull_request.base.ref }}" = "production" ]; then
-              echo "Production promotion PR: forcing full test suite, deploy disabled."
-              SHOULD_DEPLOY=""
+              echo "Production promotion PR: forcing full test suite; deploy label deploys preview servers."
               SHOULD_TEST="test"
               SHOULD_E2E_TEST="e2e"
               SHOULD_SANDBOX_TEST="sandbox-test"
@@ -1321,6 +1326,20 @@ jobs:
           AI_API_KEY=
           EOF
 
+          docker compose --env-file .ci-test.env -f docker-compose.ci.yaml down -v --remove-orphans || true
+          # A runner pod can keep a container from an earlier job that died
+          # mid-run (dind restart / cancelled run) holding the published redis
+          # and backend ports, which makes `up -d redis` fail with "Bind for
+          # 0.0.0.0:6379 failed: port is already allocated". Sweep only the
+          # containers this smoke test owns so the retry is deterministic.
+          for port in 6379 1984; do
+            ids="$(docker ps -aq --filter "publish=${port}" || true)"
+            if [ -n "${ids}" ]; then
+              echo "Removing stale containers publishing port ${port}: ${ids}"
+              # shellcheck disable=SC2086
+              docker rm -f ${ids} >/dev/null || true
+            fi
+          done
           docker compose --env-file .ci-test.env -f docker-compose.ci.yaml up -d redis
           docker compose --env-file .ci-test.env -f docker-compose.ci.yaml up -d --no-deps backend
 
@@ -2265,12 +2284,21 @@ jobs:
           fi
           rm -rf .android-ci-results
           mkdir -p .android-ci-results
+          # `bash -l` may change the working directory (the sandbox image's
+          # profile scripts do), so address the script by absolute path and
+          # re-assert the workdir. A sparse/fragment `development/ci` checkout
+          # must fail loudly here instead of as a bare 127.
+          if [ ! -f development/ci/android/run_android_build.sh ]; then
+            echo "::error::development/ci/android/run_android_build.sh is missing: the full-android profile did not materialise the complete private CI checkout (sparse fragment reused?)." >&2
+            find development/ci -maxdepth 2 -mindepth 1 | head -20 >&2 || true
+            exit 1
+          fi
           docker run --rm --privileged \
             -v "$PWD:/workspace" -w /workspace \
             -e SANDBOX_RESULTS_DIR=/workspace/.android-ci-results \
             -e OPENCHAT_SKIP_INTEGRATION_PREPARE=1 \
             "$SANDBOX_IMAGE_URL" \
-            bash -lc 'bash development/ci/android/run_android_build.sh'
+            bash -lc 'cd /workspace && bash /workspace/development/ci/android/run_android_build.sh'
 
       - name: Dump android build logs on failure
         if: steps.guard.outputs.should_run == 'true' && failure()
@@ -5597,6 +5625,7 @@ jobs:
           | | |
           | --- | --- |
           | Staging preview | [${STAGING_DEPLOY_URL}](${STAGING_DEPLOY_URL}) |
+          | PR preview servers | the \`deploy\` label deploys a core-only and a full-profile preview of *this* commit (they are preview environments, never production) |
           | Promoted commit | \`${PROMOTED_SHA}\` |
           | Source merge | [#${MERGED_PR_NUMBER}](${MERGED_PR_URL}) — ${MERGED_PR_TITLE} |
 
@@ -5658,7 +5687,7 @@ jobs:
             exit 1
           fi
 
-          for label in "human approval required" test e2e test-core-only sandbox-test build slow-android-build-test; do
+          for label in "human approval required" test e2e test-core-only sandbox-test build slow-android-build-test deploy; do
             add_label_one "${pr_number}" "$label"
           done
 
