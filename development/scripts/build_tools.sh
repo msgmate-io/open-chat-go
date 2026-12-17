@@ -82,6 +82,7 @@ if [ -d "$VENV/Scripts" ]; then
 else
   VENV_BIN="$VENV/bin"
 fi
+CLI="$VENV_BIN/openchat-integrations"
 PIP="$VENV_BIN/pip"
 if [ ! -x "$PIP" ]; then
   if "$VENV_BIN/python" -m ensurepip --upgrade --default-pip >/dev/null 2>&1; then
