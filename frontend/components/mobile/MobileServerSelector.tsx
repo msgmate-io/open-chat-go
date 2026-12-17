@@ -14,7 +14,7 @@ import {
   Text,
   TextTypes,
 } from "@open-chat-go/ui";
-import { CheckCircle2, Circle, EllipsisVertical, Plus } from "lucide-react";
+import { CheckCircle2, Circle, EllipsisVertical, Loader2, Plus } from "lucide-react";
 import { Input } from "@/components/Input";
 import {
   addMobileServer,
@@ -91,6 +91,11 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
   const [configPreviewTruncated, setConfigPreviewTruncated] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetFinalConfirmOpen, setResetFinalConfirmOpen] = useState(false);
+  // Non-null while a server switch is in flight. The native call restarts the
+  // embedded runtime and blocks for as long as that takes, so the selector
+  // paints a full-screen "switching" overlay first instead of appearing to
+  // freeze.
+  const [switchingTo, setSwitchingTo] = useState<{ label: string; url: string } | null>(null);
   // Per-server last-known auth state from the live session probe. Keyed by
   // server id so switching servers never blanks another server's badge.
   const [probeState, setProbeState] = useState<MobileServerAuthProbeState>({});
@@ -213,13 +218,38 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
   };
 
   const selectServer = async (serverId: string) => {
-    const result = await setActiveMobileServer(serverId);
-    if (!result.ok) {
-      onStatus?.(result.message || "Failed to switch server");
+    if (switchingTo) {
       return;
     }
-    onStatus?.("Server switched");
-    await refresh();
+    const target = servers.find((server) => server.id === serverId);
+    if (serverId === activeServerId) {
+      // Re-selecting the running server is a no-op; do not restart the runtime
+      // and do not show a switching overlay for it.
+      return;
+    }
+    setSwitchingTo({ label: target?.label || "server", url: target?.upstreamUrl || "" });
+    // The native bridge call below is synchronous on Android and blocks until
+    // the embedded runtime has restarted, so the overlay has to be painted
+    // *before* it runs: wait for two frames (one to schedule, one after paint).
+    await new Promise<void>((resolve) => {
+      if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+        resolve();
+        return;
+      }
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+    });
+    try {
+      const result = await setActiveMobileServer(serverId);
+      if (!result.ok) {
+        setSwitchingTo(null);
+        onStatus?.(result.message || "Failed to switch server");
+        return;
+      }
+      onStatus?.("Server switched");
+      await refresh();
+    } finally {
+      setSwitchingTo(null);
+    }
   };
 
   const saveServer = async () => {
@@ -343,6 +373,28 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
 
   return (
     <div className={className}>
+      {switchingTo && (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+          data-testid="server-switch-overlay"
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center gap-3 bg-background/90 px-6 text-center backdrop-blur-sm animate-in fade-in-0 duration-200"
+        >
+          <Loader2 className="h-6 w-6 animate-spin text-primary" aria-hidden="true" />
+          <Text type={TextTypes.Body4} bold>
+            Switching to {switchingTo.label}
+          </Text>
+          {switchingTo.url ? (
+            <Text type={TextTypes.Body6} color="muted" className="max-w-sm truncate">
+              {switchingTo.url}
+            </Text>
+          ) : null}
+          <Text type={TextTypes.Body6} color="muted" className="max-w-sm">
+            The local runtime restarts for the new server. This takes a few seconds.
+          </Text>
+        </div>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button

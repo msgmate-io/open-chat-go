@@ -665,6 +665,34 @@ availability risk; until then the pins are the reproducibility contract and the
 `Pin Freshness Gate` is not expected to track them (they are not listed in
 `pin-policy.yaml`).
 
+## Native clients: Google login posts to the loopback origin
+
+The desktop (Wails) and Android clients serve the frontend from a loopback origin
+(`http://127.0.0.1:1984`) and proxy `/api` to the configured server. Google login
+uses GSI redirect mode, so the browser POSTs the credential to `login_uri`.
+
+The account-management integration advertises `google_signup_redirect_url` from
+the *server's* point of view (`https://ci.msgmate.io/...`), and posting there
+mints the session cookie on the upstream origin. The flow looks successful (the
+window lands on the upstream chat), but the app's own origin never receives the
+cookie, so the next app start is logged out again. `frontend/lib/googleLoginURI.ts`
+therefore rewrites `login_uri` to the page's own origin when the page is served
+from a loopback address; the local proxy forwards the POST, the integration
+mints a normal session, and the proxy rewrites `Set-Cookie: session_id` into the
+namespaced cookie the app reads. A Google login then persists exactly like a
+password login (`node --test frontend/lib/googleLoginURI.node.mts`).
+
+Google validates `login_uri` against the OAuth client's **Authorized redirect
+URIs**, so the loopback callback has to be registered once per client:
+
+* Authorized JavaScript origins: `http://127.0.0.1:1984`
+* Authorized redirect URIs:
+  `http://127.0.0.1:1984/api/v1/integrations/account_management/google/signup/callback`
+
+Without that entry Google answers "The given login_uri is not allowed for the
+given client ID" and the button completes nothing; the web login is unaffected
+because its origin keeps the server-advertised URL.
+
 ## Dependency-surface baseline
 
 `integrations.dep-surface.json` records integrations whose shipped packages no

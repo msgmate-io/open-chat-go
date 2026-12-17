@@ -18,6 +18,7 @@ import {
 } from "@/components/Form";
 import { MobileServerSelector } from "@/components/mobile/MobileServerSelector";
 import { isNativeAppRuntime } from "@open-chat-go/ui";
+import { resolveGoogleLoginURI } from "@/lib/googleLoginURI";
 
 
 const formSchema = z.object({
@@ -430,7 +431,7 @@ export function LoginSection({
                 client_id: googleClientID,
                 context: "signin",
                 ux_mode: "redirect",
-                login_uri: googleLoginRedirectURL,
+                login_uri: resolveGoogleLoginURI(googleLoginRedirectURL, window.location.origin),
             })
             googleButtonRef.current.innerHTML = ""
             google.accounts.id.renderButton(googleButtonRef.current, {
