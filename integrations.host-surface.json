@@ -17,6 +17,10 @@
       "gorm.DB": 2,
       "gorm.io/gorm": 1,
       "http.ServeMux": 2
+    },
+    "interaction_events.go": {
+      "gorm.DB": 1,
+      "gorm.io/gorm": 1
     }
   },
   "host_version": 6,
