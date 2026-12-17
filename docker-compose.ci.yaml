@@ -56,6 +56,11 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    # ci#1686: the default 6380 is only a local convenience. Concurrent CI jobs
+    # share the runner host, so the CI workflow always allocates a unique
+    # REDIS_PORT (and BACKEND_PORT above) per job via
+    # .forgejo/scripts/ci-compose-ports.sh and passes it through the env; never
+    # rely on the default inside CI.
     ports:
       - "${REDIS_PORT:-6380}:6379"
     # ci#722 (coder-sandbox readiness gate, ci#666/#638): the queue/state

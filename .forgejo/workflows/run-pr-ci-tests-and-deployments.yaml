@@ -1315,6 +1315,9 @@ jobs:
           echo "Using core-only image: ${BACKEND_IMAGE}"
           docker pull "${BACKEND_IMAGE}"
 
+          # ci#1686: unique compose project + free host ports for this job.
+          source .forgejo/scripts/ci-compose-ports.sh
+          ci_alloc_compose_env BACKEND_PORT REDIS_PORT
           cat > .ci-test.env <<EOF
           BACKEND_IMAGE=${BACKEND_IMAGE}
           AI_API_HOST=
@@ -1325,7 +1328,7 @@ jobs:
           docker compose --env-file .ci-test.env -f docker-compose.ci.yaml up -d --no-deps backend
 
           for i in $(seq 1 90); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:1984/ || true)"
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${BACKEND_PORT}/ || true)"
             if [ "$code" != "000" ]; then
               echo "Core-only backend is reachable (HTTP $code)."
               exit 0
@@ -1333,7 +1336,7 @@ jobs:
             sleep 2
           done
 
-          echo "::error::Timed out waiting for core-only backend on http://127.0.0.1:1984"
+          echo "::error::Timed out waiting for core-only backend on http://127.0.0.1:${BACKEND_PORT}"
           docker compose --env-file .ci-test.env -f docker-compose.ci.yaml logs backend || true
           exit 1
 
@@ -1348,6 +1351,19 @@ jobs:
             docker compose -f docker-compose.ci.yaml logs backend || true
             docker compose -f docker-compose.ci.yaml down -v || true
           fi
+
+
+      - name: Clean up CI compose project (ci#1686)
+        if: always()
+        run: |
+          set -o pipefail
+          project="${COMPOSE_PROJECT_NAME:-}"
+          if [ -z "$project" ]; then
+            echo "No compose project was allocated for this job; nothing to clean up."
+            exit 0
+          fi
+          docker compose -p "$project" -f docker-compose.ci.yaml down -v --remove-orphans \
+            || echo "::warning::Best-effort cleanup of compose project ${project} failed; continuing."
 
   run-pr-ci-go-tests:
     name: Run PR CI Go Tests (${{ matrix.shard }}/4)
@@ -1561,17 +1577,16 @@ jobs:
       - name: Start Redis for Go tests
         if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
         run: |
+          # ci#1686: every job gets its own compose project name plus free host
+          # ports (see .forgejo/scripts/ci-compose-ports.sh), so concurrent jobs
+          # on one runner host no longer fight over the fixed 1984/6380 host
+          # ports. Tearing down THIS project is safe (it is only ever our own
+          # project); we deliberately no longer kill arbitrary containers that
+          # publish 6380, because those now belong to other jobs.
+          source .forgejo/scripts/ci-compose-ports.sh
+          ci_alloc_compose_env REDIS_PORT BACKEND_PORT
           set -euo pipefail
-          # The dind data volume survives between jobs on one runner pod, so a
-          # previous job's redis (this pipeline's or the private Go suite's on
-          # the same pod) can still own 6380 and break the compose network.
-          # One job per pod, so clearing the holder is safe.
-          docker compose -f docker-compose.ci.yaml down --remove-orphans >/dev/null 2>&1 || true
-          holders="$(docker ps -aq --filter 'publish=6380' || true)"
-          if [ -n "${holders}" ]; then
-            docker kill ${holders} >/dev/null 2>&1 || true
-            docker rm -f ${holders} >/dev/null 2>&1 || true
-          fi
+          docker compose -p "${COMPOSE_PROJECT_NAME}" -f docker-compose.ci.yaml down -v --remove-orphans >/dev/null 2>&1 || true
           # docker.io occasionally answers manifest pulls with a transient 502;
           # retry the pull a few times so a registry hiccup does not fail the
           # whole Go test shard.
@@ -1604,13 +1619,16 @@ jobs:
         continue-on-error: true
         working-directory: backend
         env:
-          ASYNQ_REDIS_ADDR: 127.0.0.1:6380
           SHARD_INDEX: ${{ matrix.shard }}
           # Must match the matrix list above: Forgejo leaves
           # `strategy.job-total` empty and awk then selects all packages.
           SHARD_TOTAL: "4"
         run: |
           set -euo pipefail
+          # ci#1686: REDIS_PORT/REDIS is allocated per job (see
+          # .forgejo/scripts/ci-compose-ports.sh), so build the address here
+          # instead of pinning 127.0.0.1:6380 at workflow-parse time.
+          export ASYNQ_REDIS_ADDR="127.0.0.1:${REDIS_PORT}"
           # Greedy least-loaded split, weighted by the last measured package
           # times (api/chats and api/bots dominate; a plain round-robin put
           # both heavy packages on one shard). Re-measure and adjust when a
@@ -1704,6 +1722,19 @@ jobs:
           else
             echo "Go suite shard ${{ matrix.shard }}/4: skipped."
           fi
+
+
+      - name: Clean up CI compose project (ci#1686)
+        if: always()
+        run: |
+          set -o pipefail
+          project="${COMPOSE_PROJECT_NAME:-}"
+          if [ -z "$project" ]; then
+            echo "No compose project was allocated for this job; nothing to clean up."
+            exit 0
+          fi
+          docker compose -p "$project" -f docker-compose.ci.yaml down -v --remove-orphans \
+            || echo "::warning::Best-effort cleanup of compose project ${project} failed; continuing."
 
   run-pr-ci-e2e-plan:
     name: Plan PR CI E2E Shards
@@ -1941,6 +1972,9 @@ jobs:
           echo "Using prebuilt backend image: ${BACKEND_IMAGE}"
           docker pull "${BACKEND_IMAGE}"
 
+          # ci#1686: unique compose project + free host ports for this job.
+          source .forgejo/scripts/ci-compose-ports.sh
+          ci_alloc_compose_env BACKEND_PORT REDIS_PORT
           cat > .ci-e2e.env <<EOF
           BACKEND_IMAGE=${BACKEND_IMAGE}
           ROOT_CREDENTIALS=admin:AdminPass1!
@@ -1963,7 +1997,7 @@ jobs:
           docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml up -d --no-deps backend
 
           for i in $(seq 1 60); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:1984/ || true)"
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${BACKEND_PORT}/ || true)"
             if [ "$code" != "000" ]; then
               echo "E2E test backend is reachable (HTTP $code)."
               exit 0
@@ -1971,7 +2005,7 @@ jobs:
             sleep 1
           done
 
-          echo "::error::Timed out waiting for local backend on http://127.0.0.1:1984"
+          echo "::error::Timed out waiting for local backend on http://127.0.0.1:${BACKEND_PORT}"
           docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml logs backend || true
           exit 1
 
@@ -1981,13 +2015,14 @@ jobs:
         continue-on-error: true
         working-directory: development/ci/e2e
         env:
-          OPEN_CHAT_BASE_URL: http://127.0.0.1:1984
           OPEN_CHAT_USERNAME: admin
           OPEN_CHAT_PASSWORD: AdminPass1!
           CI: "true"
           E2E_WORKERS: ${{ vars.E2E_WORKERS || needs.run-pr-ci-e2e-plan.outputs.workers }}
         run: |
           set -euo pipefail
+          # ci#1686: BACKEND_PORT is allocated per job instead of pinning 1984.
+          export OPEN_CHAT_BASE_URL="http://127.0.0.1:${BACKEND_PORT}"
           # Run the selected shard with concurrent workers. Playwright's built-in
           # --shard/--workers flags make the suite split-able and parallelisable;
           # --pass-with-no-tests keeps an empty shard (over-split) green.
@@ -2036,6 +2071,19 @@ jobs:
             echo "::error::Playwright E2E tests failed (shard ${{ matrix.shard }}/${{ needs.run-pr-ci-e2e-plan.outputs.shards }})."
             exit 1
           fi
+
+
+      - name: Clean up CI compose project (ci#1686)
+        if: always()
+        run: |
+          set -o pipefail
+          project="${COMPOSE_PROJECT_NAME:-}"
+          if [ -z "$project" ]; then
+            echo "No compose project was allocated for this job; nothing to clean up."
+            exit 0
+          fi
+          docker compose -p "$project" -f docker-compose.ci.yaml down -v --remove-orphans \
+            || echo "::warning::Best-effort cleanup of compose project ${project} failed; continuing."
 
   sandbox-android-image-ensure:
     name: Ensure Android Sandbox Image
