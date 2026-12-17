@@ -85,7 +85,7 @@ if [ ! -x "$PIP" ]; then
   log "ERROR: venv at $VENV has no pip (ensurepip missing); install python3-venv in the runner image"
   exit 1
 fi
-"$PIP" install --quiet --upgrade pip
+"$VENV_BIN/python" -m pip install --quiet --upgrade pip
 
 # The git-based fallback below talks to git.msgmate.io. Install the credential
 # helper from development/scripts/git-credentials.sh so private repositories can
@@ -96,10 +96,10 @@ if [ -n "${FORGEJO_TOKEN:-}" ] && [ -x "$REPO_ROOT/development/scripts/git-crede
 fi
 
 if [ -d "$REPO_ROOT/development/build-tools/openchat_integrations" ]; then
-  "$PIP" install --quiet "$REPO_ROOT/development/build-tools"
+  "$VENV_BIN/python" -m pip install --quiet "$REPO_ROOT/development/build-tools"
 else
   log "pinned build-tools payload missing; falling back to upstream (needs FORGEJO_TOKEN for the private repo)"
-  "$PIP" install --quiet "git+https://git.msgmate.io/open-chat/open-chat-go-build-tools.git"
+  "$VENV_BIN/python" -m pip install --quiet "git+https://git.msgmate.io/open-chat/open-chat-go-build-tools.git"
 fi
 
 if ! runnable "$CLI"; then
