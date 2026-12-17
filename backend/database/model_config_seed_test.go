@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -343,5 +344,96 @@ func TestSeedModelConfigsAcceptsInlineExtraModelsJSON(t *testing.T) {
 	}
 	if !row.AssignedToBot("bot") {
 		t.Fatalf("expected inline extra model assigned to bot")
+	}
+}
+
+func setModelAllowlistForTest(t *testing.T, value string) {
+	t.Helper()
+	prev := runtimecfg.GetAll()
+	next := make(map[string]runtimecfg.Value, len(prev)+1)
+	for key, cfg := range prev {
+		next[key] = cfg
+	}
+	next[ModelAllowlistEnv] = runtimecfg.Value{Value: value, Sensitive: false}
+	runtimecfg.SetAll(next)
+	t.Cleanup(func() {
+		runtimecfg.SetAll(prev)
+	})
+}
+
+func TestParseModelAllowlist(t *testing.T) {
+	got := ParseModelAllowlist(" deepseek/deepseek-v4.1-flash-1017, gpt-5.5,,deepseek/deepseek-v4.1-flash-1017 \n")
+	want := []string{"deepseek/deepseek-v4.1-flash-1017", "gpt-5.5"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ParseModelAllowlist: got %v want %v", got, want)
+	}
+	if got := ParseModelAllowlist("   "); len(got) != 0 {
+		t.Fatalf("expected empty allowlist for blank input, got %v", got)
+	}
+}
+
+// The startup seed re-publishes every model in the embedded defaults. An
+// operator allowlist must win over that, otherwise a deployment cannot keep a
+// reduced catalogue (the seed would resurrect the hidden models on every
+// restart).
+func TestSeedModelConfigsAppliesModelAllowlist(t *testing.T) {
+	setExtraModelsJSONForTest(t, "")
+	allowed := []string{"deepseek/deepseek-v4.1-flash-1017", "gpt-5.5"}
+	setModelAllowlistForTest(t, strings.Join(allowed, ","))
+
+	DB := SetupTestDatabase(t, DBConfig{
+		Backend:  "sqlite",
+		FilePath: filepath.Join(t.TempDir(), "allowlist.db"),
+		Debug:    false,
+		ResetDB:  true,
+	})
+	if err := SeedModelConfigs(DB); err != nil {
+		t.Fatalf("SeedModelConfigs failed: %v", err)
+	}
+
+	var public []ModelConfig
+	if err := DB.Where("is_public = ?", true).Find(&public).Error; err != nil {
+		t.Fatalf("failed loading published models: %v", err)
+	}
+	published := make([]string, 0, len(public))
+	for _, row := range public {
+		published = append(published, row.ModelID)
+		if !row.IsDefault {
+			t.Fatalf("published model %q should stay a default", row.ModelID)
+		}
+	}
+	if !reflect.DeepEqual(sortedCopy(published), sortedCopy(allowed)) {
+		t.Fatalf("published models: got %v want %v", sortedCopy(published), sortedCopy(allowed))
+	}
+
+	var hidden ModelConfig
+	if err := DB.Where("owner_user_id IS NULL AND model_id = ?", "nvidia/nemotron-3.5-lightning").First(&hidden).Error; err != nil {
+		t.Fatalf("expected the non-allowlisted embedded model to still exist: %v", err)
+	}
+	if hidden.IsPublic || hidden.IsDefault {
+		t.Fatalf("non-allowlisted model must be hidden, got public=%v default=%v", hidden.IsPublic, hidden.IsDefault)
+	}
+}
+
+func TestApplyModelAllowlistIsNoOpWithoutConfiguration(t *testing.T) {
+	setExtraModelsJSONForTest(t, "")
+	setModelAllowlistForTest(t, "")
+
+	DB := SetupTestDatabase(t, DBConfig{
+		Backend:  "sqlite",
+		FilePath: filepath.Join(t.TempDir(), "no_allowlist.db"),
+		Debug:    false,
+		ResetDB:  true,
+	})
+	if err := SeedModelConfigs(DB); err != nil {
+		t.Fatalf("SeedModelConfigs failed: %v", err)
+	}
+
+	var published int64
+	if err := DB.Model(&ModelConfig{}).Where("is_public = ?", true).Count(&published).Error; err != nil {
+		t.Fatalf("failed counting published models: %v", err)
+	}
+	if published == 0 {
+		t.Fatal("expected the seeded catalogue to stay published without an allowlist")
 	}
 }
