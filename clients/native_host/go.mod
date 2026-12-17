@@ -320,3 +320,13 @@ replace github.com/msgmate-io/open-chat-go-community-coder-integration => ../int
 replace github.com/msgmate-io/open-chat-go-product-landing-pages => ../integrations/product_landing_pages
 
 replace github.com/msgmate-io/open-chat-go-intentity-provider-integration => ../integrations/intentity_provider_integration
+
+replace github.com/msgmate-io/open-chat-go-code-factory-integration => ../integrations/code_factory_integration
+
+replace github.com/msgmate-io/open-chat-go-company-workspace => ../integrations/company_workspace_integration
+
+replace github.com/msgmate-io/open-chat-go-followup-integration => ../integrations/followup_integration
+
+replace github.com/msgmate-io/open-chat-go-prometheus-metrics => ../integrations/prometheus_metrics
+
+replace github.com/msgmate-io/open-chat-go-whitelabel-integration => ../integrations/whitelabel_integration
