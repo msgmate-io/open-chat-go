@@ -44,7 +44,6 @@ require (
 	github.com/chai2010/gettext-go v1.0.2 // indirect
 	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
-	github.com/coreos/go-oidc/v3 v3.21.0 // indirect
 	github.com/creachadair/msync v0.7.1 // indirect
 	github.com/cyphar/filepath-securejoin v0.7.0 // indirect
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
@@ -57,13 +56,10 @@ require (
 	github.com/fatih/color v1.18.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/gaissmai/bart v0.26.1 // indirect
-	github.com/gdamore/encoding v1.0.1 // indirect
-	github.com/gdamore/tcell/v2 v2.13.10 // indirect
 	github.com/glebarez/go-sqlite v1.22.0 // indirect
 	github.com/glebarez/sqlite v1.11.0 // indirect
 	github.com/go-errors/errors v1.4.2 // indirect
 	github.com/go-gorp/gorp/v3 v3.1.0 // indirect
-	github.com/go-jose/go-jose/v4 v4.1.4 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260820222146-c27c302e5fc3 // indirect
 	github.com/go-logr/logr v1.4.3 // indirect
 	github.com/go-openapi/jsonpointer v1.0.0 // indirect
@@ -110,7 +106,6 @@ require (
 	github.com/lann/ps v0.0.0-20150810152359-62de8c46ede0 // indirect
 	github.com/lib/pq v1.12.3 // indirect
 	github.com/liggitt/tabwriter v0.0.0-20181228230101-89fcab3d43de // indirect
-	github.com/lucasb-eyer/go-colorful v1.3.0 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/mattn/go-runewidth v0.0.14 // indirect
@@ -140,12 +135,6 @@ require (
 	github.com/msgmate-io/msgmate-coder-integration v0.0.0 // indirect
 	github.com/msgmate-io/msgmate-tvault-integration v0.0.0 // indirect
 	github.com/msgmate-io/notifications-integration v0.0.0 // indirect
-	github.com/msgmate-io/open-chat-go-code-factory-integration v0.0.0-00010101000000-000000000000 // indirect
-	github.com/msgmate-io/open-chat-go-company-workspace v0.0.0-00010101000000-000000000000 // indirect
-	github.com/msgmate-io/open-chat-go-followup-integration v0.0.0-00010101000000-000000000000 // indirect
-	github.com/msgmate-io/open-chat-go-intentity-provider-integration v0.0.0-00010101000000-000000000000 // indirect
-	github.com/msgmate-io/open-chat-go-prometheus-metrics v0.0.0-00010101000000-000000000000 // indirect
-	github.com/msgmate-io/open-chat-go-whitelabel-integration v0.0.0-00010101000000-000000000000 // indirect
 	github.com/msgmate-io/opencode-integration v0.0.0 // indirect
 	github.com/msgmate-io/rest-api-tool-integration v0.0.0 // indirect
 	github.com/msgmate-io/signal-integration v0.0.0 // indirect
@@ -186,7 +175,7 @@ require (
 	github.com/prometheus-community/pro-bing v0.4.0 // indirect
 	github.com/redis/go-redis/v9 v9.14.1 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
-	github.com/rivo/uniseg v0.4.7 // indirect
+	github.com/rivo/uniseg v0.4.4 // indirect
 	github.com/robfig/cron/v3 v3.0.1 // indirect
 	github.com/rs/zerolog v1.35.1 // indirect
 	github.com/rubenv/sql-migrate v1.8.1 // indirect
@@ -222,7 +211,7 @@ require (
 	golang.org/x/mobile v0.0.0-20260709172247-6129f5bee9d5 // indirect
 	golang.org/x/mod v0.40.0 // indirect
 	golang.org/x/net v0.58.0 // indirect
-	golang.org/x/oauth2 v0.38.0 // indirect
+	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.22.0 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/term v0.45.0 // indirect
@@ -299,6 +288,7 @@ replace github.com/msgmate-io/git-integration => ../integrations/git_integration
 
 replace github.com/msgmate-io/kubernetes-integration => ../integrations/kubernetes_integration
 
+
 replace github.com/msgmate-io/builders-toolbox-integration => ../integrations/builders_toolbox_integration
 
 replace github.com/msgmate-io/internal-automations-integration => ../integrations/internal_automations_integration
@@ -319,6 +309,7 @@ replace github.com/msgmate-io/tailscale-integration => ../integrations/tailscale
 
 replace github.com/msgmate-io/tui-integration => ../integrations/tui_integration
 
+
 require (
 	github.com/msgmate-io/open-chat-go-community-coder-integration v0.0.0
 	github.com/msgmate-io/open-chat-go-product-landing-pages v0.0.0
@@ -329,13 +320,3 @@ replace github.com/msgmate-io/open-chat-go-community-coder-integration => ../int
 replace github.com/msgmate-io/open-chat-go-product-landing-pages => ../integrations/product_landing_pages
 
 replace github.com/msgmate-io/open-chat-go-intentity-provider-integration => ../integrations/intentity_provider_integration
-
-replace github.com/msgmate-io/open-chat-go-code-factory-integration => ../integrations/code_factory_integration
-
-replace github.com/msgmate-io/open-chat-go-company-workspace => ../integrations/company_workspace_integration
-
-replace github.com/msgmate-io/open-chat-go-followup-integration => ../integrations/followup_integration
-
-replace github.com/msgmate-io/open-chat-go-prometheus-metrics => ../integrations/prometheus_metrics
-
-replace github.com/msgmate-io/open-chat-go-whitelabel-integration => ../integrations/whitelabel_integration
