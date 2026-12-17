@@ -1029,8 +1029,8 @@ implementation interaction:
 
 | knob | plan lane | implementation lane |
 | --- | --- | --- |
-| `tool_call_max_total` | `100` | per-chat default (`500`) |
-| `tool_call_max_failed` | `10` | per-chat default |
+| total execution allowance | `100` | per-chat default (`500`) |
+| failed-call allowance | `10` | per-chat default |
 | wall clock | `900s` | unbounded per turn |
 
 Plan mode already rejects mutating calls, so every rejected `coder_bash` is a
@@ -1052,8 +1052,8 @@ which removes one workspace setup and one tool-context load per ticket.
 
 **Escalation.** When a plan interaction has not posted a plan, the loop
 escalates the ticket to the implement lane (or flags it for a human) instead of
-planning again as soon as one of these holds: `tool_call_max_failed` reached
-(`failed_tool_budget_exhausted`), `tool_call_max_total` reached
+planning again as soon as one of these holds: the failed-call allowance reached
+(`failed_tool_budget_exhausted`), the total execution allowance reached
 (`tool_budget_exhausted`), `escalate_after_calls` (`60`) reached without a plan,
 or the wall-clock budget spent. A posted plan always wins, so a long but
 productive planning turn is never penalised.
