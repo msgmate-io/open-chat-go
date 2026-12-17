@@ -118,7 +118,17 @@ jobs:
         run: echo "::warning::open-chat core release assets are not published on git.msgmate.io yet (ci#1620); skipping nix build .#open-chat and the binary smoke test."
 
       - name: Check flake
-        run: nix flake check --print-build-logs
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.pin.outputs.published }}" = "true" ]; then
+            nix flake check --print-build-logs
+          else
+            # Evaluates every output and check without building: with the core
+            # release assets still unpublished (ci#1620) a full check would
+            # fail on the 404 of the pinned tarball, which proves nothing about
+            # this change.
+            nix flake check --no-build --print-build-logs
+          fi
 
       - name: Build default package
         if: steps.pin.outputs.published == 'true'
