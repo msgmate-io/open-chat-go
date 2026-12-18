@@ -48,17 +48,17 @@ ok() { printf 'ok - %s\n' "$*"; }
 #       the promotion flow does NOT close/recreate its PR (ci#833 / G2).
 #       (This guard file itself needs no entry: scan_files skips it.)
 #   * .forgejo/workflows/run-pr-ci-tests-and-deployments.yaml
-#       Two pre-existing, *attributed* closers: the stale `main` -> `production`
-#       promotion PR close (followed by a `Superseded by ...` comment) and the
-#       `Closes ...` linked-issue close in `close-linked-ci-issues` (which posts
-#       `Closed by #<pr> ..., merged as <sha>` first). Both are allow-listed with
-#       an explicit count so the list cannot grow silently; new hits in this file
-#       still fail.
+#       Two pre-existing, *attributed* closers: the duplicate dev -> main
+#       promotion PR convergence and the `Closes ...` linked-issue close in
+#       `close-linked-ci-issues` (which posts `Closed by #<pr> ..., merged as
+#       <sha>` first). Both are allow-listed with an explicit count so the list
+#       cannot grow silently; new hits in this file still fail. The main ->
+#       production promotion flow refreshes in place and has no closer.
 # ---------------------------------------------------------------------------
 ALLOWED_ENTRIES="$(cat <<'ALLOW'
 backend/api/msgmate/tools/github_pr_edit_tool.go|*|typed-tool close path (guarded + receipt)
 development/scripts/tests/test_production_promotion_pr_labels.sh|*|negative assertion only
-.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml|3|pre-existing attributed closers (promotion PR, linked issue, duplicate promotion PR convergence)
+.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml|2|pre-existing attributed closers (linked issue and duplicate promotion PR convergence)
 ALLOW
 )"
 
