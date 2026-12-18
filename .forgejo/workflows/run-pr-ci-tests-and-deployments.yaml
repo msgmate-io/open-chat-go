@@ -3966,6 +3966,16 @@ jobs:
           set -euo pipefail
           bash development/ci/scripts/ci-flows/tests/test_merge_gate_verdict.sh
 
+      # ci#1300: production promotion labels must be present in the first
+      # `opened` payload and verified after create/refresh. Label events do not
+      # retrigger PR CI, so a trailing label POST can otherwise leave every
+      # suite skipped. This hermetic check inspects the shipped workflow step.
+      - name: Production promotion PR label unit tests
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/tests/test_production_promotion_pr_labels.sh
+          bash development/scripts/tests/test_production_promotion_pr_labels.sh
+
       # ci#1367: the `dev` -> `main` hop is the only deployment path to
       # ci.msgmate.io and it failed silently - three dev runs died at "Set up
       # job" in ~1s with no PR, no preview deployment and no explanation. Pin
@@ -5619,23 +5629,21 @@ jobs:
               "${api}/issues/$1/comments" -d "$(jq -n --arg b "$2" '{body:$b}')" >/dev/null
           }
           # Forgejo rejects the whole add-labels request when one name is
-          # unknown ("label does not exist"), which is how this PR ended up with
-          # a single label: create the human-approval label if it is missing,
-          # then add names one at a time so an optional label cannot erase the
-          # required set.
+          # unknown ("label does not exist"). Create the human-approval label
+          # if it is missing so it is included in the resolved automated set.
           ensure_label() {
             local name="$1" color="$2" desc="$3"
             if ! curl -fsSL -H "Authorization: Bearer ${PR_TOKEN}" \
                 "${api}/labels/$(jq -rn --arg n "$name" '$n|@uri')" >/dev/null 2>&1; then
               curl -fsSL -X POST -H "Authorization: Bearer ${PR_TOKEN}" \
                 -H "Content-Type: application/json" "${api}/labels" \
-                -d "$(jq -n --arg n "$name" --arg c "$color" --arg d "$desc" '{name:$n,color:$c,description:$d}')" >/dev/null || true
+                -d "$(jq -n --arg n "$name" --arg c "$color" --arg d "$desc" '{name:$n,color:$c,description:$d}')" >/dev/null
             fi
           }
-          add_label_one() {
-            curl -fsSL -X POST -H "Authorization: Bearer ${PR_TOKEN}" \
-              -H "Content-Type: application/json" "${api}/issues/$1/labels" \
-              -d "$(jq -n --arg l "$2" '{labels:[$l]}')" >/dev/null || true
+          add_labels() {
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer ${PR_TOKEN}" -H "Content-Type: application/json" \
+              "${api}/issues/$1/labels" -d "$(jq -n --argjson l "$2" '{labels:$l}')" >/dev/null
           }
           ensure_label "human approval required" "b60205" "The production <- main PR is the ONLY human deploy-approval gate"
           compare_json="$(curl -fsSL \
@@ -5697,49 +5705,96 @@ jobs:
               | jq -r '[.[] | select(.state == "open" and (.head.ref // "") == "main" and (.base.ref // "") == "production")][0].number // ""'
           )"
 
+          # ci#1300: resolve the automated labels once, then include their IDs
+          # in the create body. Label events are excluded from
+          # `pull_request.types` (ci#1267), so a trailing label POST would leave
+          # the first `opened` run without the suite snapshot. An empty
+          # resolved set is fatal rather than silently producing an unlabelled
+          # promotion PR.
+          automated_labels='["human approval required","test","e2e","test-core-only","sandbox-test","build","slow-android-build-test","deploy"]'
+          automated_label_set="$(curl -fsSL \
+            -H "Authorization: Bearer ${PR_TOKEN}" \
+            -H "Accept: application/json" \
+            "${api}/labels?limit=100" \
+            | jq -c --argjson want "$automated_labels" \
+                '[.[] | select(.name as $n | $want | index($n)) | {id: .id, name: .name}]')"
+          label_ids="$(printf '%s' "${automated_label_set}" | jq -c '[.[].id]')"
+          expected_labels="$(printf '%s' "${automated_label_set}" | jq -c '[.[].name]')"
+          if [ -z "${label_ids}" ] || [ "${label_ids}" = "null" ] || [ "${label_ids}" = "[]" ]; then
+            echo "::error::Could not resolve any automated label IDs; refusing to open a promotion PR whose CI run would see no labels (ci#1300)."
+            exit 1
+          fi
+
           if [ -n "$existing_pr_number" ]; then
-            # ci#833 follow-up (G2): unlike the `dev` -> `main` hop, this
-            # `main` -> `production` hop still closes and recreates its promotion
-            # PR. Closing a PR cancels the labelled CI run of the superseded one,
-            # which is exactly the failure mode the `dev` -> `main` job was
-            # changed to avoid; keeping this hop on close-and-recreate is
-            # deliberate for now (the production PR's label set is applied after
-            # creation), but the asymmetry is a known residual risk rather than a
-            # documented invariant of the release flow.
-            echo "Closing stale production promotion PR #${existing_pr_number} before opening a fresh one."
+            # Refresh the branch-to-branch PR in place. Closing it would cancel
+            # its labelled CI run (ci#833 / G2); a newer main is already part
+            # of the open PR and needs no close/recreate cycle.
+            echo "Refreshing the open production promotion PR #${existing_pr_number} in place."
             curl -fsSL -X PATCH \
               -H "Authorization: Bearer ${PR_TOKEN}" \
               -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
               "${{ github.server_url }}/api/v1/repos/${REPOSITORY}/pulls/${existing_pr_number}" \
-              -d '{"state":"closed"}'
+              -d "$(jq -n --arg title "$title" --arg body "$body" '{title: $title, body: $body}')" \
+              >/dev/null
             add_comment "${existing_pr_number}" \
-              "Superseded by a fresh production promotion PR (\`main\` → \`production\`)."
+              "Refreshed for the latest merge to \`main\` (promoted commit \`${PROMOTED_SHA}\`)."
+            pr_number="${existing_pr_number}"
+          else
+            echo "Creating production promotion PR from main to production with its automated label set inline."
+            pr_number="$(
+              curl -fsSL -X POST \
+                -H "Authorization: Bearer ${PR_TOKEN}" \
+                -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "${{ github.server_url }}/api/v1/repos/${REPOSITORY}/pulls" \
+                -d "$(jq -n \
+                  --arg title "$title" \
+                  --arg body "$body" \
+                  --arg head "main" \
+                  --arg base "production" \
+                  --argjson labels "$label_ids" \
+                  '{title: $title, body: $body, head: $head, base: $base, labels: $labels}')" \
+                | jq -r '.number // ""'
+            )"
+            if [ -z "${pr_number}" ] || [ "${pr_number}" = "null" ]; then
+              echo "::error::Could not create the production promotion PR (main -> production); see the API response above."
+              exit 1
+            fi
           fi
 
-          echo "Creating production promotion PR from main to production."
-          pr_number="$(
-            curl -fsSL -X POST \
-              -H "Authorization: Bearer ${PR_TOKEN}" \
-              -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${{ github.server_url }}/api/v1/repos/${REPOSITORY}/pulls" \
-              -d "$(jq -n \
-                --arg title "$title" \
-                --arg body "$body" \
-                --arg head "main" \
-                --arg base "production" \
-                '{title: $title, body: $body, head: $head, base: $base}')" \
-              | jq -r '.number // ""'
-          )"
-          if [ -z "${pr_number}" ] || [ "${pr_number}" = "null" ]; then
-            echo "::error::Could not create the production promotion PR (main -> production); see the API response above."
+          # The create call already carries the labels. On refresh, and for any
+          # label the create API ignored, attach only the missing names in one
+          # request instead of re-posting the full set.
+          applied_labels="$(curl -fsSL \
+            -H "Authorization: Bearer ${PR_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "${api}/issues/${pr_number}/labels?per_page=100" \
+            | jq -c '[.[].name]')"
+          missing_labels="$(jq -c --argjson applied "$applied_labels" \
+            '[.[] | select(. as $n | $applied | index($n) | not)]' \
+            <<< "${expected_labels}")"
+          if [ "${missing_labels}" != "[]" ]; then
+            echo "Promotion PR #${pr_number} is missing automated labels ${missing_labels}; attaching them."
+            add_labels "${pr_number}" "${missing_labels}"
+          fi
+
+          # Verify the persisted set and fail loudly if any required label is
+          # still absent; a silent label failure must not become an all-skipped
+          # promotion run.
+          verified_labels="$(curl -fsSL \
+            -H "Authorization: Bearer ${PR_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "${api}/issues/${pr_number}/labels?per_page=100" \
+            | jq -c '[.[].name]')"
+          still_missing="$(jq -c --argjson applied "$verified_labels" \
+            '[.[] | select(. as $n | $applied | index($n) | not)]' \
+            <<< "${expected_labels}")"
+          if [ "${still_missing}" != "[]" ]; then
+            echo "::error::Production promotion PR #${pr_number} is still missing the automated labels ${still_missing}; its CI run would skip suites (ci#1300)."
             exit 1
           fi
-
-          for label in "human approval required" test e2e test-core-only sandbox-test build slow-android-build-test deploy; do
-            add_label_one "${pr_number}" "$label"
-          done
+          echo "Production promotion PR #${pr_number} carries the full automated label set: ${verified_labels}"
 
           echo "Production promotion PR: ${GITHUB_SERVER_URL}/${REPOSITORY}/pull/${pr_number}"
           # This hop is the one human gate: explicitly record that no automation
