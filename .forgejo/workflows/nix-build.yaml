@@ -41,7 +41,13 @@ jobs:
         # instead (the self-hosted runners already ship a warm store, so this is
         # normally a no-op) and write the same nix.conf the action used to write.
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # ci#1702: `secrets.GITHUB_TOKEN` is the Forgejo/Gitea token on this
+          # instance, NOT a GitHub PAT. Writing it into
+          # `access-tokens = github.com=<token>` made nix authenticate against
+          # github.com with a foreign credential, so GitHub answered
+          # `401 Bad credentials` instead of serving the nixpkgs tarball
+          # anonymously. Only a dedicated GitHub PAT secret may be used here.
+          GH_PAT: ${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.config/nix"
@@ -49,9 +55,21 @@ jobs:
           experimental-features = nix-command flakes
           build-users-group =
           NIXCONF
-          if [ -n "${GITHUB_TOKEN:-}" ]; then
-            echo "access-tokens = github.com=${GITHUB_TOKEN}" >> "$HOME/.config/nix/nix.conf"
-          fi
+          # ci#1702: append the GitHub access token only when a dedicated GitHub
+          # PAT exists and actually looks like one (ghp_ / github_pat_).
+          # Otherwise leave github.com unauthenticated so github.com inputs
+          # (e.g. the nixpkgs tarball) are fetched anonymously.
+          case "${GH_PAT:-}" in
+            ghp_*|github_pat_*)
+              echo "access-tokens = github.com=${GH_PAT}" >> "$HOME/.config/nix/nix.conf"
+              ;;
+            '')
+              echo "No GitHub PAT secret configured; fetching github.com inputs anonymously."
+              ;;
+            *)
+              echo "::warning::Ignoring the GitHub token secret: it is not a GitHub PAT (expected a ghp_ or github_pat_ prefix). Fetching github.com inputs anonymously."
+              ;;
+          esac
           # This is a single-user install into a root container: there is no
           # `nixbld` group, so an inherited build-users-group makes even the
           # installer's own `nix-env` calls fail. Clear it for this step.
