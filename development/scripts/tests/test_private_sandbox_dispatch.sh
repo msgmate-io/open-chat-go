@@ -91,6 +91,12 @@ if grep -Eq 'LABEL_TAGS:.*outputs\.should_sandbox_tags' <<< "$step_env"; then
 else
   fail "the dispatch step is wired to outputs.should_sandbox_tags"
 fi
+if grep -Fq 'CI_REPO: msgmate-io/open-chat-go-private-simulation-tests' <<< "$step_env" \
+  && grep -Fq 'IMAGE_URL: ${{ needs.build-backend-image-once.outputs.full_image_url }}' <<< "$step_env"; then
+  pass "the dispatch targets the simulation repository with the full PR-head image"
+else
+  fail "the dispatch targets the simulation repository with the full PR-head image"
+fi
 
 # The old, broken truthiness test must not come back: `should_sandbox_test` is a
 # label string, so only "non-empty" can mean enabled.
@@ -117,6 +123,27 @@ if [ -n "$job_block" ]; then
   pass "private dispatch job extracted from the workflow"
 else
   fail "private dispatch job extracted from the workflow (anchor moved?)"
+fi
+
+build_job_block="$(
+  awk '
+    /^  build-backend-image-once:/ { job = 1; next }
+    job && /^  [a-zA-Z0-9_-]+:$/ { exit }
+    job { print }
+  ' "$workflow"
+)"
+if grep -Fq 'full_image_url:' <<< "$build_job_block" \
+  && grep -Fq 'INTEGRATION_PROFILE=full' <<< "$build_job_block" \
+  && grep -Fq 'steps.full_image.outputs.image_url' <<< "$build_job_block"; then
+  pass "the image job builds and exports a full PR-head image"
+else
+  fail "the image job builds and exports a full PR-head image"
+fi
+
+if grep -Fq 'CI_REPO: msgmate-io/open-chat-go-private-simulation-tests' "$workflow"; then
+  pass "the private verdict gate reads the simulation repository"
+else
+  fail "the private verdict gate reads the simulation repository"
 fi
 
 # The job guard decides whether the dispatch step runs at all. It must treat a
@@ -248,11 +275,11 @@ esac
 STUB
 chmod +x "${work}/bin/curl"
 
-# run_step <should-sandbox> <label-tags> <capture-file>
+# run_step <should-sandbox> <label-tags> <capture-file> [record-input]
 # Runs the extracted shell exactly as the runner would, with the outputs the
 # label detection step produces, and captures the dispatch body.
 run_step() {
-  local should="$1" tags="$2" capture="$3"
+  local should="$1" tags="$2" capture="$3" record="${4:-}"
   rm -f "$capture"
   (
     cd "$repo_root"
@@ -264,16 +291,18 @@ run_step() {
       CI_DISPATCH_TOKEN=test-dispatch-token \
       CI_REF_INPUT=main \
       LW_REF_INPUT=main \
-      CI_REPO=msgmate-io/open-chat-go-ci \
+      CI_REPO=msgmate-io/open-chat-go-private-simulation-tests \
       TARGET_REF=main \
-      IMAGE_URL= \
+      IMAGE_URL=git.msgmate.io/open-chat/open-chat-go:pr-42-0123456789ab-full \
       SOURCE_REPO=msgmate-io/open-chat-go \
       PR_NUMBER=42 \
       SOURCE_SHA=0123456789abcdef0123456789abcdef01234567 \
+      BASE_REF=production \
       BOT_USER=tims-ci \
       LABEL_TAGS="$tags" \
       PRIVATE_SANDBOX_TAGS= \
       SHOULD_SANDBOX="$should" \
+      RECORD_INPUT="$record" \
       SANDBOX_DISPATCH_CAPTURE="$capture" \
       bash -c "$run_block"
   ) > "${work}/step.log" 2>&1 || {
@@ -290,6 +319,12 @@ if run_step "sandbox-test:lw" "lw" "$capture"; then
     "a 'sandbox-test:<tag>' label dispatches sandbox_enabled=true"
   assert_eq "lw" "$(jq -r '.inputs.tags' "$capture")" \
     "the label's tag set is forwarded as tags"
+  assert_eq "git.msgmate.io/open-chat/open-chat-go:pr-42-0123456789ab-full" "$(jq -r '.inputs.backend_image' "$capture")" \
+    "the dispatch forwards the full PR-head image"
+  assert_eq "production" "$(jq -r '.inputs.base_ref' "$capture")" \
+    "the dispatch forwards the production base ref"
+  assert_eq "replay" "$(jq -r '.inputs.freeze_mode' "$capture")" \
+    "an ordinary sandbox dispatch defaults to frozen replay"
 else
   fail "dispatch step succeeds for a tagged sandbox label"
 fi
@@ -318,6 +353,17 @@ if run_step "" "" "$capture"; then
     "no sandbox label dispatches sandbox_enabled=false"
 else
   fail "dispatch step succeeds without a sandbox label"
+fi
+
+capture="${work}/payload-record.json"
+if run_step "sandbox-record" "lw" "$capture" "sandbox-record"; then
+  pass "dispatch step succeeds for a recording label"
+  assert_eq "record" "$(jq -r '.inputs.freeze_mode' "$capture")" \
+    "a recording dispatch explicitly selects live record mode"
+  assert_eq "true" "$(jq -r '.inputs.record' "$capture")" \
+    "a recording dispatch retains interaction recording"
+else
+  fail "dispatch step succeeds for a recording label"
 fi
 
 # --- report -----------------------------------------------------------------

@@ -995,6 +995,7 @@ jobs:
       needs.run-pr-ci-tests-and-deployments.result == 'success'
     outputs:
       image_url: ${{ steps.image.outputs.image_url }}
+      full_image_url: ${{ steps.full_image.outputs.image_url }}
       image_digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Evaluate job guard
@@ -1207,6 +1208,44 @@ jobs:
           set -euo pipefail
           echo "Built image: ${{ steps.image.outputs.image_url }}"
           echo "Image digest: ${{ steps.build.outputs.digest }}"
+
+      # The private simulation suite drives the complete frontend and private
+      # integrations. The core-only image above is not sufficient: it has no
+      # chat route and makes recordings return Page Not Found. Build a second,
+      # provenance-bound full image when the sandbox suite was requested, and
+      # hand that exact image to the private suite dispatch below.
+      - name: Materialize full integrations for private sandbox
+        if: steps.guard.outputs.should_run == 'true' && needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != ''
+        run: |
+          set -euo pipefail
+          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
+          BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
+          "$BUILD_TOOLS" sync --frozen --profile full-ci
+
+      - name: Resolve full private-sandbox image metadata
+        if: steps.guard.outputs.should_run == 'true' && needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != ''
+        id: full_image
+        run: |
+          set -euo pipefail
+          CORE_IMAGE_URL="${{ steps.image.outputs.image_url }}"
+          [ -n "$CORE_IMAGE_URL" ] || { echo "::error::core image URL is empty"; exit 1; }
+          echo "image_url=${CORE_IMAGE_URL}-full" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push full private-sandbox image
+        if: steps.guard.outputs.should_run == 'true' && needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != ''
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: prod-alpine
+          push: true
+          tags: ${{ steps.full_image.outputs.image_url }}
+          build-args: |
+            INTEGRATION_PROFILE=full
+          build-contexts: |
+            gobuildcache=${{ runner.temp }}/open-chat-go-build-cache
+          cache-from: type=registry,ref=${{ steps.image.outputs.cache_ref }}
+          cache-to: ${{ steps.cache_policy.outputs.cache_to }}
 
   run-pr-ci-core-only:
     name: Run PR CI Core-Only
@@ -2452,22 +2491,21 @@ jobs:
   dispatch-private-sandbox-tests:
     name: Dispatch Private Sandbox Tests
     runs-on: ubuntu-latest
-    # Second sandbox layer: the private CI repository runs the extended suite
-    # (LITTLE WORLD + rest_api_tool, etc.) in parallel with the public sandbox
-    # benchmark above. Results are kept privately in the CI repo; the private
+    # Second sandbox layer: the private simulation-test repository runs the
+    # extended suite (LITTLE WORLD + rest_api_tool, etc.) in parallel with the
+    # public sandbox benchmark above. Results are kept privately in that repo; the private
     # workflow links the report from a PR comment (and, on a `main` run, from a
     # commit status -- never on a PR head, so an informational status can never
     # make GitHub report `mergeable_state: blocked`, ci#683).
     #
-    # Runs in parallel with the public core-only pipeline: the private suite
-    # builds the full-profile image itself and needs none of the public build or
-    # deploy.
-    needs: [run-pr-ci-tests-and-deployments]
+    # Runs alongside the public core-only pipeline. The image job builds the
+    # full-profile PR-head image consumed here; deployment remains separate.
+    needs: [run-pr-ci-tests-and-deployments, build-backend-image-once]
     # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
     # (it fails the job with "'runs-on' key not defined"). Gate on results here;
     # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() && needs.run-pr-ci-tests-and-deployments.result == 'success'
+      always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped')
     # ci#1248: the per-head claim below is a read-modify-write on the PR labels,
     # so two dispatch jobs of the same PR must not interleave. Serialize them per
     # PR and never cancel: the waiting run re-reads the claim and skips.
@@ -2567,9 +2605,9 @@ jobs:
           # private repository) and every dispatch was rejected with a 404.
           # Bind the credential on the step itself, where it does resolve.
           CI_FORGEJO_TOKEN: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN || github.token }}
-          CI_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}
+          CI_REPO: msgmate-io/open-chat-go-private-simulation-tests
           TARGET_REF: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
-          IMAGE_URL: ${{ needs.build-backend-image-once.outputs.image_url }}
+          IMAGE_URL: ${{ needs.build-backend-image-once.outputs.full_image_url }}
           SOURCE_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}
           PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -2591,7 +2629,7 @@ jobs:
           CI_REF="${CI_REF_INPUT:-main}"
           LW_REF="${LW_REF_INPUT:-main}"
           if [ -z "${CI_REPO:-}" ]; then
-            echo "::warning::ci_repository output is empty; skipping private sandbox dispatch."
+            echo "::warning::private simulation repository is empty; skipping private sandbox dispatch."
             exit 0
           fi
           if [ -z "${LABEL_TAGS:-}" ] && [ -n "${PRIVATE_SANDBOX_TAGS:-}" ]; then
@@ -2652,10 +2690,18 @@ jobs:
           curl -sS -o /dev/null -w 'repo probe (dispatch token) %{http_code}\n' \
             -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
             "${GITHUB_SERVER_URL}/api/v1/repos/${CI_REPO}" || true
-          # The private suite builds the full-profile image itself: the public
-          # run only ever builds core-only, and the private repo is where the
-          # full integration closure and its credentials live.
-          IMAGE_URL=""
+          # Use the full-profile image built from this exact PR head above. An
+          # empty image is only valid when the sandbox is disabled; an explicit
+          # sandbox run must never silently fall back to a core-only/default image.
+          if [ -n "${SHOULD_SANDBOX:-}" ] && [ -z "${IMAGE_URL:-}" ]; then
+            echo "::error::sandbox requested but no full PR-head image was built"
+            forgejo_private_head_release "${SOURCE_REPO}" "${PR_NUMBER}" "${sha8}"
+            exit 1
+          fi
+          FREEZE_MODE="replay"
+          if [ -n "${RECORD_INPUT:-}" ]; then
+            FREEZE_MODE="record"
+          fi
           # Build exactly the PR head: target_ref is the deploy target
           # ("main"), not the source revision, and the private suite must check
           # out the code under test.
@@ -2668,10 +2714,12 @@ jobs:
               --arg sourceRepo "$SOURCE_REPO" \
               --arg prNumber "$PR_NUMBER" \
               --arg sourceSha "$SOURCE_SHA" \
+              --arg baseRef "$BASE_REF" \
               --arg botUser "$BOT_USER" \
               --arg lwRef "$LW_REF" \
               --arg sandbox "$SANDBOX_ENABLED" \
               --arg record "${RECORD_INPUT:+true}" \
+              --arg freezeMode "$FREEZE_MODE" \
               '{
                 ref: $ref,
                 inputs: {
@@ -2681,10 +2729,12 @@ jobs:
                   source_repo: $sourceRepo,
                   pr_number: $prNumber,
                   source_sha: $sourceSha,
+                  base_ref: $baseRef,
                   bot_user: $botUser,
                   lw_ref: $lwRef,
                   sandbox_enabled: $sandbox,
-                  record: $record
+                  record: $record,
+                  freeze_mode: $freezeMode
                 }
               }'
           )"
@@ -2715,7 +2765,7 @@ jobs:
         env:
           COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
           PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
-          CI_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}
+          CI_REPO: msgmate-io/open-chat-go-private-simulation-tests
           PRIVATE_SANDBOX_TAGS: ${{ vars.PRIVATE_SANDBOX_TAGS || 'lw' }}
         run: |
           set -euo pipefail
@@ -3151,22 +3201,22 @@ jobs:
           fi
           echo "Live PR labels: $(tr '\n' ' ' < "${RUNNER_TEMP}/pr-labels.txt")"
 
-      # The private repository owns the full-profile build and the extended
-      # suites (Little World, msgmate_coder, rest_api_tool). It records its
+      # The simulation-test repository owns the extended suites (Little World,
+      # msgmate_coder, rest_api_tool). It records its
       # verdict as the `private-sandbox-tests` commit status on this PR's head;
       # that status is the gate signal, so a private failure blocks the merge
       # without leaking any private result into this repository.
       - name: Require the private full-profile suite
         env:
           LABEL_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
-          CI_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.ci_repository }}
+          CI_REPO: msgmate-io/open-chat-go-private-simulation-tests
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          # Async private CI: the private repository owns the full-profile build
-          # and the private suites. Its verdict is the report/TSV it publishes to
-          # the `ci/sandbox-results` branch (the same per-test TSVs that produce
+          # Async private CI: the full image is built above and the simulation
+          # repository owns the private suites. Its verdict is the report/TSV it
+          # publishes to `ci/sandbox-results` (the same per-test TSVs that produce
           # the `private-sandbox-tests` commit status). This gate reads that
           # published report directly - never `needs.*.result`, which is empty
           # for an asynchronously dispatched suite - and waits for it (bounded)
@@ -3195,7 +3245,7 @@ jobs:
             echo "Private full-profile suite is reserved for consolidation and promotion PRs; skipping this gate."
             exit 0
           fi
-          : "${CI_REPO:=msgmate-io/open-chat-go-ci}"
+          : "${CI_REPO:=msgmate-io/open-chat-go-private-simulation-tests}"
           sha8="$(printf '%s' "${HEAD_SHA}" | cut -c1-8)"
           api="${{ github.server_url }}/api/v1/repos/${CI_REPO}"
 
