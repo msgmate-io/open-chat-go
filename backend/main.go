@@ -2,6 +2,7 @@ package backend
 
 import (
 	"backend/cmd"
+	"backend/integrationboot"
 	"backend/integrations"
 	"backend/logging"
 	"backend/runtimecfg"
@@ -256,12 +257,20 @@ func parseOpenChatConfigBootstrap(args []string) openChatConfigBootstrap {
 	}
 
 	if strings.TrimSpace(cfg.Spec) == "" {
-		if file := firstExistingPath([]string{".open-chat.json", "open-chat.json", ".open-chat.yaml", "open-chat.yaml", ".open-chat.yml", "open-chat.yml"}); file != "" {
-			cfg.Spec = file
-		}
+		// The implicit local file is resolved by resolveOpenChatConfigDocument
+		// *after* an integration ConfigSource has had its say (ci#1696): a
+		// deployment that keeps its config in git must not be shadowed by a
+		// stale open-chat.yaml left in the working directory.
 	}
 
 	return cfg
+}
+
+// localOpenChatConfigFile is the historical implicit config location: a
+// well-known filename in the working directory. It is the lowest-precedence
+// source, applied after an integration ConfigSource (ci#1696) has had its say.
+func localOpenChatConfigFile() string {
+	return firstExistingPath([]string{".open-chat.json", "open-chat.json", ".open-chat.yaml", "open-chat.yaml", ".open-chat.yml", "open-chat.yml"})
 }
 
 func firstExistingPath(paths []string) string {
@@ -275,6 +284,37 @@ func firstExistingPath(paths []string) string {
 		}
 	}
 	return ""
+}
+
+// resolveOpenChatConfigDocument picks the config document for this process.
+//
+// Precedence, most explicit first:
+//
+//  1. `--config` / `OPEN_CHAT_CONFIG` (a path or an inline document),
+//  2. an integration ConfigSource registered through backend/integrationboot
+//     (for example a version-controlled config repository, ci#1696),
+//  3. the historical `./open-chat.yaml` family in the working directory.
+//
+// A registered but failing source aborts startup instead of silently booting
+// from an empty config.
+func resolveOpenChatConfigDocument(bootstrap openChatConfigBootstrap) ([]byte, string, error) {
+	raw, source, err := resolveConfigSource(bootstrap.Spec)
+	if err != nil || len(bytes.TrimSpace(raw)) > 0 {
+		return raw, source, err
+	}
+
+	document, path, provenance, err := integrationboot.LoadIntegrationConfigSource(context.Background())
+	if err != nil {
+		return nil, "", err
+	}
+	if len(bytes.TrimSpace(document)) > 0 {
+		if strings.TrimSpace(provenance) != "" {
+			log.Printf("open-chat config loaded from integration config source: %s", provenance)
+		}
+		return document, path, nil
+	}
+
+	return resolveConfigSource(localOpenChatConfigFile())
 }
 
 func resolveConfigSource(raw string) ([]byte, string, error) {
@@ -1171,7 +1211,7 @@ func toRuntimeCustomProviders(in map[string]openChatProviderConfig) []runtimecfg
 
 func applyOpenChatConfigBootstrap(args []string) error {
 	bootstrap := parseOpenChatConfigBootstrap(args)
-	raw, source, err := resolveConfigSource(bootstrap.Spec)
+	raw, source, err := resolveOpenChatConfigDocument(bootstrap)
 	if err != nil {
 		return err
 	}

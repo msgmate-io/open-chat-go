@@ -94,3 +94,32 @@ export function splitSettledAndLive(text: string): SettledAndLive {
     }
     return { settled: text.slice(0, boundary), live: text.slice(boundary) };
 }
+
+/**
+ * ci#1640: the two remaining unbounded dimensions of a live stream buffer.
+ *
+ * `capLiveText`/`capLiveThoughts` bound the *bytes per entry*, but a long coder
+ * turn keeps appending new reasoning entries and new tool calls to the same
+ * live message. A single turn with hundreds of reasoning steps therefore kept
+ * the full array (and every tool-call payload) alive in the zustand store and
+ * re-rendered it on every streamed delta - which is what still kills the tab.
+ */
+/** Trailing window kept per streamed thoughts array (64 entries). */
+export const LIVE_THOUGHT_COUNT_LIMIT = 64;
+
+/** Keep only the newest reasoning entries of a live buffer. */
+export function capLiveThoughtArray(thoughts: string[]): string[] {
+    return thoughts.length > LIVE_THOUGHT_COUNT_LIMIT
+        ? thoughts.slice(-LIVE_THOUGHT_COUNT_LIMIT)
+        : thoughts;
+}
+
+/** Trailing window kept per streamed tool-call list (40 entries). */
+export const LIVE_TOOL_CALL_LIMIT = 40;
+
+/** Keep only the newest tool calls of a live buffer. */
+export function capLiveToolCalls<T>(toolCalls: T[]): T[] {
+    return toolCalls.length > LIVE_TOOL_CALL_LIMIT
+        ? toolCalls.slice(-LIVE_TOOL_CALL_LIMIT)
+        : toolCalls;
+}
