@@ -28,7 +28,7 @@ import (
 // saturated pool did it at the same time, which is exactly how the burst that
 // saturated the node in the first place is sustained (the same finding the
 // sandbox integration's background credential re-provision path reports, see
-// msgmate-io/open-chat-go-docker-sandbox-integration#29 and ci#529).
+// msgmate-io/open-chat-go-msgmate-sandboxes#29 and ci#529).
 //
 // The policy here is therefore:
 //
