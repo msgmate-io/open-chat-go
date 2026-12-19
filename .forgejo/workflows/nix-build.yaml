@@ -66,7 +66,7 @@ jobs:
           # dedicated GitHub PAT is provided and actually looks like one
           # (`ghp_`, `gho_`, `github_pat_`); otherwise leave github.com out of
           # access-tokens entirely so the input is fetched anonymously.
-          NIX_GITHUB_TOKEN: ${{ secrets.NIX_GITHUB_TOKEN }}
+          GH_PAT: ${{ secrets.NIX_GITHUB_TOKEN || secrets.GH_PAT || secrets.GH_BOT_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.config/nix"
@@ -74,9 +74,19 @@ jobs:
           experimental-features = nix-command flakes
           build-users-group =
           NIXCONF
-          case "${NIX_GITHUB_TOKEN:-}" in
+          # ci#1702: append the GitHub access token only when a dedicated GitHub
+          # PAT exists and actually looks like one (ghp_ / gho_ / github_pat_).
+          # Otherwise leave github.com unauthenticated so github.com inputs
+          # (e.g. the nixpkgs tarball) are fetched anonymously.
+          case "${GH_PAT:-}" in
             ghp_*|gho_*|github_pat_*)
-              echo "access-tokens = github.com=${NIX_GITHUB_TOKEN}" >> "$HOME/.config/nix/nix.conf"
+              echo "access-tokens = github.com=${GH_PAT}" >> "$HOME/.config/nix/nix.conf"
+              ;;
+            '')
+              echo "No GitHub PAT secret configured; fetching github.com inputs anonymously."
+              ;;
+            *)
+              echo "::warning::Ignoring the GitHub token secret: it is not a GitHub PAT (expected a ghp_, gho_ or github_pat_ prefix). Fetching github.com inputs anonymously."
               ;;
           esac
           # This is a single-user install into a root container: there is no
