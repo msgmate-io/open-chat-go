@@ -46,7 +46,7 @@ else
   fail "doc must name 'human approval required' as the only human gate"
 fi
 
-for suite in '`test`' '`e2e`' '`test-core-only`' '`sandbox-test`' 'private full-profile'; do
+for suite in '`test`' '`e2e`' '`sandbox-test`' 'private full-profile'; do
   if grep -q -- "$suite" <<<"$section"; then
     ok "doc lists the full-suite component ${suite}"
   else
@@ -92,11 +92,29 @@ else
   fail "gate must read the private verdict from ci/sandbox-results"
 fi
 
-# The dev -> main promotion PR must carry the core-only suite label.
+# Core-only build/test follows the `test` label automatically; the old
+# separate label and the public Android build paths are deprecated.
 if grep -q 'labels_payload=.*test-core-only' "$workflow"; then
-  ok "dev -> main promotion PR carries test-core-only"
+  fail "dev -> main promotion PR must not carry the removed test-core-only label"
 else
-  fail "dev -> main promotion PR must carry test-core-only"
+  ok "dev -> main promotion PR does not carry the removed test-core-only label"
+fi
+if grep -q 'labels_payload=.*test.*e2e.*sandbox-test.*deploy' "$workflow"; then
+  ok "dev -> main promotion PR carries test,e2e,sandbox-test,deploy"
+else
+  fail "dev -> main promotion PR must carry test,e2e,sandbox-test,deploy"
+fi
+for removed in test-core-only slow-android-build-test release-android; do
+  if grep -q -- "$removed" "$workflow"; then
+    fail "workflow still references removed label ${removed}"
+  else
+    ok "workflow no longer references removed label ${removed}"
+  fi
+done
+if grep -qE '^  (run-pr-ci-android-build|sandbox-android-image-ensure):' "$workflow"; then
+  fail "workflow still defines public Android build jobs"
+else
+  ok "workflow no longer defines public Android build jobs"
 fi
 
 if [ "$failures" -ne 0 ]; then
