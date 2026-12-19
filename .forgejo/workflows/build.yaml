@@ -85,6 +85,23 @@ jobs:
             artifact_name: backend-darwin-arm64
 
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout repository (with submodules)
         uses: actions/checkout@v4
         with:
@@ -98,8 +115,8 @@ jobs:
       - name: Ensure python3 venv/pip support
         run: |
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           set -uo pipefail
           if python3 -m venv --help >/dev/null 2>&1 &&
             python3 -c 'import ensurepip' >/dev/null 2>&1; then
@@ -267,6 +284,23 @@ jobs:
           - goarch: amd64
           - goarch: arm64
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
@@ -281,8 +315,8 @@ jobs:
       - name: Install packaging dependencies
         run: |
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           set -euo pipefail
           if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
           command -v file >/dev/null 2>&1 && exit 0
@@ -498,6 +532,23 @@ jobs:
       version: ${{ steps.release_meta.outputs.version }}
       prerelease: ${{ steps.release_meta.outputs.prerelease }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout repository (for source archive)
         uses: actions/checkout@v4
         with:
@@ -514,8 +565,8 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           command -v jq >/dev/null 2>&1 && exit 0
           if command -v sudo >/dev/null 2>&1; then SUDO=sudo; else SUDO=; fi
           $SUDO apt-get update -qq && $SUDO apt-get install -y -qq jq \

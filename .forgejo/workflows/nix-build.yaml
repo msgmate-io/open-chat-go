@@ -30,6 +30,23 @@ jobs:
     name: Build flake (x86_64-linux)
     runs-on: ubuntu-latest
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -76,8 +93,8 @@ jobs:
             done
           fi
           if ! command -v nix >/dev/null 2>&1; then
-            [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-            getent hosts nixos.org >/dev/null 2>&1 || getent hosts github.com >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve nixos.org or github.com)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+            [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+            getent hosts nixos.org >/dev/null 2>&1 || getent hosts github.com >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve nixos.org or github.com) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
             # The runner container has no sudo, so create /nix directly when we are
             # already root, and only fall back to sudo on a non-root runner.
             if [ "$(id -u)" -eq 0 ]; then
