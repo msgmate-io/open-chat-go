@@ -324,11 +324,12 @@ forgejo_wait_task() {
 # `POST issues/<n>/labels` accepts only existing label names, so the per-head
 # handshake labels have to be created before they can be applied.
 forgejo_label_ensure() {
-  local repo="$1" name="$2" color="${3:-ededed}" body existing
-  body="$(forgejo_api_get "repos/$repo/labels?limit=100")" || return 1
-  existing="$(printf '%s' "$body" |
-    jq -r --arg n "$name" '[.[] | select(.name == $n)][0].name // ""')"
-  if [ -n "$existing" ]; then
+  local repo="$1" name="$2" color="${3:-ededed}" encoded
+  # Query the exact label name instead of the first page of /labels: the
+  # repository already carries hundreds of per-head control labels, so a
+  # limit=100 list missed existing labels and created duplicate definitions.
+  encoded="$(printf '%s' "$name" | jq -sRr @uri)"
+  if forgejo_api_get "repos/$repo/labels/${encoded}" >/dev/null 2>&1; then
     return 0
   fi
   forgejo_api_post "repos/$repo/labels" \

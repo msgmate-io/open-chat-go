@@ -67,6 +67,15 @@ forgejo_api_get() {
     repos/*/labels?limit=100)
       jq -R -s 'split("\n") | map(select(length > 0)) | map({name: .})' <"$repo_labels"
       ;;
+    repos/*/labels/*)
+      wanted="${path##*/}"
+      if grep -qx "$wanted" "$repo_labels"; then
+        printf '{"name":"%s"}\n' "$wanted"
+      else
+        printf 'stub: GET %s not found\n' "$path" >&2
+        return 1
+      fi
+      ;;
     *)
       printf 'stub: unexpected GET %s\n' "$path" >&2
       return 1
