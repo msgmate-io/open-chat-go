@@ -85,7 +85,7 @@ on:
     # ci#1267: label events must not start a run. Forgejo emits them as
     # `label_updated`/`label_cleared`, and each one cancelled the in-flight run
     # through the `pr-ci-<n>` concurrency group - including the run whose merge
-    # gate was waiting for the very `ci-private-*` label that event carried.
+    # gate was waiting for the very private-CI label that event carried.
     # The merge gate now waits for the private verdict itself, so no label run
     # is needed; leaving `labeled`/`unlabeled` out of `types` is the primary fix.
   # ci#1080: the `dev` -> `main` hop used to be driven only by the
@@ -116,7 +116,7 @@ on:
 concurrency:
   # Each pull-request run gets its own group. Forgejo starts this workflow for
   # label events even though they are not in `on.pull_request.types`; the
-  # private dispatch's `ci-private-*` labels therefore entered the same
+  # private dispatch's private-CI labels therefore entered the same
   # PR-number group and `cancel-in-progress` killed the run waiting for the
   # private verdict, so consolidation/promotion PRs could never go green
   # (ci#1078/ci#1267). The run id keeps the real run alive; superseded verdicts
@@ -168,7 +168,6 @@ env:
   # private open-chat-go-ci repository. This workflow dispatches a generic
   # deploy trigger there.
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
-  TPL_STEP_ANDROID_RELEASE: '- [ ] ~~`(6) android release` `skipped`~~'
 
 jobs:
   update-pr-comment-after-release:
@@ -179,19 +178,41 @@ jobs:
       COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       BOT_USER: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -275,14 +296,7 @@ jobs:
             TPL_STEP_BUILD='- [x] `(2) build`'
           fi
 
-          existing_step_android_release="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // "" | split("\n") | map(select(startswith("- [") and contains("`(6) android release`"))) | .[0] // ""' <<< "$comments_json")"
-          if [ -n "$existing_step_android_release" ]; then
-            TPL_STEP_ANDROID_RELEASE="$existing_step_android_release"
-          else
-            TPL_STEP_ANDROID_RELEASE='- [ ] ~~`(6) android release` `skipped`~~'
-          fi
-
-          export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_BUILD
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/007-release-complete.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           forgejo_comment_edit "${SOURCE_REPOSITORY}" "$comment_id" "$(jq -r .body <<< "$payload")" >/dev/null
@@ -290,21 +304,43 @@ jobs:
   no_labels_guidance:
     name: Label Guidance
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.action != 'closed' && !contains(github.event.pull_request.labels.*.name, 'deploy') && !contains(github.event.pull_request.labels.*.name, 'test') && !contains(github.event.pull_request.labels.*.name, 'build') && !contains(github.event.pull_request.labels.*.name, 'test-core-only') && !contains(github.event.pull_request.labels.*.name, 'release-android') && !contains(github.event.pull_request.labels.*.name, 'test-e2e') && !contains(github.event.pull_request.labels.*.name, 'e2e') && !contains(github.event.pull_request.labels.*.name, 'sandbox-test') && !contains(join(github.event.pull_request.labels.*.name, ','), 'sandbox-test') && !contains(github.event.pull_request.labels.*.name, 'sandbox-record') && !contains(github.event.pull_request.labels.*.name, 'slow-android-build-test')
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && !contains(github.event.pull_request.labels.*.name, 'deploy') && !contains(github.event.pull_request.labels.*.name, 'test') && !contains(github.event.pull_request.labels.*.name, 'build') && !contains(github.event.pull_request.labels.*.name, 'test-e2e') && !contains(github.event.pull_request.labels.*.name, 'e2e') && !contains(github.event.pull_request.labels.*.name, 'sandbox-test') && !contains(join(github.event.pull_request.labels.*.name, ','), 'sandbox-test') && !contains(github.event.pull_request.labels.*.name, 'sandbox-record')
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -424,11 +460,8 @@ jobs:
       should_sandbox_tags: ${{ steps.context.outputs.should_sandbox_tags }}
       should_sandbox_record: ${{ steps.context.outputs.should_sandbox_record }}
       should_build: ${{ steps.context.outputs.should_build }}
-      should_release_android: ${{ steps.context.outputs.should_release_android }}
       should_test_core_only: ${{ steps.context.outputs.should_test_core_only }}
-      should_android_build_test: ${{ steps.context.outputs.should_android_build_test }}
       image_url: ${{ steps.image.outputs.image_url }}
-      android_release_run_url: ${{ steps.android_release_dispatch.outputs.android_release_run_url }}
       dispatch_ref: ${{ steps.context.outputs.dispatch_ref }}
       is_same_repo_pr: ${{ steps.context.outputs.is_same_repo_pr }}
     env:
@@ -443,6 +476,23 @@ jobs:
       AI_API_HOST: ${{ secrets.AI_API_HOST }}
       AI_API_KEY: ${{ secrets.AI_API_KEY }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout source repository (with submodules)
         uses: actions/checkout@v4
         with:
@@ -454,15 +504,20 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -598,10 +653,6 @@ jobs:
               SHOULD_SANDBOX_TAGS=""
             fi
             SHOULD_BUILD="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'build' || true)"
-            SHOULD_RELEASE_ANDROID="$(grep -i -x 'release-android' "${RUNNER_TEMP}/pr-labels.txt" \
-              | head -n1 | tr '[:upper:]' '[:lower:]' || true)"
-            SHOULD_TEST_CORE_ONLY="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'test-core-only' || true)"
-            SHOULD_ANDROID_BUILD_TEST="$(cat "${RUNNER_TEMP}/pr-labels.txt" | grep -x 'slow-android-build-test' || true)"
             # Production promotion PRs (base.ref == 'production') always run the
             # full suite. Their labels are added in one burst right after the PR
             # is opened, so each per-label event payload carries only a partial
@@ -624,15 +675,6 @@ jobs:
               SHOULD_SANDBOX_TAGS=""
               SHOULD_SANDBOX_RECORD=""
               SHOULD_BUILD="build"
-              # `release-android` is NOT part of the forced suite: it dispatches
-              # `release-apk.yml` in msgmate-io/open-chat-go-mobile, which is a
-              # release path, not a test. Forcing it made every production
-              # promotion PR fail in the context job when that dispatch could not
-              # be made ("workflow not found" / HTTP 404), which then skipped the
-              # Go/E2E suites and turned `pr-test-merge-requirement` red - the
-              # production hop could never merge.
-              SHOULD_TEST_CORE_ONLY="test-core-only"
-              SHOULD_ANDROID_BUILD_TEST="slow-android-build-test"
             fi
             # The `dev` -> `main` promotion PR is the ci deployment hop and must
             # pass the SAME full suite as the production promotion: Go shards,
@@ -651,7 +693,6 @@ jobs:
               SHOULD_SANDBOX_TEST="sandbox-test"
               SHOULD_SANDBOX_TAGS=""
               SHOULD_SANDBOX_RECORD=""
-              SHOULD_TEST_CORE_ONLY="test-core-only"
             fi
             # ci#833: `dev` is the non-deploying hop by design - only the
             # `dev` -> `main` promotion PR (base `main`) dispatches the CI
@@ -696,9 +737,7 @@ jobs:
             SHOULD_SANDBOX_TAGS=""
             SHOULD_SANDBOX_RECORD=""
             SHOULD_BUILD=""
-            SHOULD_RELEASE_ANDROID=""
             SHOULD_TEST_CORE_ONLY=""
-            SHOULD_ANDROID_BUILD_TEST=""
             RAW_PR_NAME="deploy"
             DISPATCH_REF="$TARGET_REF"
             IS_SAME_REPO_PR="true"
@@ -744,15 +783,25 @@ jobs:
           fi
           # Generic deployment identities are resolved in the private CI
           # repository; there is no approval environment to gate a deploy.
-          # A ci-private-* label change (the async handshake) only needs to
-          # re-evaluate the merge gate: the suites for this commit already ran
-          # and the private workflow owns them. Skip re-running everything.
+          # A private_ci_tests_* / legacy ci-private-* label change (the async
+          # handshake) only needs to re-evaluate the merge gate: the suites for
+          # this commit already ran and the private workflow owns them. Skip
+          # re-running everything.
           if { [ "${{ github.event.action }}" = "labeled" ] || [ "${{ github.event.action }}" = "unlabeled" ] || [ "${{ github.event.action }}" = "label_updated" ] || [ "${{ github.event.action }}" = "label_cleared" ]; } \
-             && [[ "${{ github.event.label.name }}" == ci-private-* ]]; then
+             && { [[ "${{ github.event.label.name }}" == private_ci_tests_* ]] || [[ "${{ github.event.label.name }}" == ci-private-* ]]; }; then
             echo "Private-CI control label change: gate-only run."
             SHOULD_TEST=""; SHOULD_DEPLOY=""; SHOULD_E2E_TEST=""; SHOULD_SANDBOX_TEST=""; SHOULD_SANDBOX_TAGS=""
-            SHOULD_BUILD=""; SHOULD_RELEASE_ANDROID=""
-            SHOULD_TEST_CORE_ONLY=""; SHOULD_ANDROID_BUILD_TEST=""
+            SHOULD_BUILD=""
+            SHOULD_TEST_CORE_ONLY=""
+          fi
+          # The public CI builds and smoke-tests the core-only backend image
+          # whenever the `test` label is present (and therefore on both
+          # promotion PRs, which force SHOULD_TEST=test). There is no separate
+          # opt-in label.
+          if [ -n "$SHOULD_TEST" ]; then
+            SHOULD_TEST_CORE_ONLY="test"
+          else
+            SHOULD_TEST_CORE_ONLY=""
           fi
           echo "ci_repository=$CI_REPOSITORY" >> "$GITHUB_OUTPUT"
           echo "deploy_trigger=$DEPLOY_TRIGGER" >> "$GITHUB_OUTPUT"
@@ -780,78 +829,10 @@ jobs:
           echo "should_sandbox_tags=$SHOULD_SANDBOX_TAGS" >> "$GITHUB_OUTPUT"
           echo "should_sandbox_record=$SHOULD_SANDBOX_RECORD" >> "$GITHUB_OUTPUT"
           echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
-          echo "should_release_android=$SHOULD_RELEASE_ANDROID" >> "$GITHUB_OUTPUT"
           echo "should_test_core_only=$SHOULD_TEST_CORE_ONLY" >> "$GITHUB_OUTPUT"
-          echo "should_android_build_test=$SHOULD_ANDROID_BUILD_TEST" >> "$GITHUB_OUTPUT"
           echo "dispatch_ref=$DISPATCH_REF" >> "$GITHUB_OUTPUT"
           echo "is_same_repo_pr=$IS_SAME_REPO_PR" >> "$GITHUB_OUTPUT"
-          echo "Detected labels: deploy=${SHOULD_DEPLOY:-false} test=${SHOULD_TEST:-false} e2e=${SHOULD_E2E_TEST:-false} sandbox=${SHOULD_SANDBOX_TEST:-false} sandbox-tags=${SHOULD_SANDBOX_TAGS:-<all>} build=${SHOULD_BUILD:-false} release-android=${SHOULD_RELEASE_ANDROID:-false} test-core-only=${SHOULD_TEST_CORE_ONLY:-false}"
-
-      # The `release-android` label builds the APK from `open-chat-go-mobile@main`
-      # (see the `ref`/`commit_ref` inputs below) against this PR's target ref as
-      # `backend_ref`. It therefore only reflects fixes already merged to the
-      # mobile `main` branch; cross-repo dispatch is skipped for fork PRs.
-      #
-      # Issue #52: the obsolete "verify required integration submodules" failure
-      # was fixed by open-chat-go-mobile#3 (merge 5e3e33d). The remaining `full`
-      # profile failure was runner disk exhaustion during the gomobile bind
-      # ("no space left on device"), fixed by the disk reclamation in
-      # open-chat-go-mobile#5/#6. Those fixes are on mobile `main`.
-      #
-      # The `full` profile now also declares `stats_and_usage` (merged in
-      # open-chat-go-ci#54), so the matching local `replace` in
-      # `clients/gomobile/go.mod` is required again: open-chat-go-mobile#4 added
-      # it, #7 reverted it while the integration was still manifest-only, and the
-      # re-land PR (open-chat-go-mobile#8, merged to main) restores it. Verified
-      # with the Android sandbox image (`android_build passed
-      # aar,apk,unit-tests`); the release now completes and publishes both APKs.
-      - name: Dispatch Android release workflow in open-chat-go-mobile
-        id: android_release_dispatch
-        if: steps.context.outputs.should_release_android != '' && steps.context.outputs.is_same_repo_pr == 'true'
-        env:
-          MOBILE_RELEASE_REPO: msgmate-io/open-chat-go-mobile
-          MOBILE_RELEASE_WORKFLOW: release-apk.yml
-        run: |
-          set -euo pipefail
-          source development/scripts/forgejo-api.sh
-          payload="$({
-            jq -n \
-              --arg ref "main" \
-              --arg commitRef "main" \
-              --arg backendRef "${{ steps.context.outputs.target_ref }}" \
-              '{
-                ref: $ref,
-                inputs: {
-                  commit_ref: $commitRef,
-                  backend_ref: $backendRef
-                }
-              }'
-          })"
-
-          status_code="204"
-          forgejo_dispatch_payload "${MOBILE_RELEASE_REPO}" "${MOBILE_RELEASE_WORKFLOW}" "$payload" 2>/tmp/android_release_dispatch.json || status_code="000"
-          if [ "$status_code" != "204" ]; then
-            # A cross-repo dispatch outage (404 "workflow not found", a network
-            # failure, ...) must not fail the whole PR CI context job: every
-            # suite and the merge gate hang off this job, so one optional
-            # Android build would turn an otherwise green PR red. Report it and
-            # continue with the rest of the suite.
-            echo "::warning::Could not dispatch the Android release workflow (status $status_code); continuing without it."
-            cat /tmp/android_release_dispatch.json 2>/dev/null || true
-            echo "android_release_run_url=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          run_url="${{ github.server_url }}/${MOBILE_RELEASE_REPO}/actions/workflows/${MOBILE_RELEASE_WORKFLOW}"
-
-          echo "android_release_run_url=$run_url" >> "$GITHUB_OUTPUT"
-          echo "Dispatched Android release workflow: $run_url"
-
-      - name: Skip Android release dispatch for fork PRs
-        if: steps.context.outputs.should_release_android != '' && steps.context.outputs.is_same_repo_pr != 'true'
-        run: |
-          set -euo pipefail
-          echo "release-android label present, but this is a fork PR and cross-repo dispatch is skipped."
+          echo "Detected labels: deploy=${SHOULD_DEPLOY:-false} test=${SHOULD_TEST:-false} e2e=${SHOULD_E2E_TEST:-false} sandbox=${SHOULD_SANDBOX_TEST:-false} sandbox-tags=${SHOULD_SANDBOX_TAGS:-<all>} build=${SHOULD_BUILD:-false} core-only=${SHOULD_TEST_CORE_ONLY:-false}"
 
       - name: Profile setup
         uses: ./.forgejo/actions/profile-setup
@@ -888,8 +869,7 @@ jobs:
           TPL_STEP_DEPLOY_FULL='${{ steps.context.outputs.should_deploy != '' && steps.context.outputs.pr_deploy_url_full != '' && format('- [ ] `(3.1) deploy full` [`url={0}`]({0})', steps.context.outputs.pr_deploy_url_full) || '- [ ] ~~`(3.1) deploy full` `skipped`~~' }}'
           TPL_STEP_TEST='${{ (steps.context.outputs.should_test != '' || steps.context.outputs.should_e2e_test != '') && format('- [ ] `(4) test` `go={3}`', steps.context.outputs.pr_deploy_url, github.run_id, steps.context.outputs.pr_number, steps.context.outputs.should_test != '' && 'running' || 'skipped') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ steps.context.outputs.should_build != '' && '- [ ] `(5) release build`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
-          TPL_STEP_ANDROID_RELEASE='${{ steps.context.outputs.should_release_android != '' && '- [ ] `(6) android release` `queued`' || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/002-progress-initial.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
@@ -933,8 +913,7 @@ jobs:
           TPL_STEP_DEPLOY_FULL='${{ steps.context.outputs.should_deploy != '' && steps.context.outputs.pr_deploy_url_full != '' && format('- [ ] `(3.1) deploy full` [`url={0}`]({0})', steps.context.outputs.pr_deploy_url_full) || '- [ ] ~~`(3.1) deploy full` `skipped`~~' }}'
           TPL_STEP_TEST='${{ (steps.context.outputs.should_test != '' || steps.context.outputs.should_e2e_test != '') && format('- [ ] `(4) test` `go={3}`', steps.context.outputs.pr_deploy_url, github.run_id, steps.context.outputs.pr_number, steps.context.outputs.should_test != '' && 'running' || 'skipped') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ steps.context.outputs.should_build != '' && '- [ ] `(5) release build`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
-          TPL_STEP_ANDROID_RELEASE='${{ steps.context.outputs.should_release_android != '' && '- [ ] `(6) android release` `queued`' || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/003-progress-after-build.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
@@ -964,8 +943,7 @@ jobs:
           TPL_STEP_DEPLOY_FULL='${{ steps.context.outputs.should_deploy != '' && steps.context.outputs.pr_deploy_url_full != '' && format('- [ ] `(3.1) deploy full` [`url={0}`]({0})', steps.context.outputs.pr_deploy_url_full) || '- [ ] ~~`(3.1) deploy full` `skipped`~~' }}'
           TPL_STEP_TEST='${{ (steps.context.outputs.should_test != '' || steps.context.outputs.should_e2e_test != '') && format('- [ ] `(4) test` `go={3}`', steps.context.outputs.pr_deploy_url, github.run_id, steps.context.outputs.pr_number, steps.context.outputs.should_test != '' && 'running' || 'skipped') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ steps.context.outputs.should_build != '' && '- [ ] `(5) release build`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
-          TPL_STEP_ANDROID_RELEASE='${{ steps.context.outputs.should_release_android != '' && format('- [x] `(6) android release` [`dispatched`]({0})', steps.android_release_dispatch.outputs.android_release_run_url) || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/004-progress-after-dispatch.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$(
@@ -998,6 +976,23 @@ jobs:
       full_image_url: ${{ steps.full_image.outputs.image_url }}
       image_digest: ${{ steps.build.outputs.digest }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Evaluate job guard
         id: guard
         # ci#1207: the output-dependent half of the job condition, evaluated
@@ -1014,15 +1009,20 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -1260,6 +1260,23 @@ jobs:
     if: |
       always() && github.event_name == 'pull_request' && github.event.action != 'closed' && needs.run-pr-ci-tests-and-deployments.result == 'success'
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Evaluate job guard
         id: guard
         run: |
@@ -1275,15 +1292,20 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -1359,6 +1381,9 @@ jobs:
           echo "Using core-only image: ${BACKEND_IMAGE}"
           docker pull "${BACKEND_IMAGE}"
 
+          # ci#1686: unique compose project + free host ports for this job.
+          source .forgejo/scripts/ci-compose-ports.sh
+          ci_alloc_compose_env BACKEND_PORT REDIS_PORT
           cat > .ci-test.env <<EOF
           BACKEND_IMAGE=${BACKEND_IMAGE}
           AI_API_HOST=
@@ -1383,7 +1408,7 @@ jobs:
           docker compose --env-file .ci-test.env -f docker-compose.ci.yaml up -d --no-deps backend
 
           for i in $(seq 1 90); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:1984/ || true)"
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${BACKEND_PORT}/ || true)"
             if [ "$code" != "000" ]; then
               echo "Core-only backend is reachable (HTTP $code)."
               exit 0
@@ -1391,7 +1416,7 @@ jobs:
             sleep 2
           done
 
-          echo "::error::Timed out waiting for core-only backend on http://127.0.0.1:1984"
+          echo "::error::Timed out waiting for core-only backend on http://127.0.0.1:${BACKEND_PORT}"
           docker compose --env-file .ci-test.env -f docker-compose.ci.yaml logs backend || true
           exit 1
 
@@ -1406,6 +1431,19 @@ jobs:
             docker compose -f docker-compose.ci.yaml logs backend || true
             docker compose -f docker-compose.ci.yaml down -v || true
           fi
+
+
+      - name: Clean up CI compose project (ci#1686)
+        if: always()
+        run: |
+          set -o pipefail
+          project="${COMPOSE_PROJECT_NAME:-}"
+          if [ -z "$project" ]; then
+            echo "No compose project was allocated for this job; nothing to clean up."
+            exit 0
+          fi
+          docker compose -p "$project" -f docker-compose.ci.yaml down -v --remove-orphans \
+            || echo "::warning::Best-effort cleanup of compose project ${project} failed; continuing."
 
   run-pr-ci-go-tests:
     name: Run PR CI Go Tests (${{ matrix.shard }}/4)
@@ -1432,6 +1470,23 @@ jobs:
     outputs:
       should_test: ${{ steps.context.outputs.should_test }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout source repository
         uses: actions/checkout@v4
         with:
@@ -1454,15 +1509,20 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -1619,17 +1679,16 @@ jobs:
       - name: Start Redis for Go tests
         if: steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
         run: |
+          # ci#1686: every job gets its own compose project name plus free host
+          # ports (see .forgejo/scripts/ci-compose-ports.sh), so concurrent jobs
+          # on one runner host no longer fight over the fixed 1984/6380 host
+          # ports. Tearing down THIS project is safe (it is only ever our own
+          # project); we deliberately no longer kill arbitrary containers that
+          # publish 6380, because those now belong to other jobs.
+          source .forgejo/scripts/ci-compose-ports.sh
+          ci_alloc_compose_env REDIS_PORT BACKEND_PORT
           set -euo pipefail
-          # The dind data volume survives between jobs on one runner pod, so a
-          # previous job's redis (this pipeline's or the private Go suite's on
-          # the same pod) can still own 6380 and break the compose network.
-          # One job per pod, so clearing the holder is safe.
-          docker compose -f docker-compose.ci.yaml down --remove-orphans >/dev/null 2>&1 || true
-          holders="$(docker ps -aq --filter 'publish=6380' || true)"
-          if [ -n "${holders}" ]; then
-            docker kill ${holders} >/dev/null 2>&1 || true
-            docker rm -f ${holders} >/dev/null 2>&1 || true
-          fi
+          docker compose -p "${COMPOSE_PROJECT_NAME}" -f docker-compose.ci.yaml down -v --remove-orphans >/dev/null 2>&1 || true
           # docker.io occasionally answers manifest pulls with a transient 502;
           # retry the pull a few times so a registry hiccup does not fail the
           # whole Go test shard.
@@ -1662,13 +1721,16 @@ jobs:
         continue-on-error: true
         working-directory: backend
         env:
-          ASYNQ_REDIS_ADDR: 127.0.0.1:6380
           SHARD_INDEX: ${{ matrix.shard }}
           # Must match the matrix list above: Forgejo leaves
           # `strategy.job-total` empty and awk then selects all packages.
           SHARD_TOTAL: "4"
         run: |
           set -euo pipefail
+          # ci#1686: REDIS_PORT/REDIS is allocated per job (see
+          # .forgejo/scripts/ci-compose-ports.sh), so build the address here
+          # instead of pinning 127.0.0.1:6380 at workflow-parse time.
+          export ASYNQ_REDIS_ADDR="127.0.0.1:${REDIS_PORT}"
           # Greedy least-loaded split, weighted by the last measured package
           # times (api/chats and api/bots dominate; a plain round-robin put
           # both heavy packages on one shard). Re-measure and adjust when a
@@ -1763,6 +1825,19 @@ jobs:
             echo "Go suite shard ${{ matrix.shard }}/4: skipped."
           fi
 
+
+      - name: Clean up CI compose project (ci#1686)
+        if: always()
+        run: |
+          set -o pipefail
+          project="${COMPOSE_PROJECT_NAME:-}"
+          if [ -z "$project" ]; then
+            echo "No compose project was allocated for this job; nothing to clean up."
+            exit 0
+          fi
+          docker compose -p "$project" -f docker-compose.ci.yaml down -v --remove-orphans \
+            || echo "::warning::Best-effort cleanup of compose project ${project} failed; continuing."
+
   run-pr-ci-e2e-plan:
     name: Plan PR CI E2E Shards
     runs-on: ubuntu-latest
@@ -1776,19 +1851,41 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       workers: ${{ steps.plan.outputs.workers }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -1851,6 +1948,23 @@ jobs:
       matrix:
         shard: ${{ fromJson(needs.run-pr-ci-e2e-plan.outputs.matrix) }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Evaluate job guard
         id: guard
         run: |
@@ -1866,15 +1980,20 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -1999,6 +2118,9 @@ jobs:
           echo "Using prebuilt backend image: ${BACKEND_IMAGE}"
           docker pull "${BACKEND_IMAGE}"
 
+          # ci#1686: unique compose project + free host ports for this job.
+          source .forgejo/scripts/ci-compose-ports.sh
+          ci_alloc_compose_env BACKEND_PORT REDIS_PORT
           cat > .ci-e2e.env <<EOF
           BACKEND_IMAGE=${BACKEND_IMAGE}
           ROOT_CREDENTIALS=admin:AdminPass1!
@@ -2021,7 +2143,7 @@ jobs:
           docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml up -d --no-deps backend
 
           for i in $(seq 1 60); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:1984/ || true)"
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${BACKEND_PORT}/ || true)"
             if [ "$code" != "000" ]; then
               echo "E2E test backend is reachable (HTTP $code)."
               exit 0
@@ -2029,7 +2151,7 @@ jobs:
             sleep 1
           done
 
-          echo "::error::Timed out waiting for local backend on http://127.0.0.1:1984"
+          echo "::error::Timed out waiting for local backend on http://127.0.0.1:${BACKEND_PORT}"
           docker compose --env-file .ci-e2e.env -f docker-compose.ci.yaml logs backend || true
           exit 1
 
@@ -2039,13 +2161,14 @@ jobs:
         continue-on-error: true
         working-directory: development/ci/e2e
         env:
-          OPEN_CHAT_BASE_URL: http://127.0.0.1:1984
           OPEN_CHAT_USERNAME: admin
           OPEN_CHAT_PASSWORD: AdminPass1!
           CI: "true"
           E2E_WORKERS: ${{ vars.E2E_WORKERS || needs.run-pr-ci-e2e-plan.outputs.workers }}
         run: |
           set -euo pipefail
+          # ci#1686: BACKEND_PORT is allocated per job instead of pinning 1984.
+          export OPEN_CHAT_BASE_URL="http://127.0.0.1:${BACKEND_PORT}"
           # Run the selected shard with concurrent workers. Playwright's built-in
           # --shard/--workers flags make the suite split-able and parallelisable;
           # --pass-with-no-tests keeps an empty shard (over-split) green.
@@ -2095,271 +2218,18 @@ jobs:
             exit 1
           fi
 
-  sandbox-android-image-ensure:
-    name: Ensure Android Sandbox Image
-    runs-on: ubuntu-latest
-    needs: [run-pr-ci-tests-and-deployments, build-backend-image-once]
-    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
-    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
-    # the output test runs in the `Evaluate job guard` step below.
-    if: |
-      always() && needs.run-pr-ci-tests-and-deployments.result == 'success'
-    outputs:
-      image_url: ${{ steps.image.outputs.image_url }}
-    steps:
-      - name: Evaluate job guard
-        id: guard
+
+      - name: Clean up CI compose project (ci#1686)
+        if: always()
         run: |
-          set -euo pipefail
-          if [ "${{ ((github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '') || (github.event_name == 'pull_request' && github.event.action != 'closed' && (needs.run-pr-ci-tests-and-deployments.outputs.should_android_build_test != ''))) }}" = "true" ]; then
-            echo "should_run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "guard not satisfied; remaining steps are skipped"
+          set -o pipefail
+          project="${COMPOSE_PROJECT_NAME:-}"
+          if [ -z "$project" ]; then
+            echo "No compose project was allocated for this job; nothing to clean up."
+            exit 0
           fi
-      - name: Install CI prerequisites
-        if: steps.guard.outputs.should_run == 'true'
-        run: |
-          set -euo pipefail
-          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
-          missing=()
-          command -v jq >/dev/null 2>&1 || missing+=(jq)
-          python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
-          python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
-          if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
-          fi
-          if ! command -v docker >/dev/null 2>&1; then
-            curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
-            tar -xzf /tmp/docker-static.tgz -C /tmp
-            install -m 0755 /tmp/docker/docker /usr/local/bin/docker
-          fi
-          if [ ! -x /usr/local/lib/docker/cli-plugins/docker-buildx ]; then
-            mkdir -p /usr/local/lib/docker/cli-plugins
-            curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v0.30.1/buildx-v0.30.1.linux-amd64
-            chmod +x /usr/local/lib/docker/cli-plugins/docker-buildx
-          fi
-          if [ ! -x /usr/local/lib/docker/cli-plugins/docker-compose ]; then
-            mkdir -p /usr/local/lib/docker/cli-plugins
-            curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64
-            chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
-          fi
-      # The Android SDK + NDK + emulator + system image is multi-GB; reclaim
-      # the runner's preinstalled toolchains before pulling/building it.
-
-      - name: Checkout sandbox-integration submodule
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
-          token: ${{ secrets.BOT_TOKEN || github.token }}
-          submodules: recursive
-
-      - name: Materialize integrations
-        if: steps.guard.outputs.should_run == 'true'
-        run: |
-          set -euo pipefail
-          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
-          BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
-          "$BUILD_TOOLS" sync --frozen --profile full
-
-      - name: Resolve android sandbox image tag from content hash
-        if: steps.guard.outputs.should_run == 'true'
-        id: image
-        run: |
-          set -euo pipefail
-          HASH="$(find clients/integrations/docker_sandbox_integration/sandboxes/android -type f \
-            -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)"
-          IMAGE_REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
-          echo "image_url=git.msgmate.io/${IMAGE_REPO}:sandbox-android-${HASH}" >> "$GITHUB_OUTPUT"
-          echo "android sandbox image content hash: ${HASH}"
-
-      - name: Login to Forgejo package registry (git.msgmate.io)
-        if: steps.guard.outputs.should_run == 'true'
-        run: |
-          set -euo pipefail
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
-
-      - name: Check whether android sandbox image already exists
-        if: steps.guard.outputs.should_run == 'true'
-        id: probe
-        env:
-          IMAGE_URL: ${{ steps.image.outputs.image_url }}
-        run: |
-          set -euo pipefail
-          if docker manifest inspect "$IMAGE_URL" >/dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "Android sandbox image ${IMAGE_URL} already in registry; skipping build."
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Refresh android sandbox-latest alias for existing image
-        if: steps.guard.outputs.should_run == 'true' && steps.probe.outputs.exists == 'true'
-        env:
-          IMAGE_URL: ${{ steps.image.outputs.image_url }}
-        run: |
-          set -euo pipefail
-          LATEST_URL="$(echo "$IMAGE_URL" | sed 's/:sandbox-android-.*/:sandbox-android-latest/')"
-          docker buildx imagetools create -t "$LATEST_URL" "$IMAGE_URL"
-
-      - name: Set up Docker Buildx
-        if: steps.guard.outputs.should_run == 'true' && steps.probe.outputs.exists != 'true'
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build and push android sandbox image (with retries)
-        if: steps.guard.outputs.should_run == 'true' && steps.probe.outputs.exists != 'true'
-        env:
-          IMAGE_URL: ${{ steps.image.outputs.image_url }}
-        run: |
-          set -euo pipefail
-          LATEST_URL="$(echo "$IMAGE_URL" | sed 's/:sandbox-android-.*/:sandbox-android-latest/')"
-          attempt=0
-          until docker buildx build \
-            --push \
-            -f clients/integrations/docker_sandbox_integration/sandboxes/android/Dockerfile \
-            -t "$IMAGE_URL" \
-            -t "$LATEST_URL" \
-            clients/integrations/docker_sandbox_integration/sandboxes/android; do
-            attempt=$((attempt + 1))
-            if [ "$attempt" -ge 3 ]; then
-              echo "::error::android sandbox image build failed after ${attempt} attempts" >&2
-              exit 1
-            fi
-            echo "android sandbox image build failed (attempt ${attempt}/3); retrying in 15s..." >&2
-            sleep 15
-          done
-
-  run-pr-ci-android-build:
-    name: Run PR CI Android Build
-    runs-on: ubuntu-latest
-    # AAR + debug APK build; the image is prebuilt in a sibling job so this is
-    # dominated by the gomobile/Gradle compile.
-    timeout-minutes: 45
-    needs: [run-pr-ci-tests-and-deployments, build-backend-image-once, sandbox-android-image-ensure]
-    # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
-    # (it fails the job with "'runs-on' key not defined"). Gate on results here;
-    # the output test runs in the `Evaluate job guard` step below.
-    if: |
-      always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped') && (needs.sandbox-android-image-ensure.result == 'success' || needs.sandbox-android-image-ensure.result == 'skipped')
-    steps:
-      - name: Evaluate job guard
-        id: guard
-        run: |
-          set -euo pipefail
-          if [ "${{ ((github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '') || (github.event_name == 'pull_request' && github.event.action != 'closed' && (needs.run-pr-ci-tests-and-deployments.outputs.should_android_build_test != ''))) }}" = "true" ]; then
-            echo "should_run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "guard not satisfied; remaining steps are skipped"
-          fi
-      - name: Install CI prerequisites
-        if: steps.guard.outputs.should_run == 'true'
-        run: |
-          set -euo pipefail
-          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
-          missing=()
-          command -v jq >/dev/null 2>&1 || missing+=(jq)
-          python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
-          python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
-          if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
-          fi
-          if ! command -v docker >/dev/null 2>&1; then
-            curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
-            tar -xzf /tmp/docker-static.tgz -C /tmp
-            install -m 0755 /tmp/docker/docker /usr/local/bin/docker
-          fi
-          if [ ! -x /usr/local/lib/docker/cli-plugins/docker-buildx ]; then
-            mkdir -p /usr/local/lib/docker/cli-plugins
-            curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v0.30.1/buildx-v0.30.1.linux-amd64
-            chmod +x /usr/local/lib/docker/cli-plugins/docker-buildx
-          fi
-          if [ ! -x /usr/local/lib/docker/cli-plugins/docker-compose ]; then
-            mkdir -p /usr/local/lib/docker/cli-plugins
-            curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-linux-x86_64
-            chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
-          fi
-
-      - name: Checkout source repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.ref }}
-          token: ${{ secrets.BOT_TOKEN || github.token }}
-          submodules: recursive
-          fetch-depth: 0
-
-      - name: Materialize integrations
-        if: steps.guard.outputs.should_run == 'true'
-        run: |
-          set -euo pipefail
-          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
-          BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
-          # The sandbox build runs with OPENCHAT_SKIP_INTEGRATION_PREPARE=1, so
-          # resolve here: this writes backend/go.work, imports_gen.go and
-          # build_tags that full_build.sh/GOWORK then consume.
-          "$BUILD_TOOLS" prepare --frozen --profile full-android
-
-      - name: Login to Forgejo package registry (git.msgmate.io) for sandbox image pull
-        if: steps.guard.outputs.should_run == 'true'
-        run: |
-          set -euo pipefail
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
-
-      - name: Build Android AAR + debug APK
-        if: steps.guard.outputs.should_run == 'true'
-        env:
-          SANDBOX_IMAGE_URL: ${{ needs.sandbox-android-image-ensure.outputs.image_url }}
-        run: |
-          set -euo pipefail
-          if [ -z "${SANDBOX_IMAGE_URL}" ]; then
-            echo "::error::android sandbox image URL is empty; image-ensure job did not publish an image." >&2
-            exit 1
-          fi
-          rm -rf .android-ci-results
-          mkdir -p .android-ci-results
-          # `bash -l` may change the working directory (the sandbox image's
-          # profile scripts do), so address the script by absolute path and
-          # re-assert the workdir. A sparse/fragment `development/ci` checkout
-          # must fail loudly here instead of as a bare 127.
-          if [ ! -f development/ci/android/run_android_build.sh ]; then
-            echo "::error::development/ci/android/run_android_build.sh is missing: the full-android profile did not materialise the complete private CI checkout (sparse fragment reused?)." >&2
-            find development/ci -maxdepth 2 -mindepth 1 | head -20 >&2 || true
-            exit 1
-          fi
-          docker run --rm --privileged \
-            -v "$PWD:/workspace" -w /workspace \
-            -e SANDBOX_RESULTS_DIR=/workspace/.android-ci-results \
-            -e OPENCHAT_SKIP_INTEGRATION_PREPARE=1 \
-            "$SANDBOX_IMAGE_URL" \
-            bash -lc 'cd /workspace && bash /workspace/development/ci/android/run_android_build.sh'
-
-      - name: Dump android build logs on failure
-        if: steps.guard.outputs.should_run == 'true' && failure()
-        run: |
-          set -euo pipefail
-          if [ -f .android-ci-results/android_build.out ]; then
-            echo "=== android_build.out (tail) ==="
-            tail -n 200 .android-ci-results/android_build.out || true
-          fi
-
-      - name: Upload Android build artifacts
-        if: always() && steps.guard.outputs.should_run == 'true'
-        uses: actions/upload-artifact@v3
-        with:
-          name: android-build-artifacts
-          path: |
-            clients/gomobile/dist/openchatmobile.aar
-            clients/gomobile/android-host/app/build/outputs/apk/debug/app-debug.apk
-            .android-ci-results/android_build.out
-            .android-ci-results/android_build.tsv
-          if-no-files-found: warn
-
+          docker compose -p "$project" -f docker-compose.ci.yaml down -v --remove-orphans \
+            || echo "::warning::Best-effort cleanup of compose project ${project} failed; continuing."
   resolve-sandbox-benchmark-inputs:
     name: Resolve Sandbox Benchmark Inputs
     runs-on: ubuntu-latest
@@ -2381,12 +2251,29 @@ jobs:
       pr_number: ${{ steps.resolve.outputs.pr_number }}
       source_repo: ${{ steps.resolve.outputs.source_repo }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           if ! command -v jq >/dev/null 2>&1; then
             apt-get update -qq && apt-get install -y -qq jq \
               || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
@@ -2523,6 +2410,23 @@ jobs:
       # HTTP 404 "The target couldn't be found". Resolve the default in shell.
       CI_REF_INPUT: ${{ vars.CI_REF }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout source repository
         uses: actions/checkout@v4
         with:
@@ -2571,15 +2475,20 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -2598,6 +2507,7 @@ jobs:
           fi
       - name: Dispatch private sandbox workflow in CI repository
         if: steps.guard.outputs.should_run == 'true'
+        id: private_dispatch
         env:
           # ci#1208: a job-level `env:` value built from `secrets.*` is not
           # reliably injected in this Forgejo's reusable-workflow jobs, so the
@@ -2660,8 +2570,9 @@ jobs:
             SANDBOX_ENABLED="true"
           fi
           echo "Private suite selection: tags=${LABEL_TAGS}"
+          echo "selected_tags=${LABEL_TAGS}" >> "$GITHUB_OUTPUT"
           # Per-head idempotency (ci#1248): the handshake labels are
-          # ci-private-pending-<sha8> / -passed- / -failed-. The head is CLAIMED
+          # private_ci_tests_<sha8>_{pending,success,failure}. The head is CLAIMED
           # with `pending` before the dispatch below, so a label-event re-run (or
           # any other second event for the same commit) never starts a second
           # private run. The claim is released again if the dispatch is rejected,
@@ -2675,7 +2586,7 @@ jobs:
           claim_state="$(forgejo_private_head_claim "${SOURCE_REPO}" "${PR_NUMBER}" "${sha8}")" || claim_rc=$?
           case "${claim_rc}" in
             0)
-              echo "Claimed head ${sha8} (ci-private-pending-${sha8}); dispatching the private suite."
+              echo "Claimed head ${sha8} (private_ci_tests_${sha8}_pending); dispatching the private suite."
               ;;
             1)
               echo "Private CI already reports '${claim_state}' for ${sha8}; skipping dispatch (idempotent per head)."
@@ -2766,6 +2677,10 @@ jobs:
           COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
           PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
           CI_REPO: msgmate-io/open-chat-go-private-simulation-tests
+          SOURCE_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}
+          FALLBACK_REPO: ${{ github.repository }}
+          SOURCE_SHA_LINK: ${{ github.event.pull_request.head.sha || github.sha }}
+          SUITE_TAGS: ${{ steps.private_dispatch.outputs.selected_tags }}
           PRIVATE_SANDBOX_TAGS: ${{ vars.PRIVATE_SANDBOX_TAGS || 'lw' }}
         run: |
           set -euo pipefail
@@ -2774,14 +2689,29 @@ jobs:
             echo "Not a PR run; skipping the private results link."
             exit 0
           fi
+          suite_tags="${SUITE_TAGS:-${PRIVATE_SANDBOX_TAGS:-lw}}"
+          short_sha="$(printf '%s' "${SOURCE_SHA_LINK:-}" | cut -c1-12)"
+          link_repo="${SOURCE_REPO:-${FALLBACK_REPO:-}}"
+          commit_url="${{ github.server_url }}/${link_repo}/commit/${SOURCE_SHA_LINK:-}"
+          pr_url="${{ github.server_url }}/${{ github.repository }}/pulls/${PR_NUMBER}"
           results_url="${{ github.server_url }}/${CI_REPO}/src/branch/ci/sandbox-results/sandbox_tests/results"
+          runs_url="${{ github.server_url }}/${CI_REPO}/src/branch/main/runs/README.md"
           actions_url="${{ github.server_url }}/${CI_REPO}/actions?workflow=private-sandbox-tests.yaml"
           body="$(cat <<EOF
           <!-- open-chat-private-sandbox -->
-          **Private sandbox tests** (extended suite) were dispatched with \`tags=${PRIVATE_SANDBOX_TAGS:-lw}\`. Results are kept in the private CI repository:
-          [private results overview](${results_url}) · [private CI runs](${actions_url})
+          ### 🧪 Private simulation suite dispatched
 
-          The direct report for this PR is linked here when the run finishes.
+          | Field | Value |
+          | --- | --- |
+          | Suite | \`tags=${suite_tags}\` |
+          | Source | [\`${short_sha}\`](${commit_url}) |
+          | PR | [#${PR_NUMBER}](${pr_url}) |
+          | Status | ⏳ queued |
+          | Run overviews | [runs/README.md](${runs_url}) |
+
+          **Links:** [private CI runs](${actions_url}) · [results branch](${results_url})
+
+          A run-specific overview under \`runs/\` and the direct report will be linked here when the run finishes.
           EOF
           )"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
@@ -2791,8 +2721,11 @@ jobs:
             "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/comments")"
           comment_id="$(jq -r '[.[] | select((.body // "") | contains("<!-- open-chat-private-sandbox -->"))][0].id // ""' <<< "$comments_json")"
           if [ -n "$comment_id" ]; then
-            forgejo_api_delete "repos/${{ github.repository }}/issues/comments/${comment_id}" \
-              || echo "::warning::could not delete comment ${comment_id}; leaving it in place"
+            curl -fsSL -X PATCH \
+              -H "Authorization: Bearer ${COMMENT_TOKEN}" \
+              -H "Accept: application/json" -H "Content-Type: application/json" \
+              "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/comments/${comment_id}" \
+              -d "$payload" >/dev/null
           else
             forgejo_comment_add "${{ github.repository }}" "${PR_NUMBER}" "$(jq -r .body <<< "$payload")" >/dev/null
           fi
@@ -2816,19 +2749,41 @@ jobs:
       COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       BOT_USER: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -2891,8 +2846,7 @@ jobs:
           # '- [x] `(4) test` `go=...`' spelling.
           TPL_STEP_TEST='${{ (needs.run-pr-ci-go-tests.result != 'skipped' || needs.run-pr-ci-e2e-tests.result != 'skipped') && format('- [x] `(4) test` `go={0}`', needs.run-pr-ci-go-tests.result == 'success' && 'passed' || (needs.run-pr-ci-go-tests.result == 'skipped' && 'skipped' || 'failed')) || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && '- [ ] `(5) release build`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
-          TPL_STEP_ANDROID_RELEASE='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_release_android != '' && format('- [x] `(6) android release` [`dispatched`]({0})', needs.run-pr-ci-tests-and-deployments.outputs.android_release_run_url) || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/004-progress-after-dispatch.md)"
           payload="$(jq -n --arg body "$body" '{body: $body}')"
           comment_id="$({
@@ -2929,6 +2883,23 @@ jobs:
     env:
       COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Evaluate job guard
         id: guard
         run: |
@@ -2944,15 +2915,20 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -3046,19 +3022,41 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.DRY_RUN == 'true'
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -3123,21 +3121,43 @@ jobs:
       always() &&
       github.event_name == 'pull_request' &&
       github.event.action != 'closed' &&
-      !((github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared') && contains(github.event.label.name, 'ci-private-'))
+      !((github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared') && (contains(github.event.label.name, 'private_ci_tests_') || contains(github.event.label.name, 'ci-private-')))
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -3289,7 +3309,8 @@ jobs:
           wait_seconds="${PRIVATE_LABEL_WAIT_SECONDS:-2400}"
           deadline=$(( $(date +%s) + wait_seconds ))
           while :; do
-            if grep -qx "ci-private-failed-${sha8}" "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
+            if grep -qx "private_ci_tests_${sha8}_failure" "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null \
+              || grep -qx "ci-private-failed-${sha8}" "${RUNNER_TEMP}/pr-labels.txt" 2>/dev/null; then
               echo "::error::The private full-profile suite failed for ${sha8}; see the private report in ${CI_REPO}."
               exit 1
             fi
@@ -3662,16 +3683,15 @@ jobs:
               ;;
           esac
 
-          # Core-only build/test is part of the full suite. It is mandatory for
-          # the two promotion PRs, and for any PR that asks for it explicitly;
-          # a missing or failed check blocks the gate (a skipped optional check
-          # must never read as green).
+          # Core-only build/test is part of the full suite. It runs and is
+          # mandatory whenever the `test` label is present, and on both
+          # promotion PRs; a missing or failed check blocks the gate.
           core_only_result="${{ needs.run-pr-ci-core-only.result }}"
           core_only_required="false"
           if [ "$full_suite" = "true" ]; then
             core_only_required="true"
           fi
-          if cat "${RUNNER_TEMP}/pr-labels.txt" | grep -qx 'test-core-only'; then
+          if cat "${RUNNER_TEMP}/pr-labels.txt" | grep -qx 'test'; then
             core_only_required="true"
           fi
           if [ "$core_only_required" = "true" ]; then
@@ -3697,7 +3717,6 @@ jobs:
       - run-pr-ci-e2e-tests
       - run-pr-ci-core-only
       - run-pr-ci-sandbox-tests-after-deploy
-      - run-pr-ci-android-build
       - pr-test-merge-requirement
     if: |
       always() &&
@@ -3705,21 +3724,43 @@ jobs:
       github.event.action != 'closed' &&
       (github.event.pull_request.base.ref == 'production' ||
        (github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'dev')) &&
-      !((github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared') && contains(github.event.label.name, 'ci-private-'))
+      !((github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared') && (contains(github.event.label.name, 'private_ci_tests_') || contains(github.event.label.name, 'ci-private-')))
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -3739,7 +3780,7 @@ jobs:
       - name: Require all requested suites to pass
         run: |
           set -euo pipefail
-          echo "Full suite gate: go=${{ needs.run-pr-ci-go-tests.result }} e2e=${{ needs.run-pr-ci-e2e-tests.result }} core-only=${{ needs.run-pr-ci-core-only.result }} sandbox=${{ needs.run-pr-ci-sandbox-tests-after-deploy.result }} android=${{ needs.run-pr-ci-android-build.result }} gate=${{ needs.pr-test-merge-requirement.result }}"
+          echo "Full suite gate: go=${{ needs.run-pr-ci-go-tests.result }} e2e=${{ needs.run-pr-ci-e2e-tests.result }} core-only=${{ needs.run-pr-ci-core-only.result }} sandbox=${{ needs.run-pr-ci-sandbox-tests-after-deploy.result }} gate=${{ needs.pr-test-merge-requirement.result }}"
 
           require_suite() {
             local name="$1" result="$2"
@@ -3758,7 +3799,6 @@ jobs:
           require_suite "E2E tests" "${{ needs.run-pr-ci-e2e-tests.result }}"
           require_suite "core-only build/test" "${{ needs.run-pr-ci-core-only.result }}"
           require_suite "public sandbox tests" "${{ needs.run-pr-ci-sandbox-tests-after-deploy.result }}"
-          require_suite "android build" "${{ needs.run-pr-ci-android-build.result }}"
           # The private full-profile suite and the other label/verdict rules are
           # enforced by PR Test Merge Requirement (which reads the published
           # private report/TSV). Requiring it here keeps the two gates from
@@ -3794,21 +3834,43 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.action != 'closed' &&
       needs.run-pr-ci-tests-and-deployments.result != 'skipped'
-      && !((github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared') && contains(github.event.label.name, 'ci-private-'))
+      && !((github.event.action == 'labeled' || github.event.action == 'unlabeled' || github.event.action == 'label_updated' || github.event.action == 'label_cleared') && (contains(github.event.label.name, 'private_ci_tests_') || contains(github.event.label.name, 'ci-private-')))
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -3922,8 +3984,8 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           if ! command -v ffmpeg >/dev/null 2>&1; then
             (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg) || \
               (sudo apk add --no-cache ffmpeg)
@@ -4056,8 +4118,8 @@ jobs:
       # ci#1248: the private suite handshake must be idempotent per head. A
       # label-event re-run (or any second event for the same commit) must never
       # dispatch a second private run: the head is claimed with
-      # `ci-private-pending-<sha8>` before the dispatch, an existing
-      # pending/passed/failed verdict skips it, a stale verdict of an older
+      # `private_ci_tests_<sha8>_pending` before the dispatch, an existing
+      # pending/success/failure verdict skips it, a stale verdict of an older
       # commit never silences a new push, and a rejected dispatch releases the
       # claim so the head stays retryable. Hermetic: the Forgejo primitives are
       # stubbed, and the dispatch step's ordering is checked in the workflow.
@@ -4552,6 +4614,23 @@ jobs:
       dispatch_response: ${{ steps.dispatch_ci_deploy.outputs.dispatch_response }}
       dispatch_target_ref: ${{ steps.dispatch_ci_deploy.outputs.dispatch_target_ref }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Evaluate job guard
         id: guard
         run: |
@@ -4567,15 +4646,20 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -4879,6 +4963,23 @@ jobs:
       DISPATCH_RESPONSE: ${{ needs.dispatch-deploy.outputs.dispatch_response }}
       DISPATCH_TARGET_REF: ${{ needs.dispatch-deploy.outputs.dispatch_target_ref }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout source repository
         uses: actions/checkout@v4
         with:
@@ -4899,15 +5000,20 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -5201,6 +5307,23 @@ jobs:
       COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       BOT_USER: ${{ github.event.inputs.BOT_USER || 'tims-ci' }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Evaluate job guard
         id: guard
         run: |
@@ -5216,15 +5339,20 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -5291,8 +5419,7 @@ jobs:
           TPL_STEP_DEPLOY_FULL="${DEPLOY_FULL_STEP_MARKDOWN:-'- [ ] ~~`(3.1) deploy full` `skipped`~~'}"
           TPL_STEP_TEST='${{ needs.run-pr-ci-go-tests.result != 'skipped' && format('- [x] `(4) test` `go={3}`', needs.run-pr-ci-tests-and-deployments.outputs.pr_deploy_url, github.run_id, needs.run-pr-ci-tests-and-deployments.outputs.pr_number, needs.run-pr-ci-go-tests.result == 'success' && 'passed' || 'failed') || '- [ ] ~~`(4) test` `skipped`~~' }}'
           TPL_STEP_RELEASE_BUILD='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_build != '' && '- [x] `(5) release build` `dispatched`' || '- [ ] ~~`(5) release build` `skipped`~~' }}'
-          TPL_STEP_ANDROID_RELEASE='${{ needs.run-pr-ci-tests-and-deployments.outputs.should_release_android != '' && format('- [x] `(6) android release` [`dispatched`]({0})', needs.run-pr-ci-tests-and-deployments.outputs.android_release_run_url) || '- [ ] ~~`(6) android release` `skipped`~~' }}'
-          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_STEP_BUILD TPL_STEP_DEPLOY TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_RELEASE_BUILD
           body="$(python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/006-progress-after-approved-dispatch.md)"
           printf '%s' "$body" > "${RUNNER_TEMP}/pr-ci-progress-comment-body.md"
           development/ci/scripts/ci-flows/upsert_pr_ci_progress_comment.sh \
@@ -5320,19 +5447,41 @@ jobs:
       # helper cannot fall back to the run token (which cannot see the repo).
       CI_FORGEJO_TOKEN: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN || github.token }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -5438,19 +5587,41 @@ jobs:
       deployment_url: ${{ steps.context.outputs.deployment_url }}
       merge_target: ${{ steps.context.outputs.merge_target }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -5559,6 +5730,23 @@ jobs:
       REPOSITORY: ${{ github.repository }}
       REPO_OWNER: ${{ github.repository_owner }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout source repository
         uses: actions/checkout@v4
         with:
@@ -5583,15 +5771,20 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -5671,12 +5864,10 @@ jobs:
 
           | Required check | What it covers |
           | --- | --- |
-          | \`test\` | Go unit shards |
+          | \`test\` | Go unit shards + core-only image smoke test |
           | \`e2e\` | E2E shards |
           | private full-profile suite | Private sandbox suite, verified from its published report/TSV |
-          | \`test-core-only\` | Core-only build/test |
           | \`sandbox-test\` | Public sandbox suite |
-          | \`slow-android-build-test\` | Android build |
 
           \`PR Test Merge Requirement\` and \`Full Suite Gate\` block this PR when any of those checks is missing or failed.
 
@@ -5711,7 +5902,7 @@ jobs:
           # the first `opened` run without the suite snapshot. An empty
           # resolved set is fatal rather than silently producing an unlabelled
           # promotion PR.
-          automated_labels='["human approval required","test","e2e","test-core-only","sandbox-test","build","slow-android-build-test","deploy"]'
+          automated_labels='["human approval required","test","e2e","sandbox-test","build","deploy"]'
           automated_label_set="$(curl -fsSL \
             -H "Authorization: Bearer ${PR_TOKEN}" \
             -H "Accept: application/json" \
@@ -5802,7 +5993,7 @@ jobs:
           # comment as well as a label.
           curl -fsSL -X POST -H "Authorization: Bearer ${PR_TOKEN}" -H "Content-Type: application/json" \
             "${api}/issues/${pr_number}/comments" \
-            -d "$(jq -n --arg b "**Human approval required.** This is the only deploy-approval gate in the process. Do **not** enable auto-merge: automation must not merge \`production <- main\`. Merge only after the full suite is green (\`test\`, \`e2e\`, the private full-profile suite read from its published report/TSV, \`test-core-only\`, \`sandbox-test\`, the Android build). The merge itself is the approval record; no approval ticket is created." '{body:$b}')" >/dev/null || true
+            -d "$(jq -n --arg b "**Human approval required.** This is the only deploy-approval gate in the process. Do **not** enable auto-merge: automation must not merge \`production <- main\`. Merge only after the full suite is green (\`test\` including the core-only image smoke test, \`e2e\`, the private full-profile suite read from its published report/TSV, \`sandbox-test\`). The merge itself is the approval record; no approval ticket is created." '{body:$b}')" >/dev/null || true
 
   open-dev-to-main-promotion-pr:
     name: Open Dev To Main Promotion PR
@@ -5862,12 +6053,29 @@ jobs:
       # ci.msgmate.io, and any hiccup in it took the hop down with no visible
       # cause. Keep this step minimal: verify the two tools the step shells
       # actually call and fail with a named error if one is missing.
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Ensure hop prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           # ci#1367: the hop is the only deployment path to ci.msgmate.io, so a
           # runner image without jq must not be able to break it. Install the
           # tool instead of failing the job: apt when available, a pinned static
@@ -6033,7 +6241,7 @@ jobs:
           | Dev head commit | \`${dev_head}\` |
           | Commits ahead of \`main\` | ${ahead_by} |
           ${trigger_lines}
-          | Labels (automated, never toggled) | \`test\`, \`e2e\`, \`test-core-only\`, \`sandbox-test\`, \`deploy\` |
+          | Labels (automated, never toggled) | \`test\`, \`e2e\`, \`sandbox-test\`, \`deploy\` |
 
           ### Consolidated tickets
 
@@ -6043,9 +6251,9 @@ jobs:
 
           ${commit_lines}
 
-          Label policy: feature PRs target \`dev\` with \`test\` only; consolidation PRs (\`chore/consolidate-*\`) target \`dev\` with \`test\`,\`e2e\`; this promotion PR is the only one carrying \`deploy\`, \`test-core-only\` and \`sandbox-test\`.
+          Label policy: feature PRs target \`dev\` with \`test\` only; consolidation PRs (\`chore/consolidate-*\`) target \`dev\` with \`test\`,\`e2e\`; this promotion PR is the only one carrying \`deploy\` and \`sandbox-test\`.
 
-          Merge policy: this hop merges automatically once the **full suite** is green - \`test\` (Go shards), \`e2e\`, the private full-profile suite (read from its published report/TSV), \`test-core-only\` and the public sandbox suite. No approval ticket or human approval is needed; merging it deploys ci.msgmate.io. The next \`production <- main\` PR is the single human gate.
+          Merge policy: this hop merges automatically once the **full suite** is green - \`test\` (Go shards plus the automatic core-only image smoke test), \`e2e\`, the private full-profile suite (read from its published report/TSV) and the public sandbox suite. No approval ticket or human approval is needed; merging it deploys ci.msgmate.io. The next \`production <- main\` PR is the single human gate.
           EOF
           )"
           else
@@ -6054,7 +6262,7 @@ jobs:
           # Title only when the head is unresolvable, title+body otherwise.
           promotion_patch_payload="$(jq -n --arg title "$title" --arg body "$body" \
             'if $body == "" then {title: $title} else {title: $title, body: $body} end')"
-          labels_payload='{"labels":["test","e2e","test-core-only","sandbox-test","deploy"]}'
+          labels_payload='{"labels":["test","e2e","sandbox-test","deploy"]}'
 
           existing_pr_number="$(
             curl -fsSL \
@@ -6084,7 +6292,7 @@ jobs:
               "${api}/repos/${REPOSITORY}/issues/${existing_pr_number}/labels?per_page=100" \
               | jq -r '[.[].name] | join(",")')"
             missing_labels=""
-            for wanted in test e2e test-core-only sandbox-test deploy; do
+            for wanted in test e2e sandbox-test deploy; do
               case ",${current_labels}," in
                 *",${wanted},"*) ;;
                 *) missing_labels="${missing_labels:+${missing_labels},}${wanted}" ;;
@@ -6211,7 +6419,7 @@ jobs:
           done
 
           pr_json="$(curl -fsSL "${auth[@]}" "${api}/repos/${REPOSITORY}/pulls/${keep}")"
-          for label in test e2e test-core-only sandbox-test deploy; do
+          for label in test e2e sandbox-test deploy; do
             if ! jq -e --arg l "$label" 'any(.labels[]?; .name == $l)' <<< "$pr_json" >/dev/null; then
               echo "Adding missing label ${label} to promotion PR #${keep}."
               curl -fsSL -X POST "${auth[@]}" \
@@ -6219,8 +6427,8 @@ jobs:
                 -d "$(jq -n --arg l "$label" '{labels: [$l]}')" >/dev/null
             fi
           done
-          echo "::notice::Promotion PR #${keep} is the single open dev -> main PR and carries test,e2e,test-core-only,sandbox-test,deploy."
-          echo "Promotion PR #${keep}: exactly one open promotion PR for dev -> main; labels test,e2e,test-core-only,sandbox-test,deploy present."
+          echo "::notice::Promotion PR #${keep} is the single open dev -> main PR and carries test,e2e,sandbox-test,deploy."
+          echo "Promotion PR #${keep}: exactly one open promotion PR for dev -> main; labels test,e2e,sandbox-test,deploy present."
 
   # ci#1080: the `dev` -> `main` hop died silently. A merge into `dev`
   # performed with the default `GITHUB_TOKEN` (`app/github-actions`) raised no
@@ -6269,19 +6477,41 @@ jobs:
       EVENT_BASE_REF: ${{ github.event.pull_request.base.ref }}
       EVENT_REF_NAME: ${{ github.ref_name }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -6421,6 +6651,23 @@ jobs:
       DEPLOY_BOT_USER: ${{ vars.DEPLOY_BOT_USER || 'forgejo-admin' }}
       DISPATCH_RUN_ID: merged-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout source repository
         uses: actions/checkout@v4
         with:
@@ -6441,15 +6688,20 @@ jobs:
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz
@@ -6941,6 +7193,23 @@ jobs:
       # the guard step, which is where the target SHA is resolved.
       DISPATCH_RUN_ID_PREFIX: ci-merged
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout source repository
         uses: actions/checkout@v4
         with:
@@ -6982,8 +7251,8 @@ jobs:
         if: steps.guard.outputs.run == 'true'
         run: |
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           set -euo pipefail
           # This job only dispatches and polls the CI deployment; it does not
           # build anything. Install jq from the upstream static binary instead
@@ -7050,19 +7319,41 @@ jobs:
       github.event.action == 'closed' &&
       github.event.pull_request.merged == true
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Install CI prerequisites
         run: |
           set -euo pipefail
           # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
-          [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           missing=()
           command -v jq >/dev/null 2>&1 || missing+=(jq)
           python3 -c 'import ensurepip' >/dev/null 2>&1 || missing+=(python3-venv)
           python3 -m pip --version >/dev/null 2>&1 || missing+=(python3-pip)
           if [ "${#missing[@]}" -gt 0 ]; then
-            apt-get update -qq && apt-get install -y -qq "${missing[@]}" \
-              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
+            apt_ok=0
+            for attempt in 1 2 3; do
+              if apt-get update -qq && apt-get install -y -qq "${missing[@]}"; then apt_ok=1; break; fi
+              echo "BOOTSTRAP WARNING: apt bootstrap attempt ${attempt}/3 failed (network/DNS unavailable) - retrying in 5s"
+              sleep 5
+            done
+            [ "${apt_ok}" = 1 ] || echo "BOOTSTRAP WARNING: apt bootstrap skipped after 3 attempts (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           if ! command -v docker >/dev/null 2>&1; then
             curl -fsSL -o /tmp/docker-static.tgz https://download.docker.com/linux/static/stable/x86_64/docker-29.3.1.tgz

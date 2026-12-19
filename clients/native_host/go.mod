@@ -123,7 +123,7 @@ require (
 	github.com/msgmate-io/account-management-integration v0.0.0 // indirect
 	github.com/msgmate-io/admin-db-managemnt-integration v0.0.0 // indirect
 	github.com/msgmate-io/builders-toolbox-integration v0.0.0 // indirect
-	github.com/msgmate-io/docker-sandbox-integration v0.0.0 // indirect
+	github.com/msgmate-io/msgmate-sandboxes v0.0.0 // indirect
 	github.com/msgmate-io/email-integration v0.0.0 // indirect
 	github.com/msgmate-io/git-integration v0.0.0 // indirect
 	github.com/msgmate-io/go-client-integration v0.0.0 // indirect
@@ -282,7 +282,7 @@ replace github.com/msgmate-io/go-client-integration => ../integrations/go_client
 
 replace github.com/msgmate-io/hive-mind-integration => ../integrations/hive_mind_integration
 
-replace github.com/msgmate-io/docker-sandbox-integration => ../integrations/docker_sandbox_integration
+replace github.com/msgmate-io/msgmate-sandboxes => ../integrations/docker_sandbox_integration
 
 replace github.com/msgmate-io/git-integration => ../integrations/git_integration
 

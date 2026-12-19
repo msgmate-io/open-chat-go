@@ -162,7 +162,7 @@ fi
 promotion_block="$(
   awk '
     /Production promotion PR: forcing full test suite/ { found = 1; next }
-    found && /SHOULD_ANDROID_BUILD_TEST=/ { exit }
+    found && /The `dev` -> `main` promotion PR/ { exit }
     found { print }
   ' "$workflow"
 )"
