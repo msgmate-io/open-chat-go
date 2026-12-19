@@ -908,14 +908,7 @@ jobs:
             TPL_STEP_BUILD='- [x] `(2) build`'
           fi
 
-          existing_step_android_release="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select(.user.login == $bot_user and (.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // "" | split("\n") | map(select(startswith("- [") and contains("`(6) android release`"))) | .[0] // ""' <<< "$comments_json")"
-          if [ -n "$existing_step_android_release" ]; then
-            TPL_STEP_ANDROID_RELEASE="$existing_step_android_release"
-          else
-            TPL_STEP_ANDROID_RELEASE='- [ ] ~~`(6) android release` `skipped`~~'
-          fi
-
-          export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_BUILD TPL_STEP_ANDROID_RELEASE
+          export TPL_RUN_URL TPL_RELEASE_TAG TPL_CLIENT_REPOSITORY TPL_SOURCE_REPOSITORY TPL_BINARY_NAME TPL_DEPLOY_STEP TPL_STEP_DEPLOY_FULL TPL_STEP_TEST TPL_STEP_BUILD
           python3 development/ci/scripts/ci-flows/render_comment_template.py development/ci/bot_message_templates/007-release-complete.md > /tmp/pr_comment_body.md
 
           payload="$(jq -Rs '{body: .}' < /tmp/pr_comment_body.md)"
