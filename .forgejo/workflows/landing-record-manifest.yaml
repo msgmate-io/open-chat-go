@@ -1,0 +1,166 @@
+name: Landing record plan + manifest diff/check
+
+# ci#1661: dispatchable, narrowable landing recording run publish step.
+#
+# Two callers:
+#   * manual dispatch - audit or ad-hoc record run, narrowable by tag/scenario,
+#     landing profile, both themes (dark+light) plus side-by-side assets;
+#   * `workflow_call` from the private recorder workflow, which records the
+#     Forgejo suite + the multi-app training scenarios from the pinned
+#     public/private trees, drops the produced clip manifest into the workspace
+#     and lets this job publish the manifest diff + freshness verdict.
+#
+# All publish logic lives in development/scripts/landing_record_publish.py, which
+# chains landing_record_plan.py (deterministic plan/matrix) and
+# landing_manifest.py (diff + freshness/consistency check) and renders one
+# markdown summary for the run summary / PR comment.
+on:
+  workflow_dispatch:
+    inputs:
+      suite: { description: 'Recorder suite (.yaml/.json; empty = scenario filter only)', default: '' }
+      tags: { description: 'Comma separated scenario tags to narrow the run', default: '' }
+      scenario: { description: 'Comma separated scenario ids to record', default: '' }
+      exclude_tags: { description: 'Comma separated tags to drop', default: '' }
+      themes: { description: 'Themes to record (both by default)', default: 'dark,light' }
+      profile: { description: 'Landing profile', default: 'landing' }
+      run_id: { description: 'Run id stamped into provenance (empty = UTC stamp)', default: '' }
+      clip_manifest: { description: 'Clip manifest produced by the record run (enables diff + freshness check)', default: '' }
+      committed_manifest: { description: 'Baseline manifest for the diff (empty = committed grid manifest)', default: '' }
+      worktree: { description: 'Checkout the manifest clips are resolved against', default: '.' }
+      exemptions: { description: 'scenario -> reason exemption JSON for the freshness check', default: '' }
+      pr_number: { description: 'PR number to publish the manifest diff comment on (empty = none)', default: '' }
+  workflow_call:
+    inputs:
+      suite: { type: string, required: false, default: '' }
+      tags: { type: string, required: false, default: '' }
+      scenario: { type: string, required: false, default: '' }
+      exclude_tags: { type: string, required: false, default: '' }
+      themes: { type: string, required: false, default: 'dark,light' }
+      profile: { type: string, required: false, default: 'landing' }
+      run_id: { type: string, required: false, default: '' }
+      clip_manifest: { type: string, required: false, default: '' }
+      committed_manifest: { type: string, required: false, default: '' }
+      worktree: { type: string, required: false, default: '.' }
+      exemptions: { type: string, required: false, default: '' }
+      pr_number: { type: string, required: false, default: '' }
+    outputs:
+      result:
+        description: 'ok | stale | plan-only | plan-failed'
+        value: ${{ jobs.publish.outputs.result }}
+      matrix:
+        description: 'Record matrix (scenario x theme x side-by-side)'
+        value: ${{ jobs.publish.outputs.matrix }}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.publish.outputs.result }}
+      matrix: ${{ steps.publish.outputs.matrix }}
+    env:
+      SUITE: ${{ inputs.suite }}
+      TAGS: ${{ inputs.tags }}
+      SCENARIO: ${{ inputs.scenario }}
+      EXCLUDE_TAGS: ${{ inputs.exclude_tags }}
+      THEMES: ${{ inputs.themes }}
+      PROFILE: ${{ inputs.profile }}
+      RUN_ID: ${{ inputs.run_id }}
+      CLIP_MANIFEST: ${{ inputs.clip_manifest }}
+      COMMITTED_MANIFEST: ${{ inputs.committed_manifest }}
+      WORKTREE: ${{ inputs.worktree }}
+      EXEMPTIONS: ${{ inputs.exemptions }}
+      PR_NUMBER: ${{ inputs.pr_number }}
+      # Committed grid manifest: the baseline for the diff and the object of the
+      # freshness gate when the recorder does not supply an explicit manifest.
+      GRID_MANIFEST: development/reports/landing-grid-manifest-ci-1656.json
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unit tests (landing record tooling)
+        run: |
+          set -euo pipefail
+          python3 -m unittest \
+            development.scripts.tests.test_landing_record_plan \
+            development.scripts.tests.test_landing_record_publish \
+            development.scripts.tests.test_landing_manifest -v
+
+      - id: publish
+        name: Plan + manifest diff + freshness/consistency gate
+        run: |
+          set -euo pipefail
+          RUN_ID="${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)}"
+          mkdir -p build
+          args=(publish --profile "$PROFILE" --themes "$THEMES" --run-id "$RUN_ID"
+                --worktree "$WORKTREE" --out-dir build
+                --summary-file build/landing-record-summary.md)
+          [ -n "$SUITE" ] && args+=(--suite "$SUITE")
+          [ -n "$TAGS" ] && args+=(--tags "$TAGS")
+          [ -n "$SCENARIO" ] && args+=(--scenario "$SCENARIO")
+          [ -n "$EXCLUDE_TAGS" ] && args+=(--exclude-tags "$EXCLUDE_TAGS")
+          [ -n "$EXEMPTIONS" ] && args+=(--exemptions "$EXEMPTIONS")
+
+          set +e
+          if [ -n "$CLIP_MANIFEST" ] && [ -f "$CLIP_MANIFEST" ]; then
+            python3 development/scripts/landing_record_publish.py "${args[@]}" \
+              --current "$CLIP_MANIFEST" \
+              --committed "${COMMITTED_MANIFEST:-$GRID_MANIFEST}"
+            rc=$?
+            case "$rc" in
+              0) echo "result=ok" >> "$GITHUB_OUTPUT" ;;
+              2) echo "result=plan-failed" >> "$GITHUB_OUTPUT" ;;
+              *) echo "result=stale" >> "$GITHUB_OUTPUT" ;;
+            esac
+          else
+            # No clips were produced in this invocation: publish the plan only.
+            python3 development/scripts/landing_record_publish.py "${args[@]}" --plan-only
+            rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "result=plan-only" >> "$GITHUB_OUTPUT"
+            else
+              echo "result=plan-failed" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          set -e
+
+          [ -f build/landing-record-summary.md ] && cat build/landing-record-summary.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build/landing-record-matrix.json ]; then
+            {
+              echo "matrix<<__MATRIX_EOF__"
+              cat build/landing-record-matrix.json
+              echo "__MATRIX_EOF__"
+            } >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Landing record publish failed (rc=$rc): stale/missing clip, sha256 mismatch, stale provenance, unexempted recordable scenario, or plan error."
+            exit "$rc"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: landing-record-manifest
+          path: |
+            build/landing-record-plan.json
+            build/landing-record-matrix.json
+            build/landing-record-summary.md
+            build/landing-manifest-diff.md
+            build/landing-manifest-diff.json
+            build/landing-manifest-check.md
+            build/landing-manifest-check.json
+          if-no-files-found: warn
+
+      - name: Publish manifest diff as PR comment (best effort)
+        if: always() && env.PR_NUMBER != ''
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ -f build/landing-record-summary.md ] || exit 0
+          payload="$(BODY="$(cat build/landing-record-summary.md)" python3 -c \
+            'import json,os;print(json.dumps({"body":os.environ["BODY"]}))')"
+          curl -fsS -X POST \
+            -H "Authorization: token $TOKEN" \
+            -H 'Content-Type: application/json' \
+            -d "$payload" \
+            "${{ github.server_url }}/api/v1/repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+            > /dev/null || echo "::warning::Could not post the manifest diff PR comment (non-fatal)."
