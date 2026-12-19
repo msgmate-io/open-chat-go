@@ -3,6 +3,7 @@ package chats
 import (
 	"backend/chatstate"
 	"backend/database"
+	"backend/interactionevents"
 	"backend/server/util"
 	"backend/sharecensor"
 	"backend/workqueue"
@@ -355,6 +356,10 @@ func (h *ChatsHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	DB.Preload("User1").Preload("User2").Preload("LatestMessage").First(&chat, chat.ID)
+	// A chat that involves an automated participant is an interaction: let
+	// integrations react the moment it starts (e.g. chat labelling) instead of
+	// waiting for a periodic scan. Emission is asynchronous and never blocks.
+	interactionevents.EmitChatInteractionStarted(r.Context(), DB, chat)
 	listedChat := convertChatToListedChat(user, chat)
 	if data.AutoShare {
 		// Auto-share always starts censored: the safe content mode is the
