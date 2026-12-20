@@ -30,6 +30,23 @@ jobs:
     name: Build flake (x86_64-linux)
     runs-on: ubuntu-latest
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -41,7 +58,15 @@ jobs:
         # instead (the self-hosted runners already ship a warm store, so this is
         # normally a no-op) and write the same nix.conf the action used to write.
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # msgmate-io/open-chat-go-ci#1702: `secrets.GITHUB_TOKEN` on Forgejo is
+          # a *Forgejo* token, not a GitHub PAT. Writing it to
+          # `access-tokens = github.com=...` made nix authenticate to github.com
+          # with bad credentials, so fetching the nixpkgs flake input failed with
+          # HTTP 401 "Bad credentials". Only configure GitHub auth when a
+          # dedicated GitHub PAT is provided and actually looks like one
+          # (`ghp_`, `gho_`, `github_pat_`); otherwise leave github.com out of
+          # access-tokens entirely so the input is fetched anonymously.
+          GH_PAT: ${{ secrets.NIX_GITHUB_TOKEN || secrets.GH_PAT || secrets.GH_BOT_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.config/nix"
@@ -49,9 +74,21 @@ jobs:
           experimental-features = nix-command flakes
           build-users-group =
           NIXCONF
-          if [ -n "${GITHUB_TOKEN:-}" ]; then
-            echo "access-tokens = github.com=${GITHUB_TOKEN}" >> "$HOME/.config/nix/nix.conf"
-          fi
+          # ci#1702: append the GitHub access token only when a dedicated GitHub
+          # PAT exists and actually looks like one (ghp_ / gho_ / github_pat_).
+          # Otherwise leave github.com unauthenticated so github.com inputs
+          # (e.g. the nixpkgs tarball) are fetched anonymously.
+          case "${GH_PAT:-}" in
+            ghp_*|gho_*|github_pat_*)
+              echo "access-tokens = github.com=${GH_PAT}" >> "$HOME/.config/nix/nix.conf"
+              ;;
+            '')
+              echo "No GitHub PAT secret configured; fetching github.com inputs anonymously."
+              ;;
+            *)
+              echo "::warning::Ignoring the GitHub token secret: it is not a GitHub PAT (expected a ghp_, gho_ or github_pat_ prefix). Fetching github.com inputs anonymously."
+              ;;
+          esac
           # This is a single-user install into a root container: there is no
           # `nixbld` group, so an inherited build-users-group makes even the
           # installer's own `nix-env` calls fail. Clear it for this step.
@@ -66,8 +103,8 @@ jobs:
             done
           fi
           if ! command -v nix >/dev/null 2>&1; then
-            [ -s /etc/resolv.conf ] || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty)"; exit 1; }
-            getent hosts nixos.org >/dev/null 2>&1 || getent hosts github.com >/dev/null 2>&1 || { echo "BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve nixos.org or github.com)"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+            [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+            getent hosts nixos.org >/dev/null 2>&1 || getent hosts github.com >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve nixos.org or github.com) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
             # The runner container has no sudo, so create /nix directly when we are
             # already root, and only fall back to sudo on a non-root runner.
             if [ "$(id -u)" -eq 0 ]; then

@@ -33,8 +33,9 @@ git checkout -B <branch> origin/dev
 
 `main` is only advanced by the automatic `[Dev promotion]` pull request
 (`dev` -> `main`); the heavy CI suites (`deploy`, `sandbox-test`, `build`,
-`e2e`, `test-core-only`) run on that promotion PR only. An ordinary PR against `dev` carries the `test` label and runs the
-lightweight PR CI. Release hops from `main` to `production` and the private
+`e2e`) run on that promotion PR only. An ordinary PR against `dev` carries the
+`test` label and runs the lightweight PR CI, including the core-only Go tests
+and core-only backend image smoke test. Release hops from `main` to `production` and the private
 full-build/deployment automation are maintainer-controlled; the public workflow
 files and the application code live here.
 
@@ -665,6 +666,34 @@ availability risk; until then the pins are the reproducibility contract and the
 `Pin Freshness Gate` is not expected to track them (they are not listed in
 `pin-policy.yaml`).
 
+## Native clients: Google login posts to the loopback origin
+
+The desktop (Wails) and Android clients serve the frontend from a loopback origin
+(`http://127.0.0.1:1984`) and proxy `/api` to the configured server. Google login
+uses GSI redirect mode, so the browser POSTs the credential to `login_uri`.
+
+The account-management integration advertises `google_signup_redirect_url` from
+the *server's* point of view (`https://ci.msgmate.io/...`), and posting there
+mints the session cookie on the upstream origin. The flow looks successful (the
+window lands on the upstream chat), but the app's own origin never receives the
+cookie, so the next app start is logged out again. `frontend/lib/googleLoginURI.ts`
+therefore rewrites `login_uri` to the page's own origin when the page is served
+from a loopback address; the local proxy forwards the POST, the integration
+mints a normal session, and the proxy rewrites `Set-Cookie: session_id` into the
+namespaced cookie the app reads. A Google login then persists exactly like a
+password login (`node --test frontend/lib/googleLoginURI.node.mts`).
+
+Google validates `login_uri` against the OAuth client's **Authorized redirect
+URIs**, so the loopback callback has to be registered once per client:
+
+* Authorized JavaScript origins: `http://127.0.0.1:1984`
+* Authorized redirect URIs:
+  `http://127.0.0.1:1984/api/v1/integrations/account_management/google/signup/callback`
+
+Without that entry Google answers "The given login_uri is not allowed for the
+given client ID" and the button completes nothing; the web login is unaffected
+because its origin keeps the server-advertised URL.
+
 ## Dependency-surface baseline
 
 `integrations.dep-surface.json` records integrations whose shipped packages no
@@ -774,6 +803,46 @@ reports it as `unchanged` instead of churning the grid. The recorder pairs it
 with the diff/consistency commands above; an empty filter exits non-zero unless
 `--allow-empty` is passed, so a typo cannot silently publish zero clips.
 
+
+### Driving a record run (workflow entrypoint)
+
+`.forgejo/workflows/landing-record-manifest.yaml` is the single, documented
+entrypoint for the plan + publish half of a landing record run. It is
+`workflow_dispatch`-able (audit or ad-hoc run) and `workflow_call`-able from the
+private recorder workflow.
+
+```yaml
+jobs:
+  landing-publish:
+    uses: open-chat/open-chat-go/.forgejo/workflows/landing-record-manifest.yaml@dev
+    with:
+      suite: landing/suite.yaml          # recorder suite (Forgejo + multi-app training)
+      tags: forgejo,multi-actor          # narrow the run; empty = all recordable
+      scenario: ''                       # or narrow to explicit scenario id(s)
+      profile: landing
+      themes: dark,light                 # both themes are the default, never reduced
+      run_id: ${{ github.run_id }}       # stamped into clip provenance
+      clip_manifest: build/landing-manifest.json
+      committed_manifest: development/reports/landing-grid-manifest-ci-1656.json
+      pr_number: ''                      # set to publish the diff as a PR comment
+```
+
+Everything the job publishes goes through
+`development/scripts/landing_record_publish.py publish`, which chains
+`landing_record_plan.py` (deterministic matrix: scenario x theme x side-by-side)
+and `landing_manifest.py` (`diff` + `check`) and renders one markdown summary into
+`$GITHUB_STEP_SUMMARY` (and, when `pr_number` is set, as a PR comment).
+
+Exit/verdict mapping: `ok` (gate passed), `stale` (a published clip is missing,
+its sha256 mismatches, provenance is stale, or a recordable scenario has no
+current clip and no exemption), `plan-only` (no clips produced in this
+invocation), `plan-failed`.
+
+Re-running an unchanged scenario must not churn: the plan is deterministic for a
+given suite+run id and the diff reports `unchanged` per clip, so unrelated
+re-recordings are visible in the summary instead of silently replacing assets.
+
+
 ## Confirmable confirmation stalls (ci#1172 / ci#1177 / ci#1178)
 
 Symptom: a long coder test (or an interactive chat) is left `state=active` with
@@ -876,7 +945,7 @@ its own gate passes, and no deploy approval tickets are created any more.
 | Hop | Gate | Deploy |
 | --- | --- | --- |
 | PR preview | the PR's own suite gate (`deploy` label, preview variants) | automatic |
-| `dev` -> `main` (`[Dev promotion]`) | full suite: `test`, `e2e`, private full-profile (published report/TSV), `test-core-only`, `sandbox-test` | automatic after the PR merges to `main` (the `push: main` arm) |
+| `dev` -> `main` (`[Dev promotion]`) | full suite: `test` (Go shards + core-only image smoke test), `e2e`, private full-profile (published report/TSV), `sandbox-test` | automatic after the PR merges to `main` (the `push: main` arm) |
 | `main` -> `production` (`[Production deploy]`) | **human approval required** - the PR merge itself is the approval record | automatic after a human merges the PR |
 
 Rules that follow from that:

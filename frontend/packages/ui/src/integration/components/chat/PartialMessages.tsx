@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
-import { capLiveText, capLiveThoughts } from "./partialLiveBuffer";
+import { capLiveText, capLiveThoughts, capLiveThoughtArray, capLiveToolCalls } from "./partialLiveBuffer";
 
 export interface PartialMessage {
     text: string;
@@ -38,6 +38,16 @@ export const usePartialMessageStore = create<PartialMessageState>()(
                         ...state.partialMessages,
                         [uuid]: {
                             ...message,
+                            // ci#1640: a brand new partial message must enter the
+                            // store in the same bounded shape the append path
+                            // maintains, otherwise a single oversized first frame
+                            // (huge reasoning block / tool call list) bypasses the
+                            // caps and pins the tab's memory.
+                            text: capLiveText(message.text || ""),
+                            thoughts: capLiveThoughtArray(
+                                capLiveThoughts(message.thoughts || [])
+                            ),
+                            tool_calls: capLiveToolCalls(message.tool_calls || []),
                             session_id: sessionId || message.session_id,
                         },
                     },
@@ -71,17 +81,27 @@ export const usePartialMessageStore = create<PartialMessageState>()(
                             text: message.text
                                 ? capLiveText(currentMessage.text + message.text)
                                 : currentMessage.text,
-                            thoughts: message.thoughts 
-                                ? capLiveThoughts(currentMessage.thoughts.map((thought, index) => 
-                                    index < (message.thoughts?.length || 0) 
-                                        ? thought + (message.thoughts?.[index] || '')
-                                        : thought
-                                  ).concat(message.thoughts?.slice(currentMessage.thoughts.length) || []))
-                                : currentMessage.thoughts,
+                            // ci#1640: the live buffer is capped in every
+                            // dimension - bytes per entry (capLiveText /
+                            // capLiveThoughts) *and* the number of reasoning
+                            // entries / tool calls kept alive.
+                            thoughts: capLiveThoughtArray(
+                                message.thoughts
+                                    ? capLiveThoughts(currentMessage.thoughts.map((thought, index) =>
+                                        index < (message.thoughts?.length || 0)
+                                            ? thought + (message.thoughts?.[index] || '')
+                                            : thought
+                                      ).concat(message.thoughts?.slice(currentMessage.thoughts.length) || []))
+                                    : currentMessage.thoughts
+                            ),
                             meta_data: message.meta_data
                                 ? { ...(currentMessage.meta_data || {}), ...message.meta_data }
                                 : currentMessage.meta_data,
-                            tool_calls: message.tool_calls !== undefined ? message.tool_calls : currentMessage.tool_calls,
+                            tool_calls: capLiveToolCalls(
+                                message.tool_calls !== undefined
+                                    ? message.tool_calls
+                                    : currentMessage.tool_calls
+                            ),
                             session_id: sessionId || currentMessage.session_id,
                             seq: message.seq ?? currentMessage.seq,
                         }

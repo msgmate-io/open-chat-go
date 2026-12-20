@@ -421,9 +421,9 @@ Labels: []string{"media"},
    # or: OPENCHAT_INTEGRATION_MY_INTEGRATION_PATH=/path/to/checkout
    ```
 
-7. **Open a PR** targeting `main` with the applicable CI labels (see the
-   repository playbook). Never add `slow-android-build-test` unless explicitly
-   requested.
+7. **Open a PR** targeting `dev` with the `test` label (see the repository
+   playbook). Building Android through this repository's public CI is
+   deprecated; the mobile client builds in `open-chat-go-mobile`.
 
 ## Licensing
 
