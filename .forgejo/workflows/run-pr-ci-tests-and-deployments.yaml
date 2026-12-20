@@ -2557,6 +2557,38 @@ jobs:
           # integration functionality; the FULL private suite is the
           # `main <- dev` promotion gate. Explicit `sandbox-test:<tag>` labels
           # still win because LABEL_TAGS is already non-empty for them.
+          # Detect which integration modules this PR actually touched and
+          # dispatch only the simulations tagged for them. An explicit
+          # `sandbox-test:<tag>` label wins above; docs/test-only changes fall
+          # back to the small dev-gate set.
+          if [ -z "${LABEL_TAGS:-}" ] && [ -n "${PR_NUMBER:-}" ]; then
+            changed="$(curl -sS -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
+              "${GITHUB_SERVER_URL}/api/v1/repos/${SOURCE_REPO}/pulls/${PR_NUMBER}/files?limit=300" \
+              | jq -r '.[].filename' 2>/dev/null || true)"
+            affected=""
+            core=0
+            add_tag() { case ",${affected}," in *",$1,"*) ;; *) affected="${affected:+$affected,}$1" ;; esac; }
+            while IFS= read -r path; do
+              [ -n "$path" ] || continue
+              case "$path" in
+                clients/integrations/msgmate_coder_integration/*|backend/api/msgmate/*|backend/nativecoder/*) add_tag msgmate_coder ;;
+                clients/integrations/git_integration/*) add_tag forgejo ;;
+                clients/integrations/kubernetes_integration/*) add_tag kubernetes ;;
+                clients/integrations/opencode_integration/*) add_tag opencode ;;
+                clients/integrations/docker_sandbox_integration/*) add_tag sandbox ;;
+                clients/integrations/hive_mind_integration/*) add_tag hive_mind ;;
+                clients/integrations/*playwright*) add_tag playwright ;;
+                backend/*) core=1 ;;
+              esac
+            done <<< "$changed"
+            if [ -n "$affected" ]; then
+              LABEL_TAGS="$affected"
+              echo "Affected integration tags detected: ${LABEL_TAGS}"
+            elif [ "$core" = "1" ]; then
+              LABEL_TAGS="dev-gate"
+              echo "Core backend change detected; using the dev-gate smoke set."
+            fi
+          fi
           if [ -z "${LABEL_TAGS:-}" ] && [ "${BASE_REF:-}" = "dev" ]; then
             LABEL_TAGS="dev-gate"
           fi
