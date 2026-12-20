@@ -14,6 +14,7 @@ import (
 	"time"
 
 	extiface "github.com/msgmate-io/go-integration-interface/integrationinterface"
+	restapitoolintegration "github.com/msgmate-io/rest-api-tool-integration"
 	"gorm.io/gorm"
 
 	"backend/agentdefaults"
@@ -129,6 +130,9 @@ func resolveSharedConfigForChat(DB *gorm.DB, botUser database.User, requestShare
 			return nil, nil
 		}
 		withDefaults := applySharedConfigDefaults(requestSharedConfig)
+		if err := attachDynamicToolSnapshots(withDefaults, dynamicRESTToolResolver(DB, botUser.ID)); err != nil {
+			return nil, err
+		}
 		return withDefaults, nil
 	}
 	var runtime database.BotRuntimeConfig
@@ -156,7 +160,105 @@ func resolveSharedConfigForChat(DB *gorm.DB, botUser database.User, requestShare
 		resolved = applyModelConfigBindingForUser(DB, runtime.OwnerUserId, merged)
 	}
 	withDefaults := applySharedConfigDefaults(resolved)
+	// A chat started directly (the UI composer or a recorder) never passes
+	// through the bot-interaction path that attaches `dynamic_tools`. Without
+	// the snapshot of each configured REST tool the model receives only a name
+	// in `tools` and no function definition, so it cannot call the tool at all.
+	// Attach the owner's registered dynamic tools here as well; unknown names
+	// (static tools, MCP tools) are simply left alone.
+	if err := attachDynamicToolSnapshots(withDefaults, dynamicRESTToolResolver(DB, runtime.OwnerUserId)); err != nil {
+		return nil, err
+	}
 	return withDefaults, nil
+}
+
+// dynamicToolResolver resolves one configured tool name to the provider-facing
+// snapshot of a user's dynamic REST tool. found=false means the name is not a
+// dynamic REST tool (it may be static or MCP-configured).
+type dynamicToolResolver func(name string) (snapshot map[string]interface{}, found bool, err error)
+
+// attachDynamicToolSnapshots fills `dynamic_tools` for every name in `tools`
+// that resolves to a registered dynamic REST tool. Explicit snapshots already
+// present in the config always win.
+func attachDynamicToolSnapshots(config map[string]interface{}, resolve dynamicToolResolver) error {
+	if config == nil || resolve == nil {
+		return nil
+	}
+	names, ok := configuredToolNames(config["tools"])
+	if !ok || len(names) == 0 {
+		return nil
+	}
+	snapshots, _ := config["dynamic_tools"].(map[string]interface{})
+	if snapshots == nil {
+		snapshots = map[string]interface{}{}
+	}
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if _, exists := snapshots[name]; exists {
+			continue
+		}
+		snapshot, found, err := resolve(name)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		snapshots[name] = snapshot
+	}
+	if len(snapshots) > 0 {
+		config["dynamic_tools"] = snapshots
+	}
+	return nil
+}
+
+func configuredToolNames(value interface{}) ([]string, bool) {
+	switch typed := value.(type) {
+	case []string:
+		return typed, true
+	case []interface{}:
+		names := make([]string, 0, len(typed))
+		for _, entry := range typed {
+			if name, ok := entry.(string); ok {
+				names = append(names, name)
+			}
+		}
+		return names, true
+	default:
+		return nil, false
+	}
+}
+
+func dynamicRESTToolResolver(DB *gorm.DB, ownerUserID uint) dynamicToolResolver {
+	return func(name string) (map[string]interface{}, bool, error) {
+		row, err := restapitoolintegration.ResolveUserDynamicRESTToolByName(DB, ownerUserID, name)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) || dynamicToolTableMissing(err) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		return restapitoolintegration.BuildDynamicRESTToolSnapshot(*row), true, nil
+	}
+}
+
+// dynamicToolTableMissing reports the integration table not being migrated in
+// this deployment (or this package's SQLite test schema). No dynamic REST tool
+// can exist without the table, so the name is simply not a dynamic tool.
+func dynamicToolTableMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	if !strings.Contains(message, "dynamic_rest_tools") {
+		return false
+	}
+	return strings.Contains(message, "no such table") ||
+		strings.Contains(message, "does not exist") ||
+		strings.Contains(message, "undefined table")
 }
 
 // Create a chat
