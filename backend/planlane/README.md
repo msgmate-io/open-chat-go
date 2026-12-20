@@ -1,6 +1,6 @@
 # planlane - plan-lane contract of the CI development loop (ci#1665)
 
-`planlane` codifies the plan-lane tool budget, the plan fast lane, the
+`planlane` codifies the plan-lane per-interaction allowance, the plan fast lane, the
 escalation decision and the plan-lane metrics record that the CI development
 loop applies to the `msgmate-coder-plan-bot` lane. The package is pure (no
 I/O) so the CI dev-loop controller and the code-factory integration derive the
@@ -14,8 +14,8 @@ implementer allowance for total tool calls, failed tool calls and wall clock
 `DefaultPlanDurationBudgetSeconds`). `Budget.Normalize()` clamps empty or
 out-of-range values back to the defaults, so a partially configured plan bot
 can never silently inherit the implementer budget.
-`ToolBudgetDelta(botName, budget)` renders the `tool_call_max_total` /
-`tool_call_max_failed` bot settings for the plan lane.
+`ToolBudgetDelta(botName, budget)` renders the per-bot call-limit settings
+for the plan lane.
 
 ## Fast lane (skip plan)
 
@@ -46,7 +46,7 @@ The plan-lane model is configured independently of the implementer model:
 
 - implement lane: the repository default coder model;
 - plan lane (`msgmate-coder-plan-bot`): a smaller/faster planning model, the
-  tightened `tool_call_max_total` / `tool_call_max_failed` from
+  tightened per-turn call limits from
   `DefaultPlanBudget()`, and plan-only prompt guidance - read-only
   exploration, no mutating commands, post one plan comment and stop;
 - a finished plan interaction releases the ticket to the implement lane
