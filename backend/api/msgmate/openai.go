@@ -2106,6 +2106,19 @@ func processParsedToolCall(
 		return
 	}
 
+	// A provider can emit a *complete* but non-object argument payload as the
+	// JSON string `null` (or `[]`, `"x"`, `123`). `ParseArguments` unmarshals
+	// `null` into a nil input without an error, so such a call used to be
+	// dispatched with nil arguments and answered with a null/empty result; the
+	// model then lost track of its tool batch and reported "my earlier calls
+	// returned null args". Reject the shape here - centrally, so the streaming,
+	// inline-DSML and non-streaming entry points are all covered - and hand the
+	// model a correction instead of executing a tool with nothing.
+	if reason := nonObjectToolArgumentsReason(arguments); reason != "" {
+		recordMalformedToolCall(result, id, name, arguments, reason, toolChan)
+		return
+	}
+
 	// The stop button cancels the generation context; never dispatch a tool
 	// body after that, even if the provider stream still delivered the call.
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -2375,6 +2388,31 @@ func processParsedToolCall(
 	}
 }
 
+// nonObjectToolArgumentsReason reports why a provider-supplied tool-call
+// argument string cannot be a tool call payload, or returns "" when it is a
+// JSON object.
+//
+// Tool arguments are always a JSON object on this API: every registered tool
+// declares a top-level `"type": "object"` parameters schema
+// (BaseTool.GetToolInputSchema -> normalizeToolInputSchema coerces any
+// non-string/missing type to "object"), so an array, string, number, boolean or
+// the literal `null` is never a legitimate call - it is a provider emission
+// that `json.Unmarshal` happens to accept. Executing a tool with such a payload
+// silently passes nil input, which is how a coder round answered `coder_read`
+// with "null" and lost its tool batch.
+func nonObjectToolArgumentsReason(arguments string) string {
+	trimmed := strings.TrimSpace(arguments)
+	if trimmed == "" {
+		return "the tool arguments were empty"
+	}
+	if trimmed[0] == '{' {
+		// The opening brace is enough to classify the payload as an object
+		// attempt; anything else wrong with it is ParseArguments' JSON error.
+		return ""
+	}
+	return fmt.Sprintf("the tool arguments were not a JSON object (got %q)", headOfString(trimmed, 80))
+}
+
 // recordMalformedToolCall keeps a truncated or invalid tool call in the turn
 // instead of silently dropping it (ci#1098). Before this, a provider emission
 // whose arguments were cut off mid-JSON produced an empty executed-call batch,
@@ -2400,7 +2438,11 @@ func recordMalformedToolCall(
 	transcriptArguments := arguments
 	if transcriptArguments == "" {
 		transcriptArguments = "{}"
-	} else if !json.Valid([]byte(transcriptArguments)) {
+	} else if !json.Valid([]byte(transcriptArguments)) || nonObjectToolArgumentsReason(transcriptArguments) != "" {
+		// `null`, `[]` and scalars are valid JSON but not a tool-call payload,
+		// so a persisted assistant tool_call carrying one leaves the provider
+		// (and the model) with arguments it cannot act on. Keep the raw text
+		// under `_malformed_arguments` and send a real object instead.
 		transcriptArguments = fmt.Sprintf("{\"_malformed_arguments\":%q}", arguments)
 	}
 	message := fmt.Sprintf(
