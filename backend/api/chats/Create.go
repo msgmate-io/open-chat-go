@@ -346,6 +346,46 @@ func (h *ChatsHandler) Create(w http.ResponseWriter, r *http.Request) {
 	DB.Create(&chat)
 	DB.Preload("User1").Preload("User2").Preload("LatestMessage").First(&chat, chat.ID)
 
+	// Resolve the shared config before the first message is persisted so the
+	// interaction_start pipeline declaration is known when deciding whether the
+	// message must be held pending until the startup rows exist.
+	resolvedSharedConfig, resolveSharedErr := resolveSharedConfigForChat(DB, otherUser, data.SharedConfig)
+	if resolveSharedErr != nil {
+		http.Error(w, "Failed to resolve shared_config", http.StatusInternalServerError)
+		return
+	}
+	// ci#756: the chat-create path must apply the same native-coder dev setup as
+	// the bot-dispatch path. Without this, a chat started directly against a repo
+	// reached the first LLM turn with no submodules and no build tooling. The
+	// repository comes from the interaction's repo:<...> tag (or the selected
+	// workspace's git_repo); an explicit coder_sandbox_setup_commands script wins.
+	if resolvedSharedConfig != nil {
+		// ci#756: apply the coder integration's chat-create dev set-up (a
+		// non-coder config is returned unchanged by the integration).
+		var toolInit map[string]interface{}
+		if data.SharedConfig != nil {
+			toolInit, _ = data.SharedConfig["tool_init"].(map[string]interface{})
+		}
+		resolvedSharedConfig, _ = agentdefaults.ApplyAgentChatSetup(resolvedSharedConfig, data.Tags, toolInit)
+	}
+	if resolvedSharedConfig != nil {
+		configData, err := json.Marshal(resolvedSharedConfig)
+		if err != nil {
+			http.Error(w, "Invalid shared_config JSON", http.StatusBadRequest)
+			return
+		}
+		sharedConfig := database.SharedChatConfig{
+			ChatId:     chat.ID,
+			ConfigData: configData,
+		}
+		DB.Create(&sharedConfig)
+		chat.SharedConfigId = &sharedConfig.ID
+		chat.SharedConfig = &sharedConfig
+		DB.Save(&chat)
+	}
+
+	deferForInteractionStart := ShouldDeferMessageForInteractionStart(DB, chat.ID, resolvedSharedConfig, user.IsAutomated, otherUser.IsAutomated)
+
 	var createdMessage *database.Message
 
 	if data.FirstMessage != "" || len(data.Attachments) > 0 {
@@ -386,45 +426,25 @@ func (h *ChatsHandler) Create(w http.ResponseWriter, r *http.Request) {
 			Text:       &data.FirstMessage,
 			MetaData:   database.JSONRaw(metaData),
 		}
+		if deferForInteractionStart {
+			if err := MarkMessageInteractionStartPending(&message); err != nil {
+				http.Error(w, "Failed to prepare message metadata", http.StatusInternalServerError)
+				return
+			}
+		}
 		DB.Create(&message)
+		if deferForInteractionStart {
+			// Hide the message from the transcript until interaction_start has
+			// completed; the worker un-deletes it after the startup rows.
+			if err := DB.Delete(&message).Error; err != nil {
+				http.Error(w, "Failed to hold message pending startup", http.StatusInternalServerError)
+				return
+			}
+		} else {
+			chat.LatestMessageId = &message.ID
+			DB.Save(&chat)
+		}
 		createdMessage = &message
-		chat.LatestMessageId = &message.ID
-		DB.Save(&chat)
-	}
-
-	resolvedSharedConfig, resolveSharedErr := resolveSharedConfigForChat(DB, otherUser, data.SharedConfig)
-	if resolveSharedErr != nil {
-		http.Error(w, "Failed to resolve shared_config", http.StatusInternalServerError)
-		return
-	}
-	// ci#756: the chat-create path must apply the same native-coder dev setup as
-	// the bot-dispatch path. Without this, a chat started directly against a repo
-	// reached the first LLM turn with no submodules and no build tooling. The
-	// repository comes from the interaction's repo:<...> tag (or the selected
-	// workspace's git_repo); an explicit coder_sandbox_setup_commands script wins.
-	if resolvedSharedConfig != nil {
-		// ci#756: apply the coder integration's chat-create dev set-up (a
-		// non-coder config is returned unchanged by the integration).
-		var toolInit map[string]interface{}
-		if data.SharedConfig != nil {
-			toolInit, _ = data.SharedConfig["tool_init"].(map[string]interface{})
-		}
-		resolvedSharedConfig, _ = agentdefaults.ApplyAgentChatSetup(resolvedSharedConfig, data.Tags, toolInit)
-	}
-	if resolvedSharedConfig != nil {
-		configData, err := json.Marshal(resolvedSharedConfig)
-		if err != nil {
-			http.Error(w, "Invalid shared_config JSON", http.StatusBadRequest)
-			return
-		}
-		sharedConfig := database.SharedChatConfig{
-			ChatId:     chat.ID,
-			ConfigData: configData,
-		}
-		DB.Create(&sharedConfig)
-		chat.SharedConfigId = &sharedConfig.ID
-		chat.SharedConfig = &sharedConfig
-		DB.Save(&chat)
 	}
 
 	if data.FirstMessage != "" || len(data.Attachments) > 0 {
@@ -434,11 +454,18 @@ func (h *ChatsHandler) Create(w http.ResponseWriter, r *http.Request) {
 			if clientErr != nil || inspectorErr != nil {
 				logging.Errorf("Failed to access async queue for initial bot reply: clientErr=%v inspectorErr=%v", clientErr, inspectorErr)
 			} else {
-				if _, enqueueErr := workqueue.EnqueueBotReply(queueClient, queueInspector, workqueue.BotReplyPayload{
+				payload := workqueue.BotReplyPayload{
 					ChatUUID:    chat.UUID,
 					MessageUUID: createdMessage.UUID,
 					BotUserID:   otherUser.ID,
-				}); enqueueErr != nil {
+				}
+				var enqueueErr error
+				if deferForInteractionStart {
+					_, enqueueErr = workqueue.EnqueueBotReplyForPendingStartup(queueClient, queueInspector, payload)
+				} else {
+					_, enqueueErr = workqueue.EnqueueBotReply(queueClient, queueInspector, payload)
+				}
+				if enqueueErr != nil {
 					logging.Errorf("Failed to enqueue initial bot reply for chat %s: %v", chat.UUID, enqueueErr)
 				}
 			}
