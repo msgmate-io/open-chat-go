@@ -109,6 +109,7 @@ func NewToolFromDefinition(def ToolDefinition) Tool {
 		AdminOnly:                      def.AdminOnly,
 		RequiresInit:                   def.RequiresInit,
 		RequiresConfirmation:           def.RequiresConfirmation,
+		Repeatable:                     def.Repeatable,
 		StopOnFirstConfirmableToolCall: def.StopOnFirstConfirmableToolCall,
 		ConfirmationBlockMessage:       def.ConfirmationBlockMessage,
 		ToolName:                       def.Name,

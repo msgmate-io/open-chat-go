@@ -63,6 +63,22 @@ const persistedToolResultElisionNotice = "Re-issue the tool call with a narrower
 // always valid UTF-8: slicing bytes would split a multi-byte rune and corrupt
 // the stored JSON for the UI.
 func truncatePersistedToolResult(result string) string {
+	// Inline-image tool results are governed by the separate inline-image
+	// budget, not the text cap: the base64 data URL is useless to the UI and a
+	// vision model if the cap cuts it mid-stream, so keep the JSON intact when
+	// the image fits the budget, and replace it with a short explicit note when
+	// it does not.
+	if image, ok := ExtractToolResultImage(result); ok {
+		imageLimit := ResolveToolResultImageMaxBytes(nil)
+		if imageLimit <= 0 || len(image.DataURL) <= imageLimit {
+			return result
+		}
+		return fmt.Sprintf(
+			"%s\n%s %d bytes of inline image data exceeds the %d-byte inline image cap; the image was not stored.]",
+			image.Summary, inlineImageOmittedMarker, len(image.DataURL), imageLimit,
+		)
+	}
+
 	limit := persistedToolResultLimit()
 	if limit <= 0 {
 		return result

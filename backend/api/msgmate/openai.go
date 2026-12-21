@@ -657,6 +657,7 @@ func streamChatCompletion(
 		aiResponseComplete := false
 		emptyContinuationRetried := false
 		malformedInlineToolCallRetried := false
+		inlineImageFallbackRetried := false
 		// ci#1065: a turn must never settle on an empty final message. A round
 		// that would settle the turn while the turn already ran tool calls and
 		// its assistant content is empty (provider reasoning does not count as
@@ -768,6 +769,17 @@ func streamChatCompletion(
 				// re-run the generation after a stop).
 				if ctx.Err() != nil {
 					break
+				}
+				// A provider/model that rejects multimodal image tool content
+				// must not fail the whole turn: retry once with the images
+				// stripped back to their text summaries plus an explicit note.
+				if !inlineImageFallbackRetried && isInlineImageRejectedError(err) {
+					if stripped, changed := stripInlineImagesForProviderRetry(currentMessages, err.Error()); changed {
+						inlineImageFallbackRetried = true
+						currentMessages = stripped
+						logging.Warnf("Provider rejected inline image tool content; retrying once with text summaries: %v", err)
+						continue
+					}
 				}
 				// Never retry mid-stream failures (they may have already
 				// emitted partial output) or context-window errors (they have
@@ -1285,33 +1297,56 @@ func appendExecutedToolCalls(
 			call.result = rewritten
 		}
 
-		modelToolResult, cut := truncateToolResultForTool(call.result, call.name, limits)
-		// ci#739: a failed `coder_*` call whose output shows the sandbox
-		// toolchain was not on PATH or the private integration modules were
-		// never materialized is a workspace-provisioning problem, not a code
-		// defect. Append the readiness guidance *after* truncation so the
-		// budget can never cut it off, and only for failed calls so a
-		// successful run whose output happens to mention a module is untouched.
-		if call.status == ToolCallStatusFailed {
-			// The readiness guidance is owned by the integration-owned agent
-			// turn (HostVersion 5) via its ToolFailureGuidance hook.
-			if framed, ok := agentToolFailureGuidance(ctx, call.name, modelToolResult); ok {
-				modelToolResult = framed
+		// An inline-image tool result becomes a multimodal `tool` message
+		// (text summary + image_url part) and is governed by the separate
+		// inline-image budget, never by the text per-tool cap. A plain result
+		// keeps the existing string + truncation path unchanged.
+		modelContent, imageAttached := InlineImageToolResultContent(call.result, inlineImageBudgetForLimits(limits))
+		cut := false
+		if imageAttached {
+			if call.status == ToolCallStatusFailed {
+				if parts, ok := modelContent.([]map[string]interface{}); ok && len(parts) > 0 {
+					if summary, ok := parts[0]["text"].(string); ok {
+						if framed, ok := agentToolFailureGuidance(ctx, call.name, summary); ok {
+							parts[0]["text"] = framed
+						}
+					}
+				}
 			}
+		} else {
+			modelToolResult, wasCut := modelContent.(string)
+			if !wasCut {
+				modelToolResult = call.result
+			}
+			modelToolResult, cut = truncateToolResultForTool(modelToolResult, call.name, limits)
+			// ci#739: a failed `coder_*` call whose output shows the sandbox
+			// toolchain was not on PATH or the private integration modules were
+			// never materialized is a workspace-provisioning problem, not a code
+			// defect. Append the readiness guidance *after* truncation so the
+			// budget can never cut it off, and only for failed calls so a
+			// successful run whose output happens to mention a module is untouched.
+			if call.status == ToolCallStatusFailed {
+				// The readiness guidance is owned by the integration-owned agent
+				// turn (HostVersion 5) via its ToolFailureGuidance hook.
+				if framed, ok := agentToolFailureGuidance(ctx, call.name, modelToolResult); ok {
+					modelToolResult = framed
+				}
+			}
+			modelContent = modelToolResult
 		}
 		if cut {
 			truncatedResults++
 			logging.Debugf(
 				"Truncated tool result for model context (%d -> %d chars): %s (ci#680 per-tool output budget)",
 				len(call.result),
-				len(modelToolResult),
+				len(modelContent.(string)),
 				call.name,
 			)
 		}
 		messages = append(messages, map[string]interface{}{
 			"role":         "tool",
 			"tool_call_id": call.id,
-			"content":      modelToolResult,
+			"content":      modelContent,
 		})
 		appended = append(appended, call)
 	}
@@ -2158,8 +2193,12 @@ func processParsedToolCall(
 	logging.Debugf("Tool ID: %s", id)
 	logging.Debugf("Arguments: %s", arguments)
 
+	// Observation/input tools (computer_use_screenshot, computer_use_key, ...)
+	// declare Repeatable: every call must run, because its result reflects new
+	// state or its side effect (a repeated Enter press) must happen again.
+	repeatable := tool.GetRepeatable()
 	contentSignature := fmt.Sprintf("%s:%s", name, strings.TrimSpace(arguments))
-	if cachedResult, alreadyExecuted := executedToolResults[contentSignature]; alreadyExecuted {
+	if cachedResult, alreadyExecuted := executedToolResults[contentSignature]; alreadyExecuted && !repeatable {
 		// Only successful calls are cached, so a cache hit is a repeat of a call
 		// that already succeeded. Failures are deliberately not cached: the state
 		// may change between two identical calls (e.g. a coding workspace becomes
@@ -2382,8 +2421,9 @@ func processParsedToolCall(
 	})
 	// Cache only successful results. Caching failures would make an identical
 	// retry (after the underlying state changed) replay the stale error instead
-	// of re-executing the tool.
-	if status == ToolCallStatusSucceeded {
+	// of re-executing the tool. Repeatable tools are never cached: their next
+	// identical call must execute again.
+	if status == ToolCallStatusSucceeded && !repeatable {
 		executedToolResults[contentSignature] = toolResult
 	}
 }

@@ -24,6 +24,10 @@ type Tool interface {
 	GetAdminOnly() bool
 	GetRequiresInit() bool
 	GetRequiresConfirmation() bool
+	// GetRepeatable reports whether every call must be dispatched even if the
+	// same name+arguments already ran in this turn (bypasses the duplicate-call
+	// cache).
+	GetRepeatable() bool
 	// ResolveConfirmation returns the call-time confirmation requirement. Tools
 	// without a code-defined resolver fall back to GetRequiresConfirmation.
 	// When confirmation is not required, a non-empty resolved result replaces
@@ -169,6 +173,7 @@ func registerExternalToolsLocked() {
 			RequiresInit:                   externalDef.RequiresInit,
 			InitSchema:                     externalDef.InitSchema,
 			RequiresConfirmation:           externalDef.RequiresConfirmation,
+			Repeatable:                     externalDef.Repeatable,
 			StopOnFirstConfirmableToolCall: externalDef.StopOnFirstConfirmableToolCall,
 			ConfirmationBlockMessage:       externalDef.ConfirmationBlockMessage,
 			InputType:                      externalDef.InputType,
@@ -249,6 +254,7 @@ type BaseTool struct {
 	AdminOnly                      bool
 	RequiresInit                   bool
 	RequiresConfirmation           bool
+	Repeatable                     bool
 	StopOnFirstConfirmableToolCall bool
 	ConfirmationBlockMessage       string
 	ToolName                       string
@@ -293,6 +299,10 @@ func (t *BaseTool) GetRequiresInit() bool {
 
 func (t *BaseTool) GetRequiresConfirmation() bool {
 	return t.RequiresConfirmation
+}
+
+func (t *BaseTool) GetRepeatable() bool {
+	return t.Repeatable
 }
 
 // ResolveConfirmation is the default confirmation resolution: it mirrors the
