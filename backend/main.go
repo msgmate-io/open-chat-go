@@ -730,7 +730,29 @@ func decodeOpenChatConfigJSON(raw []byte, source string) (openChatConfig, error)
 		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
 	}
 
+	// bootstrap.bots is carried verbatim to the bot-config bootstrap, which
+	// strict-decodes (and later resolves) it once the database is up. Checking
+	// its shape here as well means a typo - an unknown bot key or a malformed
+	// implement_from_bot reference - fails every command that loads the config,
+	// not only `server`, which is the one that applies the bots.
+	if err := validateOpenChatBootstrapBots(cfg.Bootstrap); err != nil {
+		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
+	}
+
 	return cfg, nil
+}
+
+// validateOpenChatBootstrapBots strict-checks the shape of the bootstrap.bots
+// section without resolving inheritance (that needs the database).
+func validateOpenChatBootstrapBots(bootstrap *openChatBootstrapConfig) error {
+	if bootstrap == nil {
+		return nil
+	}
+	raw := bytes.TrimSpace(bootstrap.Bots)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil
+	}
+	return cmd.ValidateBotBootstrapConfigDocument(raw, "bootstrap.bots")
 }
 
 // isOpenChatConfigSyntaxError reports whether a decode error is a pure

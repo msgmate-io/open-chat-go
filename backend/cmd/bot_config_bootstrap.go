@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/mail"
-	"os"
 	"strings"
 
 	extiface "github.com/msgmate-io/go-integration-interface/integrationinterface"
@@ -58,10 +57,15 @@ type botIdentityConfigFile struct {
 // type, which cannot grow a ci-specific field. The explicit `Bot` field shadows
 // the promoted `bot` of the embedded config so the nested block is decoded
 // strictly into botIdentityConfigFile.
+//
+// ImplementFromBot exists so the strict decoder accepts the key; the value that
+// is actually used is read from the raw document (see decodeImplementFromBotRef),
+// so a promoted UnmarshalJSON on the embedded type cannot silently swallow it.
 type botBootstrapConfigFile struct {
 	botBootstrapConfig
-	Bot    botIdentityConfigFile `json:"bot"`
-	Policy *BotPushPolicy        `json:"policy,omitempty"`
+	Bot              botIdentityConfigFile `json:"bot"`
+	Policy           *BotPushPolicy        `json:"policy,omitempty"`
+	ImplementFromBot string                `json:"implement_from_bot,omitempty"`
 }
 
 // validateBotIsAutomated enforces the documented meaning of `bot.is_automated`
@@ -460,6 +464,23 @@ func decodeBotBootstrapConfig(raw []byte, source string) (botBootstrapConfig, er
 	if err != nil {
 		return file.botBootstrapConfig, err
 	}
+	cfg, err := foldBotBootstrapConfigFile(raw, file, source)
+	if err != nil {
+		return cfg, err
+	}
+	return validateBotBootstrapConfig(cfg, source)
+}
+
+// foldBotBootstrapConfigFile turns the decoded on-disk shape into the
+// integration-interface config: the `bot` block (including the ci#1246
+// `bot.is_automated` key) and the optional ci#1138 top-level `policy` block are
+// folded onto the embedded config.
+//
+// It deliberately performs no required-field validation: a config that declares
+// `implement_from_bot` is folded here first, merged with the config it inherits
+// from, and only the merged document is validated (see
+// mergeInheritedBotConfig).
+func foldBotBootstrapConfigFile(raw []byte, file botBootstrapConfigFile, source string) (botBootstrapConfig, error) {
 	cfg := file.botBootstrapConfig
 	// botBootstrapConfigFile shadows the promoted `bot` field with
 	// botIdentityConfigFile so the documented `bot.is_automated` key (ci#1246)
@@ -496,7 +517,7 @@ func decodeBotBootstrapConfig(raw []byte, source string) (botBootstrapConfig, er
 			"push_denylist":      policy.PushDenylist,
 		}
 	}
-	return validateBotBootstrapConfig(cfg, source)
+	return cfg, nil
 }
 
 // decodeTopLevelPushPolicy extracts the ci#1138 top-level `policy` block from a
@@ -518,60 +539,6 @@ func decodeTopLevelPushPolicy(raw []byte) (*BotPushPolicy, error) {
 		return nil, fmt.Errorf("invalid %s block: %w", PolicySharedConfigKey, err)
 	}
 	return &policy, nil
-}
-
-func loadBotBootstrapConfigsFromSpec(spec string) ([]botBootstrapConfig, error) {
-	trimmed := strings.TrimSpace(spec)
-	if trimmed == "" {
-		return []botBootstrapConfig{}, nil
-	}
-
-	content := []byte(trimmed)
-	source := "inline"
-	if !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
-		raw, err := os.ReadFile(trimmed)
-		if err != nil {
-			return nil, fmt.Errorf("failed reading bot config file %q: %w", trimmed, err)
-		}
-		content = raw
-		source = trimmed
-	}
-
-	content = bytes.TrimSpace(content)
-	if len(content) == 0 {
-		return []botBootstrapConfig{}, nil
-	}
-
-	if content[0] == '[' {
-		items := []json.RawMessage{}
-		decoder := json.NewDecoder(bytes.NewReader(content))
-		if err := decoder.Decode(&items); err != nil {
-			return nil, fmt.Errorf("invalid bot config array JSON in %q: %w", source, err)
-		}
-		var trailing interface{}
-		if err := decoder.Decode(&trailing); err != io.EOF {
-			if err == nil {
-				return nil, fmt.Errorf("invalid bot config array JSON in %q: unexpected trailing JSON", source)
-			}
-			return nil, fmt.Errorf("invalid bot config array JSON in %q: %w", source, err)
-		}
-
-		out := make([]botBootstrapConfig, 0, len(items))
-		for idx, raw := range items {
-			cfg, err := decodeBotBootstrapConfig(raw, fmt.Sprintf("%s[%d]", source, idx))
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, cfg)
-		}
-		return out, nil
-	}
-
-	cfg, err := decodeBotBootstrapConfig(content, source)
-	if err != nil {
-		return nil, err
-	}
-	return []botBootstrapConfig{cfg}, nil
 }
 
 func findUserByUsername(DB *gorm.DB, username string) (*database.User, error) {
@@ -820,20 +787,7 @@ func applyBotBootstrapConfigs(DB *gorm.DB, sourcePrefix string, configs []botBoo
 }
 
 func applyBotBootstrapConfigFiles(DB *gorm.DB, paths []string, validateStrength bool) error {
-	for i, spec := range paths {
-		trimmed := strings.TrimSpace(spec)
-		if trimmed == "" {
-			continue
-		}
-		configs, err := loadBotBootstrapConfigsFromSpec(trimmed)
-		if err != nil {
-			return fmt.Errorf("add-bot-from-config[%d]: %w", i, err)
-		}
-		if err := applyBotBootstrapConfigs(DB, trimmed, configs, validateStrength, false); err != nil {
-			return fmt.Errorf("add-bot-from-config[%d]: %w", i, err)
-		}
-	}
-	return nil
+	return applyBotBootstrapConfigFilesWithInheritance(DB, paths, validateStrength, nil)
 }
 
 func applyIntegrationBotBootstrapConfigs(DB *gorm.DB, sourcePrefix string, configs []botBootstrapConfig, validateStrength bool) error {
