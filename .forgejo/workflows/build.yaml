@@ -863,10 +863,10 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             "${{ github.server_url }}/api/v1/repos/${SOURCE_REPOSITORY}/issues/${SOURCE_PR_NUMBER}/comments")"
-          comment_id="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select(.user.login == $bot_user and (.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].id // ""' <<< "$comments_json")"
+          comment_id="$(jq -r '[.[] | select((.body // "") | contains("<!-- open-chat-pr-ci-progress -->"))][0].id // ""' <<< "$comments_json")"
           if [ -z "$comment_id" ]; then
-            echo "::error::Could not find existing PR progress comment to update."
-            exit 1
+            echo "::warning::Could not find an existing PR progress comment on #${SOURCE_PR_NUMBER}; skipping release comment update."
+            exit 0
           fi
 
           SOURCE_RUN_URL="${{ github.event.inputs.source_run_url || '' }}"
@@ -881,11 +881,11 @@ jobs:
           TPL_BINARY_NAME="$BINARY_NAME"
           DEPLOY_URL="${{ github.event.inputs.deploy_url || '' }}"
           if [ -z "$DEPLOY_URL" ]; then
-            DEPLOY_URL="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select(.user.login == $bot_user and (.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // ""' <<< "$comments_json" | sed -n 's/.*`(3) deploy` \[`url=[^`]*`\](\(https:[^)]*\)).*/\1/p')"
+            DEPLOY_URL="$(jq -r '[.[] | select((.body // "") | contains("<!-- open-chat-pr-ci-progress -->"))][0].body // ""' <<< "$comments_json" | sed -n 's/.*`(3) deploy`.*\](\(https:[^)]*\)).*/\1/p' | head -n1)"
           fi
           if [ -z "$DEPLOY_URL" ]; then
-            echo "::error::deploy_url is required to generate the dynamic Go tests docs link."
-            exit 1
+            echo "::warning::deploy_url is unavailable for #${SOURCE_PR_NUMBER}; skipping release comment update."
+            exit 0
           fi
           TPL_DEPLOY_STEP="- [x] \`(3) deploy\` [\`url=${DEPLOY_URL}\`](${DEPLOY_URL})"
           DEPLOY_FULL_URL="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select((.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // ""' <<< "$comments_json" | sed -n 's/.*`(3\.1) deploy full` \[`url=[^`]*`\](\(https:[^)]*\)).*/\1/p')"
@@ -894,14 +894,14 @@ jobs:
           else
             TPL_STEP_DEPLOY_FULL='- [ ] ~~`(3.1) deploy full` `skipped`~~'
           fi
-          existing_step_test="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select(.user.login == $bot_user and (.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // "" | split("\n") | map(select(startswith("- [") and contains("`(4) test`"))) | .[0] // ""' <<< "$comments_json")"
+          existing_step_test="$(jq -r '[.[] | select((.body // "") | contains("<!-- open-chat-pr-ci-progress -->"))][0].body // "" | split("\n") | map(select(startswith("- [") and contains("`(4) test`"))) | .[0] // ""' <<< "$comments_json")"
           if [ -n "$existing_step_test" ]; then
             TPL_STEP_TEST="$existing_step_test"
           else
             TPL_STEP_TEST="- [x] \`(4) test\` \`passed\`"
           fi
 
-          existing_step_build="$(jq -r --arg bot_user "$BOT_USER" '[.[] | select(.user.login == $bot_user and (.body | contains("<!-- open-chat-pr-ci-progress -->")))][0].body // "" | split("\n") | map(select(startswith("- [") and contains("`(2) build`"))) | .[0] // ""' <<< "$comments_json")"
+          existing_step_build="$(jq -r '[.[] | select((.body // "") | contains("<!-- open-chat-pr-ci-progress -->"))][0].body // "" | split("\n") | map(select(startswith("- [") and contains("`(2) build`"))) | .[0] // ""' <<< "$comments_json")"
           if [ -n "$existing_step_build" ]; then
             TPL_STEP_BUILD="$existing_step_build"
           else

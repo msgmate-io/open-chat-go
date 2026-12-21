@@ -15,10 +15,12 @@
 #      that name is silently replaced by a token that cannot see other
 #      repositories - which surfaced as HTTP 404 "The target couldn't be found"
 #      from dispatch/run lookups against the private CI repository (ci#1208).
-#   2. $FORGEJO_TOKEN
-#   3. the 0600 token file written by git-credentials.sh
+#   2. $CI_DISPATCH_TOKEN - legacy alias for the same cross-repo credential.
+#   3. $COMMENT_TOKEN - the comment-authoring bot token when a step binds it.
+#   4. $FORGEJO_TOKEN
+#   5. the 0600 token file written by git-credentials.sh
 #      (${RUNNER_TEMP}/git-credentials-forgejo)
-#   4. $FORGEJO_TOKEN_FILE
+#   6. $FORGEJO_TOKEN_FILE
 # The token is only ever sent in the Authorization header, never in a URL.
 #
 # Server resolution: $FORGEJO_SERVER_URL, else $GITHUB_SERVER_URL (Forgejo
@@ -38,6 +40,14 @@ set -euo pipefail
 forgejo_token() {
   if [ -n "${CI_FORGEJO_TOKEN:-}" ]; then
     printf '%s' "$CI_FORGEJO_TOKEN"
+    return 0
+  fi
+  # Older workflows still name the same cross-repo credential
+  # CI_DISPATCH_TOKEN; accept it before the runner-injected FORGEJO_TOKEN so a
+  # stale env name cannot silently downgrade to a token with no private-repo
+  # access (ci#1812).
+  if [ -n "${CI_DISPATCH_TOKEN:-}" ]; then
+    printf '%s' "$CI_DISPATCH_TOKEN"
     return 0
   fi
   # Comment/issue steps bind COMMENT_TOKEN (the bot account that authors the
