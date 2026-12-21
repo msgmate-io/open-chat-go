@@ -1,7 +1,8 @@
 Core-only Open Chat build `__TAG__` (version `__VERSION__`).
 
 This is the **core-only** distribution. The public `core-only` integrations
-(`mcp`, `rest_api_tool`, `go_client`, `community_coder`) are compiled into the
+(`mcp`, `rest_api_tool`, `go_client`, `community_coder`, `community_sandboxes`,
+`community_ssh`) are compiled into the
 binary. Private/paid integrations are **not** included — use the full private
 release if you need those.
 
