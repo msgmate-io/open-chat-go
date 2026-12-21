@@ -34,9 +34,7 @@ version: 1
 
 # Component ids are printed by the gate and by:
 #   python3 development/ci/scripts/ci-flows/check_pin_freshness.py --root .
-allow:
-  - id: "private-integration:config_version_control"
-    reason: "upstream adds a static config-browser page whose integration.frontend.json has no mount/path, so the full image cannot prerender it; hold the last buildable pin until the integration ships a Vike page"
+allow: []
 # Examples:
 #   - id: "submodule:clients/oc_python_client"
 #     reason: "pinned to the released client version; bumped by the release job"
