@@ -808,10 +808,18 @@ func (aih *AIHandlerImpl) runInteractionStartStep(ctx context.Context, message w
 		initData = map[string]interface{}{}
 	}
 	tool.SetInitData(mergeToolInitWithTrustedRuntime(initData, runtime))
-	if contextTool, isContextTool := tool.(ContextTool); isContextTool {
-		return contextTool.RunToolContext(ctx, input)
+	arguments, err := json.Marshal(input)
+	if err != nil {
+		return "", fmt.Errorf("could not encode %s step input: %w", step.Tool, err)
 	}
-	return tool.RunTool(input)
+	toolInput, parseErr := tool.ParseArguments(string(arguments))
+	if parseErr != nil {
+		return "", fmt.Errorf("invalid %s input: %w", step.Tool, parseErr)
+	}
+	if contextTool, isContextTool := tool.(ContextTool); isContextTool {
+		return contextTool.RunToolContext(ctx, toolInput)
+	}
+	return tool.RunTool(toolInput)
 }
 
 // isContextExcludedMessage reports whether a stored row is marked to stay out
