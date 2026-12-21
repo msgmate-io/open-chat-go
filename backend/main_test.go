@@ -2,6 +2,7 @@ package backend
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -155,5 +156,65 @@ func TestIntegrationCommandPrecedence(t *testing.T) {
 	}
 	if integrationCommandWins("community_coder") {
 		t.Fatal("community_coder must not replace an existing command")
+	}
+}
+
+// TestLoadOpenChatConfigAcceptsImplementFromBotBots pins the documented
+// bootstrap.bots inheritance syntax on the YAML path, including a bot that
+// relies on implement_from_bot to supply its default_shared_config (the shape
+// gate must not require that key).
+func TestLoadOpenChatConfigAcceptsImplementFromBotBots(t *testing.T) {
+	raw := []byte(`bootstrap:
+  bots:
+    - primary_owner: admin
+      implement_from_bot: coder
+      bot:
+        username: hard-integration-bot
+        name: Hard Integration Bot
+        password: HardIntegrationPass1!
+      default_shared_config:
+        model: deepseek/deepseek-v4.1-flash-1017
+    - primary_owner: admin
+      implement_from_bot: msgmate-coder-bot
+      bot:
+        username: inherited-only-bot
+        name: Inherited Only Bot
+        password: InheritedOnlyPass1!
+`)
+
+	cfg, err := loadOpenChatConfig(raw, "test")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Bootstrap == nil || len(cfg.Bootstrap.Bots) == 0 {
+		t.Fatalf("expected bootstrap.bots to be carried through, got %+v", cfg.Bootstrap)
+	}
+	out := toOpenChatBootstrapRuntime(cfg)
+	if len(out.BotSpecs) != 1 || !strings.Contains(out.BotSpecs[0], "implement_from_bot") {
+		t.Fatalf("expected the bot specs to carry implement_from_bot, got %+v", out.BotSpecs)
+	}
+}
+
+// TestLoadOpenChatConfigRejectsUnknownBootstrapBotKey keeps the strict decoding
+// of bootstrap.bots at config-load time: an unknown key fails every command, not
+// only the server that later applies the bots.
+func TestLoadOpenChatConfigRejectsUnknownBootstrapBotKey(t *testing.T) {
+	raw := []byte(`bootstrap:
+  bots:
+    - primary_owner: admin
+      implement_from_bot: coder
+      not_a_real_key: 1
+      bot:
+        username: typo-bot
+        name: Typo Bot
+        password: TypoPass1!
+`)
+
+	_, err := loadOpenChatConfig(raw, "test")
+	if err == nil {
+		t.Fatalf("expected an unknown bootstrap.bots key to be rejected")
+	}
+	if !strings.Contains(err.Error(), "not_a_real_key") {
+		t.Fatalf("expected the error to name the unknown key, got %v", err)
 	}
 }

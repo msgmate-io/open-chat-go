@@ -66,8 +66,40 @@ A collection entry is a `BotBootstrapConfig`:
 | `primary_owner` | The account that owns the bot (overridden by the host's bootstrap admin when the configured owner does not exist). |
 | `bot` | The bot identity: `username`, `name`, `email`, optional password, description, public/active flags. |
 | `default_shared_config` | The model, tools, system prompt and integration-specific keys every chat with the bot inherits. |
+| `implement_from_bot` | Define the bot from an existing bot (username, name or slug) instead of repeating its shared config; see below. |
 | `overwrite_if_exists` | Whether a restart replaces an existing bot with this definition. |
 | `inherit_default_bot_models` | Whether the bot inherits the deployment's default model selection. |
+
+### Defining a bot from an existing bot
+
+A bot that repeats a large shared config (a full `tools:` list, prompts,
+`coder_mode`, interaction budgets) can instead be defined from an existing bot —
+an integration-provided default bot (`msgmate-coder-bot` for the coder, whose
+short slug is `coder`) or a bot that already exists in the database:
+
+```yaml
+bootstrap:
+  bots:
+    - primary_owner: admin
+      implement_from_bot: coder
+      bot:
+        username: hard-integration-bot
+        name: Hard Integration Bot
+        password: HardIntegrationPass1!
+      default_shared_config:
+        model: deepseek/deepseek-v4.1-flash-1017
+```
+
+- The reference is resolved as an integration-provided bootstrap bot first and an
+  existing database bot second, by username, bot name or slug.
+- `default_shared_config` is deep-merged: nested objects merge key by key, a
+  declared key replaces the inherited one (a `tools:` list is not concatenated),
+  and `null` removes an inherited key.
+- `bot` identity fields (username, name, email, password), `primary_owner` and
+  `overwrite_if_exists` always come from the declaring entry; an inherited
+  password is never reused.
+- A reference that cannot be resolved, or an inheritance cycle, fails the
+  bootstrap with an error that names the reference.
 
 The mechanism is integration-owned: a public integration can ship a collection
 without a core schema change, and an integration that is not compiled into the

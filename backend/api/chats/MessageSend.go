@@ -402,6 +402,13 @@ func (h *ChatsHandler) MessageSend(w http.ResponseWriter, r *http.Request) {
 	autoContinueClient, _ := util.GetAsynqClient(r)
 	autoContinueInspector, _ := util.GetAsynqInspector(r)
 	chatsDetachedDBWork.Go(func() {
+		// ci#1760: a context-excluded row (an interaction's interaction_start
+		// startup tool call/result) is audit-only. It is a persisted bot message,
+		// but it is not a finished turn, so it must not drive auto-continue, the
+		// post-interaction hook or the completion/failure notifications.
+		if isContextExcludedTurnRow(message) {
+			return
+		}
 		if maybeAutoContinueInteraction(context.Background(), DB, autoContinueClient, autoContinueInspector, chat, *user, receiver, message) {
 			return
 		}
@@ -722,4 +729,19 @@ func SendWebsocketMessage(ch *wsapi.WebSocketHandler, receiverId string, chatUui
 			data.GetDataType(),
 		),
 	)
+}
+
+// isContextExcludedTurnRow reports whether a persisted message is audit-only
+// and must not be treated as a turn boundary (ci#1760). An interaction's
+// interaction_start startup pipeline persists its tool calls and results as
+// ordinary bot messages carrying `{"context": {"exclude": true}}`; they are
+// visible in the chat transcript but are neither part of the model context nor
+// the end of a turn, so auto-continue, post-interaction actions and the
+// completion/failure notifications must ignore them.
+func isContextExcludedTurnRow(message database.Message) bool {
+	metadata, ok := decodeMessageMetadata(message.MetaData)
+	if !ok {
+		return false
+	}
+	return chatstate.IsContextExcludedMetadata(&metadata)
 }

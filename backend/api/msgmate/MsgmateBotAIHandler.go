@@ -657,6 +657,14 @@ func (aih *AIHandlerImpl) GenerateResponse(ctx context.Context, message wsapi.Ne
 	// going empty, and reports the updated value back through the turn outcome.
 	emptyFinalStreak := int(mapInt64OrDefault(configMap, emptyFinalStreakConfigKey, 0))
 
+	// ci#1760: run the config-declared interaction_start pipeline once per chat,
+	// before the model is invoked, so an agent starts with a prepared sandbox
+	// and a checked-out repository. Its tool calls/results are persisted as
+	// context-excluded audit rows and never reach the provider transcript.
+	if err := aih.runConfiguredInteractionStart(ctx, message, configMap, toolInit, hasAgentSpec); err != nil {
+		return err
+	}
+
 	endpoint, err = resolveChatProviderEndpoint(backend, endpoint)
 	if err != nil {
 		return err
@@ -800,6 +808,11 @@ func (aih *AIHandlerImpl) ProcessCommand(ctx context.Context, command string, me
 // rows a confirmable-action approval creates). Such rows must not count against
 // the context window.
 func isNonConversationalMessage(msg client.ListedMessage) bool {
+	if isContextExcludedMessage(msg) {
+		// ci#1760: interaction_start startup rows are shown in the chat UI but
+		// are not part of the model context.
+		return true
+	}
 	if msg.DataType == "event" {
 		return true
 	}
@@ -953,6 +966,12 @@ func (aih *AIHandlerImpl) buildOpenAIMessages(paginatedMessages *client.Paginate
 	// Process historical messages
 	for i := len(paginatedMessages.Rows) - 1; i >= 0; i-- {
 		msg := paginatedMessages.Rows[i]
+
+		// ci#1760: a context-excluded row (the interaction_start startup tool
+		// calls and their results) never reaches the model transcript.
+		if isContextExcludedMessage(msg) {
+			continue
+		}
 
 		if msg.DataType == "event" {
 			continue
