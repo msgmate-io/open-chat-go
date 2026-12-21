@@ -119,6 +119,20 @@ func buildConfirmableActionFromToolCall(toolCall map[string]interface{}) map[str
 	if dangerLevel, ok := confirmation["danger_level"].(string); ok && dangerLevel != "" {
 		action["danger_level"] = dangerLevel
 	}
+	// ci#1688: the paused call folds the unified confirmation contract into the
+	// payload. Surface its reason and its separate-message opt-in on the action
+	// so the widget can say *why* it asks, and a consumer that renders the
+	// approval request as its own message can tell it was asked for. Both keys
+	// are absent for a payload written before the contract existed, which keeps
+	// the previous action shape byte-identical.
+	if contract, ok := confirmation["confirmation_contract"].(map[string]interface{}); ok {
+		if reason, ok := contract["reason"].(string); ok && strings.TrimSpace(reason) != "" {
+			action["reason"] = strings.TrimSpace(reason)
+		}
+		if separate, ok := contract["separate_message"].(bool); ok && separate {
+			action["separate_message"] = true
+		}
+	}
 
 	return action
 }
@@ -837,6 +851,30 @@ const confirmationPauseMetadataKey = "confirmation_pause"
 // context say that it was waiting and split the transcript at the
 // confirmation boundary.
 const confirmationPausePromptMetadataKey = "confirmation_pause_prompt"
+
+// confirmationSeparateMessageMetadataKey marks a pause row whose tool opted into
+// rendering the approval request as its own message (ci#1688). The uniform
+// default is the opposite: the request travels inside the confirm-action payload
+// and the confirm widget renders it. This flag is a signal for consumers, not a
+// second chat message written by the core - the confirm/reject lifecycle rows
+// exist either way, and the chat UI's `inlineConfirmableActions` extension
+// capability decides whether they are drawn.
+const confirmationSeparateMessageMetadataKey = "confirmation_separate_message"
+
+// confirmableActionsRequestSeparateMessage reports whether any pending action
+// asked for its approval request to be rendered as its own message (ci#1688).
+func confirmableActionsRequestSeparateMessage(actions []interface{}) bool {
+	for _, rawAction := range actions {
+		action, ok := rawAction.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if separate, ok := action["separate_message"].(bool); ok && separate {
+			return true
+		}
+	}
+	return false
+}
 
 // isConfirmationPauseMessage reports whether a stored message row is a
 // confirmation pause marker. Such a row still carries the paused tool calls and
@@ -1844,6 +1882,14 @@ func (aih *AIHandlerImpl) processStreamingResponse(ctx context.Context, message 
 			if strings.TrimSpace(text) == "" {
 				metadata[confirmationPauseMetadataKey] = true
 				metadata[confirmationPausePromptMetadataKey] = confirmableTurnPrompt(confirmableActions)
+			}
+			// ci#1688: the separate-message opt-in is a presentation policy the
+			// paused tool declared. Record it on the pause row so a consumer that
+			// cannot render the confirm widget knows the approval request was
+			// meant to appear as its own message. It never changes which rows the
+			// core writes: the confirm/reject lifecycle events are unaffected.
+			if confirmableActionsRequestSeparateMessage(confirmableActions) {
+				metadata[confirmationSeparateMessageMetadataKey] = true
 			}
 		}
 		// ci#753: a pending coder ask call is promoted into an open_question the

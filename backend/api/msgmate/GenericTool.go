@@ -112,6 +112,7 @@ func NewToolFromDefinition(def ToolDefinition) Tool {
 		Repeatable:                     def.Repeatable,
 		StopOnFirstConfirmableToolCall: def.StopOnFirstConfirmableToolCall,
 		ConfirmationBlockMessage:       def.ConfirmationBlockMessage,
+		ConfirmationPolicy:             def.ConfirmationPolicy,
 		ToolName:                       def.Name,
 		ToolFunctionName:               def.FunctionName,
 		ToolType:                       "function",
