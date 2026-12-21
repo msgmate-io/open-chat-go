@@ -163,10 +163,9 @@ the final summary is a failed run, not a partial success.
 
 - A feature/bugfix/docs/chore PR against `dev` carries the ordinary
   code-change label **`test`** and nothing else. Do not add `deploy`,
-  `sandbox-test`, `build`, `e2e` or `test-core-only`: those belong exclusively
-  to the automatic `[Dev promotion]`
-  pull request, and adding one here dispatches a deployment for a PR that is not
-  the promotion hop.
+  `sandbox-test`, `build` or `e2e`: those belong exclusively to the automatic
+  `[Dev promotion]` pull request, and adding one here dispatches a deployment
+  for a PR that is not the promotion hop.
 - A consolidation PR (`chore/consolidate-*`) carries `test` **and** `e2e`.
 - `dependencies` and `no-issue` are exemption labels with a narrow meaning; do
   not use them to route around the tracker line.

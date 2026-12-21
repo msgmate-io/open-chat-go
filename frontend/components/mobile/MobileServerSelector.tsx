@@ -14,7 +14,7 @@ import {
   Text,
   TextTypes,
 } from "@open-chat-go/ui";
-import { CheckCircle2, Circle, EllipsisVertical, Plus } from "lucide-react";
+import { CheckCircle2, Circle, EllipsisVertical, Loader2, Plus } from "lucide-react";
 import { Input } from "@/components/Input";
 import {
   addMobileServer,
@@ -23,7 +23,6 @@ import {
   type MobileServerAuthProbeState,
   type MobileServerConfig,
   probeActiveMobileServerAuthenticated,
-  readMobileAppConfig,
   recordMobileServerAuthProbe,
   resolveMobileServerAuthenticated,
   readMobileServerOpencodeConfig,
@@ -34,6 +33,7 @@ import {
   selectMobileServerOpencodeConfig,
   setActiveMobileServer,
   updateMobileServer,
+  loadNativeAppConfig,
 } from "@open-chat-go/ui";
 
 type Props = {
@@ -91,6 +91,11 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
   const [configPreviewTruncated, setConfigPreviewTruncated] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetFinalConfirmOpen, setResetFinalConfirmOpen] = useState(false);
+  // Non-null while a server switch is in flight. The native call restarts the
+  // embedded runtime and blocks for as long as that takes, so the selector
+  // paints a full-screen "switching" overlay first instead of appearing to
+  // freeze.
+  const [switchingTo, setSwitchingTo] = useState<{ label: string; url: string } | null>(null);
   // Per-server last-known auth state from the live session probe. Keyed by
   // server id so switching servers never blanks another server's badge.
   const [probeState, setProbeState] = useState<MobileServerAuthProbeState>({});
@@ -99,8 +104,8 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
     activeServerIdRef.current = activeServerId;
   }, [activeServerId]);
 
-  const refresh = useCallback(() => {
-    const config = readMobileAppConfig();
+  const refresh = useCallback(async () => {
+    const config = await loadNativeAppConfig();
     setServers(config.servers);
     setActiveServerId(config.activeServerId);
   }, []);
@@ -127,7 +132,7 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
   }, []);
 
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh]);
 
   useEffect(() => {
@@ -146,7 +151,7 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
     }
 
     const refreshFromNative = () => {
-      refresh();
+      void refresh();
       setIsSelectingConfig(false);
       probeActiveAuth(activeServerIdRef.current);
     };
@@ -202,29 +207,55 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
     setEditorTab("general");
     setResetConfirmOpen(false);
     setResetFinalConfirmOpen(false);
-    const result = readMobileServerLogs(server.id, 400);
-    if (result.ok) {
-      setLogs(result.logs || "(no logs yet)");
-    } else {
-      setLogs(result.message || "Failed to load logs");
-    }
+    void readMobileServerLogs(server.id, 400).then((result) => {
+      if (result.ok) {
+        setLogs(result.logs || "(no logs yet)");
+      } else {
+        setLogs(result.message || "Failed to load logs");
+      }
+    });
     setEditorOpen(true);
   };
 
-  const selectServer = (serverId: string) => {
-    const result = setActiveMobileServer(serverId);
-    if (!result.ok) {
-      onStatus?.(result.message || "Failed to switch server");
+  const selectServer = async (serverId: string) => {
+    if (switchingTo) {
       return;
     }
-    onStatus?.("Server switched");
-    refresh();
+    const target = servers.find((server) => server.id === serverId);
+    if (serverId === activeServerId) {
+      // Re-selecting the running server is a no-op; do not restart the runtime
+      // and do not show a switching overlay for it.
+      return;
+    }
+    setSwitchingTo({ label: target?.label || "server", url: target?.upstreamUrl || "" });
+    // The native bridge call below is synchronous on Android and blocks until
+    // the embedded runtime has restarted, so the overlay has to be painted
+    // *before* it runs: wait for two frames (one to schedule, one after paint).
+    await new Promise<void>((resolve) => {
+      if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+        resolve();
+        return;
+      }
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+    });
+    try {
+      const result = await setActiveMobileServer(serverId);
+      if (!result.ok) {
+        setSwitchingTo(null);
+        onStatus?.(result.message || "Failed to switch server");
+        return;
+      }
+      onStatus?.("Server switched");
+      await refresh();
+    } finally {
+      setSwitchingTo(null);
+    }
   };
 
-  const saveServer = () => {
+  const saveServer = async () => {
     const runtimeEnv = rowsToRuntimeEnv(envRows);
     if (editingServer) {
-      const result = updateMobileServer(editingServer.id, {
+      const result = await updateMobileServer(editingServer.id, {
         label,
         url,
         routeApiWsToUpstream: routeProxy,
@@ -236,7 +267,7 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
       }
       onStatus?.("Server updated");
     } else {
-      const result = addMobileServer(url, label, routeProxy, runtimeEnv);
+      const result = await addMobileServer(url, label, routeProxy, runtimeEnv);
       if (!result.ok) {
         onStatus?.(result.message || "Failed to add server");
         return;
@@ -244,21 +275,21 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
       onStatus?.("Server added");
     }
     setEditorOpen(false);
-    refresh();
+    await refresh();
   };
 
-  const removeEditingServer = () => {
+  const removeEditingServer = async () => {
     if (!editingServer) {
       return;
     }
-    const result = removeMobileServer(editingServer.id);
+    const result = await removeMobileServer(editingServer.id);
     if (!result.ok) {
       onStatus?.(result.message || "Failed to remove server");
       return;
     }
     onStatus?.("Server removed");
     setEditorOpen(false);
-    refresh();
+    await refresh();
   };
 
   const requestResetServerData = () => {
@@ -268,11 +299,11 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
     setResetConfirmOpen(true);
   };
 
-  const confirmResetServerData = () => {
+  const confirmResetServerData = async () => {
     if (!editingServer) {
       return;
     }
-    const result = resetMobileServerData(editingServer.id);
+    const result = await resetMobileServerData(editingServer.id);
     if (!result.ok) {
       onStatus?.(result.message || "Failed to reset server data");
       return;
@@ -281,26 +312,26 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
     setResetConfirmOpen(false);
     setResetFinalConfirmOpen(false);
     setEditorOpen(false);
-    refresh();
+    await refresh();
   };
 
-  const backupEditingServerData = () => {
+  const backupEditingServerData = async () => {
     if (!editingServer) {
       return;
     }
-    const result = backupMobileServerData(editingServer.id);
+    const result = await backupMobileServerData(editingServer.id);
     if (!result.ok) {
       onStatus?.(result.message || "Failed to back up server data");
       return;
     }
-    onStatus?.(result.message || "Backup ready in share sheet");
+    onStatus?.(result.message || "Backup ready");
   };
 
-  const viewEditingServerConfig = () => {
+  const viewEditingServerConfig = async () => {
     if (!editingServer) {
       return;
     }
-    const result = readMobileServerOpencodeConfig(editingServer.id);
+    const result = await readMobileServerOpencodeConfig(editingServer.id);
     if (!result.ok) {
       onStatus?.(result.message || "Failed to load config file");
       return;
@@ -311,17 +342,17 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
     setConfigPreviewOpen(true);
   };
 
-  const restartEditingServer = () => {
+  const restartEditingServer = async () => {
     if (!editingServer) {
       return;
     }
-    const result = restartMobileServer(editingServer.id);
+    const result = await restartMobileServer(editingServer.id);
     if (!result.ok) {
       onStatus?.(result.message || "Failed to restart server");
       return;
     }
     onStatus?.(result.message || "Server restarted");
-    refresh();
+    await refresh();
   };
 
   if (servers.length === 0) {
@@ -342,6 +373,28 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
 
   return (
     <div className={className}>
+      {switchingTo && (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+          data-testid="server-switch-overlay"
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center gap-3 bg-background/90 px-6 text-center backdrop-blur-sm animate-in fade-in-0 duration-200"
+        >
+          <Loader2 className="h-6 w-6 animate-spin text-primary" aria-hidden="true" />
+          <Text type={TextTypes.Body4} bold>
+            Switching to {switchingTo.label}
+          </Text>
+          {switchingTo.url ? (
+            <Text type={TextTypes.Body6} color="muted" className="max-w-sm truncate">
+              {switchingTo.url}
+            </Text>
+          ) : null}
+          <Text type={TextTypes.Body6} color="muted" className="max-w-sm">
+            The local runtime restarts for the new server. This takes a few seconds.
+          </Text>
+        </div>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -597,8 +650,8 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
                               size="sm"
                               className="h-8 rounded-full px-3 text-xs"
                               disabled={isSelectingConfig}
-                              onClick={() => {
-                                const result = selectMobileServerOpencodeConfig(editingServer.id);
+                              onClick={async () => {
+                                const result = await selectMobileServerOpencodeConfig(editingServer.id);
                                 if (!result.ok) {
                                   onStatus?.(result.message || "Failed to open config picker");
                                   return;
@@ -626,14 +679,14 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
                                 variant="outline"
                                 size="sm"
                                 className="h-8 rounded-full px-3 text-xs"
-                                onClick={() => {
-                                  const result = clearMobileServerOpencodeConfig(editingServer.id);
+                                onClick={async () => {
+                                  const result = await clearMobileServerOpencodeConfig(editingServer.id);
                                   if (!result.ok) {
                                     onStatus?.(result.message || "Failed to clear config file");
                                     return;
                                   }
                                   onStatus?.(result.message || "Config file removed");
-                                  refresh();
+                                  await refresh();
                                 }}
                               >
                                 Remove file
@@ -657,8 +710,8 @@ export function MobileServerSelector({ showOnlyWhenAuthenticated = false, onStat
                       variant="outline"
                       size="sm"
                       className="h-8 rounded-full px-3 text-xs"
-                      onClick={() => {
-                        const result = readMobileServerLogs(editingServer.id, 400);
+                      onClick={async () => {
+                        const result = await readMobileServerLogs(editingServer.id, 400);
                         if (!result.ok) {
                           onStatus?.(result.message || "Failed to load server logs");
                           return;

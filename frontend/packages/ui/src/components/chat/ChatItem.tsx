@@ -193,6 +193,7 @@ export const ChatItemCompact = memo(function ChatItemCompact({
     <ChatSettings chat={chat} open={settingsOpen} setOpen={setSettingsOpen} onDeleted={onDeleted}>
       {({ Trigger }) => (
         <Card
+          data-chat-uuid={chat?.uuid}
           className={cn(
             "chat-list-row",
             settingsOpen && "pointer-events-none",

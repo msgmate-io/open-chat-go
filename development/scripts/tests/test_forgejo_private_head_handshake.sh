@@ -3,7 +3,7 @@
 # development/scripts/forgejo-api.sh (ci#1248).
 #
 # The private CI repository owns the asynchronous full-profile suite and reports
-# its per-head verdict as `ci-private-{pending,passed,failed}-<sha8>` labels on
+# its per-head verdict as `private_ci_tests_<sha8>_{pending,success,failure}` labels on
 # the public pull request. The public side CLAIMS the head with `pending` before
 # dispatching, so any second event for the same commit (a label event, a re-run,
 # a duplicate push notification) must never start a second private run - and a
@@ -66,6 +66,15 @@ forgejo_api_get() {
       ;;
     repos/*/labels?limit=100)
       jq -R -s 'split("\n") | map(select(length > 0)) | map({name: .})' <"$repo_labels"
+      ;;
+    repos/*/labels/*)
+      wanted="${path##*/}"
+      if grep -qx "$wanted" "$repo_labels"; then
+        printf '{"name":"%s"}\n' "$wanted"
+      else
+        printf 'stub: GET %s not found\n' "$path" >&2
+        return 1
+      fi
       ;;
     *)
       printf 'stub: unexpected GET %s\n' "$path" >&2
@@ -163,33 +172,33 @@ repo="open-chat/open-chat-go"
 # --- a fresh head is claimed exactly once -----------------------------------
 reset_stub
 assert_claim 0 "pending" "a fresh head is claimed as pending"
-assert_eq "ci-private-pending-0123abcd" "$(tr '\n' ' ' <"$pr_labels" | sed 's/ *$//')" \
+assert_eq "private_ci_tests_0123abcd_pending" "$(tr '\n' ' ' <"$pr_labels" | sed 's/ *$//')" \
   "the claim adds exactly one pending label to the pull request"
-assert_eq "ci-private-pending-0123abcd" "$(tr '\n' ' ' <"$create_log" | sed 's/ *$//')" \
+assert_eq "private_ci_tests_0123abcd_pending" "$(tr '\n' ' ' <"$create_log" | sed 's/ *$//')" \
   "the per-head label is created in the repository before it is applied"
 
 # The same head a second time (a label-event re-run / a duplicate event) must
 # NOT dispatch again and must not duplicate the label.
 assert_claim 1 "pending" "a second event for the same head skips dispatch"
-assert_eq 1 "$(grep -c '^ci-private-pending-0123abcd$' "$pr_labels")" \
+assert_eq 1 "$(grep -c '^private_ci_tests_0123abcd_pending$' "$pr_labels")" \
   "the pending label is not duplicated by a repeated claim"
-assert_eq 1 "$(grep -c '^ci-private-pending-0123abcd$' "$create_log")" \
+assert_eq 1 "$(grep -c '^private_ci_tests_0123abcd_pending$' "$create_log")" \
   "the per-head repository label is created exactly once"
 
 # --- a verdict for the head is terminal -------------------------------------
 reset_stub
-printf 'ci-private-passed-0123abcd\n' >>"$pr_labels"
-assert_claim 1 "passed" "a passed head never dispatches again"
-assert_eq "ci-private-passed-0123abcd" "$(tr '\n' ' ' <"$pr_labels" | sed 's/ *$//')" \
-  "a passed head is left untouched"
+printf 'private_ci_tests_0123abcd_success\n' >>"$pr_labels"
+assert_claim 1 "success" "a success head never dispatches again"
+assert_eq "private_ci_tests_0123abcd_success" "$(tr '\n' ' ' <"$pr_labels" | sed 's/ *$//')" \
+  "a success head is left untouched"
 
 reset_stub
-printf 'ci-private-failed-0123abcd\n' >>"$pr_labels"
-assert_claim 1 "failed" "a failed head never dispatches again"
+printf 'private_ci_tests_0123abcd_failure\n' >>"$pr_labels"
+assert_claim 1 "failure" "a failure head never dispatches again"
 
 # --- labels of another commit must never silence a new push -----------------
 reset_stub
-printf 'ci-private-passed-ffffffff\nci-private-failed-eeeeeeee\n' >>"$pr_labels"
+printf 'private_ci_tests_ffffffff_success\nprivate_ci_tests_eeeeeeee_failure\n' >>"$pr_labels"
 assert_claim 0 "pending" "a stale verdict for an older commit does not silence the new head"
 
 # --- a rejected dispatch releases the claim so the head stays retryable ------
@@ -198,22 +207,22 @@ assert_claim 0 "pending" "claim before a dispatch that is going to be rejected"
 forgejo_private_head_release "$repo" 7 "$claim_sha"
 assert_eq "" "$(tr '\n' ' ' <"$pr_labels" | sed 's/ *$//')" \
   "releasing a pending claim removes the pending label"
-assert_eq 1 "$stub_delete_calls" "releasing a pending claim issues one delete"
+assert_eq 2 "$stub_delete_calls" "releasing a pending claim removes new and legacy pending labels"
 assert_claim 0 "pending" "a released head can be claimed again by the next event"
 
 # A verdict is never released: a rejected late dispatch must not erase a result.
 reset_stub
-printf 'ci-private-passed-0123abcd\n' >>"$pr_labels"
+printf 'private_ci_tests_0123abcd_success\n' >>"$pr_labels"
 forgejo_private_head_release "$repo" 7 "$claim_sha"
-assert_eq "ci-private-passed-0123abcd" "$(tr '\n' ' ' <"$pr_labels" | sed 's/ *$//')" \
-  "a passed verdict is never released"
-assert_eq 0 "$stub_delete_calls" "nothing is deleted for a passed head"
+assert_eq "private_ci_tests_0123abcd_success" "$(tr '\n' ' ' <"$pr_labels" | sed 's/ *$//')" \
+  "a success verdict is never released"
+assert_eq 0 "$stub_delete_calls" "nothing is deleted for a success head"
 
 reset_stub
-printf 'ci-private-failed-0123abcd\n' >>"$pr_labels"
+printf 'private_ci_tests_0123abcd_failure\n' >>"$pr_labels"
 forgejo_private_head_release "$repo" 7 "$claim_sha"
-assert_eq "ci-private-failed-0123abcd" "$(tr '\n' ' ' <"$pr_labels" | sed 's/ *$//')" \
-  "a failed verdict is never released"
+assert_eq "private_ci_tests_0123abcd_failure" "$(tr '\n' ' ' <"$pr_labels" | sed 's/ *$//')" \
+  "a failure verdict is never released"
 
 reset_stub
 forgejo_private_head_release "$repo" 7 "$claim_sha"
@@ -227,8 +236,16 @@ assert_claim 2 "" "an unreadable label list is reported (rc 2), never treated as
 reset_stub
 fail_add="1"
 assert_claim 2 "" "a failed claim is reported (rc 2) instead of dispatching an unclaimed run"
-assert_eq 0 "$(grep -c '^ci-private-' "$pr_labels" || true)" \
+assert_eq 0 "$(grep -c '^private_ci_tests_' "$pr_labels" || true)" \
   "a failed claim leaves no half-applied label behind"
+
+# --- legacy labels from an older run stay idempotent ------------------------
+reset_stub
+printf 'ci-private-passed-0123abcd\n' >>"$pr_labels"
+assert_claim 1 "success" "a legacy passed label maps to success without dispatching"
+reset_stub
+printf 'ci-private-failed-0123abcd\n' >>"$pr_labels"
+assert_claim 1 "failure" "a legacy failed label maps to failure without dispatching"
 
 # --- end to end: N events for one head start exactly one private run --------
 reset_stub

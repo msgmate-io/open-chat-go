@@ -33,8 +33,9 @@ git checkout -B <branch> origin/dev
 
 `main` is only advanced by the automatic `[Dev promotion]` pull request
 (`dev` -> `main`); the heavy CI suites (`deploy`, `sandbox-test`, `build`,
-`e2e`, `test-core-only`) run on that promotion PR only. An ordinary PR against `dev` carries the `test` label and runs the
-lightweight PR CI. Release hops from `main` to `production` and the private
+`e2e`) run on that promotion PR only. An ordinary PR against `dev` carries the
+`test` label and runs the lightweight PR CI, including the core-only Go tests
+and core-only backend image smoke test. Release hops from `main` to `production` and the private
 full-build/deployment automation are maintainer-controlled; the public workflow
 files and the application code live here.
 
@@ -688,6 +689,34 @@ availability risk; until then the pins are the reproducibility contract and the
 `Pin Freshness Gate` is not expected to track them (they are not listed in
 `pin-policy.yaml`).
 
+## Native clients: Google login posts to the loopback origin
+
+The desktop (Wails) and Android clients serve the frontend from a loopback origin
+(`http://127.0.0.1:1984`) and proxy `/api` to the configured server. Google login
+uses GSI redirect mode, so the browser POSTs the credential to `login_uri`.
+
+The account-management integration advertises `google_signup_redirect_url` from
+the *server's* point of view (`https://ci.msgmate.io/...`), and posting there
+mints the session cookie on the upstream origin. The flow looks successful (the
+window lands on the upstream chat), but the app's own origin never receives the
+cookie, so the next app start is logged out again. `frontend/lib/googleLoginURI.ts`
+therefore rewrites `login_uri` to the page's own origin when the page is served
+from a loopback address; the local proxy forwards the POST, the integration
+mints a normal session, and the proxy rewrites `Set-Cookie: session_id` into the
+namespaced cookie the app reads. A Google login then persists exactly like a
+password login (`node --test frontend/lib/googleLoginURI.node.mts`).
+
+Google validates `login_uri` against the OAuth client's **Authorized redirect
+URIs**, so the loopback callback has to be registered once per client:
+
+* Authorized JavaScript origins: `http://127.0.0.1:1984`
+* Authorized redirect URIs:
+  `http://127.0.0.1:1984/api/v1/integrations/account_management/google/signup/callback`
+
+Without that entry Google answers "The given login_uri is not allowed for the
+given client ID" and the button completes nothing; the web login is unaffected
+because its origin keeps the server-advertised URL.
+
 ## Dependency-surface baseline
 
 `integrations.dep-surface.json` records integrations whose shipped packages no
@@ -767,6 +796,75 @@ themes plus the side-by-side composite assets; the run summary carries the
 markdown produced by the two commands above. `development/scripts/tests/test_landing_manifest.py`
 pins the behavior hermetically (no token, no network, no sandbox) and runs in
 `integration-module-ci`.
+
+### Deterministic record plan (record-run matrix)
+
+`development/scripts/landing_record_plan.py` turns a landing scenario suite plus
+a tag/scenario filter into the exact recording matrix a record run must produce,
+so a re-run cannot invent new paths or ordering:
+
+```bash
+# whole landing profile: both themes + side-by-side assets, one record run
+python3 development/scripts/landing_record_plan.py plan \
+    --suite landing/suite.yaml --profile landing \
+    --out build/record-plan.json --matrix-out build/record-matrix.json
+
+# narrow a record run to a tag or a single scenario (both themes still emitted)
+python3 development/scripts/landing_record_plan.py plan \
+    --suite landing/suite.yaml --tags forgejo --out build/record-plan.json
+python3 development/scripts/landing_record_plan.py plan \
+    --suite landing/suite.yaml --scenario multi-app-training --out build/record-plan.json
+```
+
+Plan guarantees: scenario order, theme order (`dark`, `light`), clip paths
+(`<profile>/<scenario>/<theme>.mp4`) and side-by-side paths
+(`<profile>/<scenario>/<theme>.sbs.mp4`) are derived from the plan only, never
+from input or filesystem ordering. The `--matrix-out` document is the CI matrix
+the recorder shards on (`scenario`, `theme`, `clip`, `side_by_side`), so an
+unchanged scenario reproduces the same clip path and sha256 and the publish step
+reports it as `unchanged` instead of churning the grid. The recorder pairs it
+with the diff/consistency commands above; an empty filter exits non-zero unless
+`--allow-empty` is passed, so a typo cannot silently publish zero clips.
+
+
+### Driving a record run (workflow entrypoint)
+
+`.forgejo/workflows/landing-record-manifest.yaml` is the single, documented
+entrypoint for the plan + publish half of a landing record run. It is
+`workflow_dispatch`-able (audit or ad-hoc run) and `workflow_call`-able from the
+private recorder workflow.
+
+```yaml
+jobs:
+  landing-publish:
+    uses: open-chat/open-chat-go/.forgejo/workflows/landing-record-manifest.yaml@dev
+    with:
+      suite: landing/suite.yaml          # recorder suite (Forgejo + multi-app training)
+      tags: forgejo,multi-actor          # narrow the run; empty = all recordable
+      scenario: ''                       # or narrow to explicit scenario id(s)
+      profile: landing
+      themes: dark,light                 # both themes are the default, never reduced
+      run_id: ${{ github.run_id }}       # stamped into clip provenance
+      clip_manifest: build/landing-manifest.json
+      committed_manifest: development/reports/landing-grid-manifest-ci-1656.json
+      pr_number: ''                      # set to publish the diff as a PR comment
+```
+
+Everything the job publishes goes through
+`development/scripts/landing_record_publish.py publish`, which chains
+`landing_record_plan.py` (deterministic matrix: scenario x theme x side-by-side)
+and `landing_manifest.py` (`diff` + `check`) and renders one markdown summary into
+`$GITHUB_STEP_SUMMARY` (and, when `pr_number` is set, as a PR comment).
+
+Exit/verdict mapping: `ok` (gate passed), `stale` (a published clip is missing,
+its sha256 mismatches, provenance is stale, or a recordable scenario has no
+current clip and no exemption), `plan-only` (no clips produced in this
+invocation), `plan-failed`.
+
+Re-running an unchanged scenario must not churn: the plan is deterministic for a
+given suite+run id and the diff reports `unchanged` per clip, so unrelated
+re-recordings are visible in the summary instead of silently replacing assets.
+
 
 ## Confirmable confirmation stalls (ci#1172 / ci#1177 / ci#1178)
 
@@ -870,7 +968,7 @@ its own gate passes, and no deploy approval tickets are created any more.
 | Hop | Gate | Deploy |
 | --- | --- | --- |
 | PR preview | the PR's own suite gate (`deploy` label, preview variants) | automatic |
-| `dev` -> `main` (`[Dev promotion]`) | full suite: `test`, `e2e`, private full-profile (published report/TSV), `test-core-only`, `sandbox-test` | automatic after the PR merges to `main` (the `push: main` arm) |
+| `dev` -> `main` (`[Dev promotion]`) | full suite: `test` (Go shards + core-only image smoke test), `e2e`, private full-profile (published report/TSV), `sandbox-test` | automatic after the PR merges to `main` (the `push: main` arm) |
 | `main` -> `production` (`[Production deploy]`) | **human approval required** - the PR merge itself is the approval record | automatic after a human merges the PR |
 
 Rules that follow from that:
@@ -1008,6 +1106,61 @@ the implementation model) and re-apply the config, or revert the delta commit in
 `msgmate-io/open-chat-go-ci` and redeploy. The plan lane then falls back to the
 shared default model; no code change or migration is involved, so rollback is a
 single config apply.
+
+## Plan lane budget, fast lane and escalation (ci#1665)
+
+The plan lane is not a second implementation lane: it is a bounded
+read/analyse/summarise turn whose only deliverable is one plan comment on the
+ticket. `backend/planlane` holds that contract as plain, unit-tested data
+(`DefaultPlanBudget`, `PlanPromptGuidance`, `FastLaneSettings`, `Evaluate`,
+`MetricsFor`); the dispatcher, the coder runtime and reporting consume it
+instead of each re-deriving the rules.
+
+**Budget.** A planning interaction runs with a much smaller allowance than an
+implementation interaction:
+
+| knob | plan lane | implementation lane |
+| --- | --- | --- |
+| total execution allowance | `100` | per-chat default (`500`) |
+| failed-call allowance | `10` | per-chat default |
+| wall clock | `900s` | unbounded per turn |
+
+Plan mode already rejects mutating calls, so every rejected `coder_bash` is a
+*paid* no-op: the failed-call allowance is what stops a plan turn from looping
+on `This chat is in plan mode` 400s.
+
+**Prompt guidance.** `planlane.PlanPromptGuidance` is appended to the plan bot
+instructions and states the contract in four rules: explore read-only, batch the
+reads and stop early, post exactly one plan comment (what changes / which files /
+the verification command / risks) and stop, and say in one line when the ticket
+is small enough to implement directly.
+
+**Fast lane.** A ticket skips the plan lane when any of `direct_implement_labels`
+(`direct-implement`, `ready-for-implement`, `ready-for-agent`, `lane:implement`,
+`plan-skip`, matching `direct_implement_labels` of the code-factory settings and
+the CI planner) is present, or when the ticket carries a diff hint at or below
+`2` files / `40` lines. Those tickets are dispatched straight to the implementer,
+which removes one workspace setup and one tool-context load per ticket.
+
+**Escalation.** When a plan interaction has not posted a plan, the loop
+escalates the ticket to the implement lane (or flags it for a human) instead of
+planning again as soon as one of these holds: the failed-call allowance reached
+(`failed_tool_budget_exhausted`), the total execution allowance reached
+(`tool_budget_exhausted`), `escalate_after_calls` (`60`) reached without a plan,
+or the wall-clock budget spent. A posted plan always wins, so a long but
+productive planning turn is never penalised.
+
+**Metrics.** Each plan interaction records lane, model, tool calls, failed tool
+calls, duration, whether planning was skipped (and why) and whether it was
+escalated (and why) — `planlane.Metrics`. The acceptance signal for this ticket
+is the plan-lane `tool_calls` and `duration_seconds` medians dropping against
+the implementation lane while the PR quality gate stays green, not a lower
+absolute count of plan comments.
+
+**Deployment.** The numbers above are applied as a config delta in
+`msgmate-io/open-chat-go-ci` (`config-deltas/plan-bot-fast-model.yaml`) together
+with the plan-only model routing described in the previous section, so the budget
+and the model move together and roll back together.
 
 ## .AppImage packaging (ci#1621)
 

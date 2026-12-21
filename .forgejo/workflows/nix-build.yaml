@@ -30,15 +30,114 @@ jobs:
     name: Build flake (x86_64-linux)
     runs-on: ubuntu-latest
     steps:
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v27
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        # msgmate-io/open-chat-go-ci#1695: `cachix/install-nix-action@v27` cannot be
+        # fetched from github.com on this Forgejo instance, so the job died ~2s in
+        # before running a single step. Install Nix from the official installer
+        # instead (the self-hosted runners already ship a warm store, so this is
+        # normally a no-op) and write the same nix.conf the action used to write.
+        env:
+          # msgmate-io/open-chat-go-ci#1702: `secrets.GITHUB_TOKEN` on Forgejo is
+          # a *Forgejo* token, not a GitHub PAT. Writing it to
+          # `access-tokens = github.com=...` made nix authenticate to github.com
+          # with bad credentials, so fetching the nixpkgs flake input failed with
+          # HTTP 401 "Bad credentials". Only configure GitHub auth when a
+          # dedicated GitHub PAT is provided and actually looks like one
+          # (`ghp_`, `gho_`, `github_pat_`); otherwise leave github.com out of
+          # access-tokens entirely so the input is fetched anonymously.
+          GH_PAT: ${{ secrets.NIX_GITHUB_TOKEN || secrets.GH_PAT || secrets.GH_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/nix"
+          cat > "$HOME/.config/nix/nix.conf" <<'NIXCONF'
+          experimental-features = nix-command flakes
+          build-users-group =
+          NIXCONF
+          # ci#1702: append the GitHub access token only when a dedicated GitHub
+          # PAT exists and actually looks like one (ghp_ / gho_ / github_pat_).
+          # Otherwise leave github.com unauthenticated so github.com inputs
+          # (e.g. the nixpkgs tarball) are fetched anonymously.
+          case "${GH_PAT:-}" in
+            ghp_*|gho_*|github_pat_*)
+              echo "access-tokens = github.com=${GH_PAT}" >> "$HOME/.config/nix/nix.conf"
+              ;;
+            '')
+              echo "No GitHub PAT secret configured; fetching github.com inputs anonymously."
+              ;;
+            *)
+              echo "::warning::Ignoring the GitHub token secret: it is not a GitHub PAT (expected a ghp_, gho_ or github_pat_ prefix). Fetching github.com inputs anonymously."
+              ;;
+          esac
+          # This is a single-user install into a root container: there is no
+          # `nixbld` group, so an inherited build-users-group makes even the
+          # installer's own `nix-env` calls fail. Clear it for this step.
+          export NIX_CONFIG="build-users-group =
+          experimental-features = nix-command flakes"
+          if ! command -v nix >/dev/null 2>&1; then
+            for p in "$HOME/.nix-profile/bin" /nix/var/nix/profiles/default/bin; do
+              if [ -x "$p/nix" ]; then
+                export PATH="$p:$PATH"
+                echo "$p" >> "$GITHUB_PATH"
+              fi
+            done
+          fi
+          if ! command -v nix >/dev/null 2>&1; then
+            [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+            getent hosts nixos.org >/dev/null 2>&1 || getent hosts github.com >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve nixos.org or github.com) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
+            # The runner container has no sudo, so create /nix directly when we are
+            # already root, and only fall back to sudo on a non-root runner.
+            if [ "$(id -u)" -eq 0 ]; then
+              mkdir -p /nix
+              chown "$(id -u):$(id -g)" /nix
+            elif command -v sudo >/dev/null 2>&1; then
+              sudo mkdir -p /nix
+              sudo chown "$(id -u):$(id -g)" /nix
+            else
+              echo "BOOTSTRAP PRECHECK FAILED: not root and no sudo available, cannot create /nix"
+              exit 1
+            fi
+            curl -fsSL https://nixos.org/nix/install -o /tmp/nix-install.sh
+            # /nix now exists and is writable, so the installer never needs a
+            # privilege-escalation prefix for creating it.
+            NIX_BECOME= sh /tmp/nix-install.sh --no-daemon
+            for p in "$HOME/.nix-profile/bin" /nix/var/nix/profiles/default/bin; do
+              if [ -x "$p/nix" ]; then
+                echo "$p" >> "$GITHUB_PATH"
+                export PATH="$p:$PATH"
+              fi
+            done
+          fi
+          nix --version
+          # Propagate the single-user config to the later nix steps as well, so
+          # `nix flake check`/`nix build` do not re-read a build-users-group from
+          # the runner image environment.
+          {
+            echo "NIX_CONFIG<<NIXCFG"
+            echo "build-users-group ="
+            echo "experimental-features = nix-command flakes"
+            echo "NIXCFG"
+          } >> "$GITHUB_ENV"
 
       # Builds are not pushed to an external binary cache. The self-hosted
       # runners keep the Nix store warm between runs.
@@ -56,7 +155,17 @@ jobs:
         run: echo "::warning::open-chat core release assets are not published on git.msgmate.io yet (ci#1620); skipping nix build .#open-chat and the binary smoke test."
 
       - name: Check flake
-        run: nix flake check --print-build-logs
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.pin.outputs.published }}" = "true" ]; then
+            nix flake check --print-build-logs
+          else
+            # Evaluates every output and check without building: with the core
+            # release assets still unpublished (ci#1620) a full check would
+            # fail on the 404 of the pinned tarball, which proves nothing about
+            # this change.
+            nix flake check --no-build --print-build-logs
+          fi
 
       - name: Build default package
         if: steps.pin.outputs.published == 'true'

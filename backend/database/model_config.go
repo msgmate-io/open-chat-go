@@ -398,9 +398,20 @@ func seedModelConfigEntries(db *gorm.DB, entries []modelConfigFileEntry, source 
 	return nil
 }
 
+// ModelAllowlistEnv names an optional comma-separated allowlist of model ids.
+//
+// A deployment that sets it publishes only the listed global model configs:
+// every other global model is hidden from the public catalogue (and no longer
+// offered as a default), while admin users keep seeing the full catalogue so
+// they can still inspect and re-enable a model. The list is applied after the
+// seed, so the startup seed can no longer re-publish a model that the operator
+// excluded.
+const ModelAllowlistEnv = "OPEN_CHAT_MODEL_ALLOWLIST"
+
 // SeedModelConfigs loads default model definitions from the embedded JSON file
 // plus optional EXTRA_MODELS_JSON / embedded extras, and inserts any that are
-// not already present (matched by model_id).
+// not already present (matched by model_id). When ModelAllowlistEnv is set, the
+// catalogue is restricted to the allowlisted model ids afterwards.
 func SeedModelConfigs(db *gorm.DB) error {
 	defaultEntries, err := parseModelConfigFileEntries(defaultModelConfigsJSON, "default_model_configs.json")
 	if err != nil {
@@ -418,5 +429,51 @@ func SeedModelConfigs(db *gorm.DB) error {
 	if err != nil {
 		return err
 	}
-	return seedModelConfigEntries(db, extraEntries, extraSource)
+	if err := seedModelConfigEntries(db, extraEntries, extraSource); err != nil {
+		return err
+	}
+	return ApplyModelAllowlist(db)
+}
+
+// ParseModelAllowlist splits a comma (or whitespace) separated allowlist and
+// drops empty entries. An empty result means "no allowlist configured".
+func ParseModelAllowlist(raw string) []string {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '\n' || r == '\r' || r == '\t' || r == ' '
+	})
+	out := make([]string, 0, len(fields))
+	seen := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		modelID := strings.TrimSpace(field)
+		if modelID == "" {
+			continue
+		}
+		if _, exists := seen[modelID]; exists {
+			continue
+		}
+		seen[modelID] = struct{}{}
+		out = append(out, modelID)
+	}
+	return out
+}
+
+// ApplyModelAllowlist hides every global model config that is not in the
+// configured allowlist. It is a no-op when the allowlist is unset, so existing
+// deployments keep their full catalogue until they opt in.
+func ApplyModelAllowlist(db *gorm.DB) error {
+	allowlist := ParseModelAllowlist(runtimeConfigValue(ModelAllowlistEnv))
+	if len(allowlist) == 0 {
+		return nil
+	}
+	result := db.Model(&ModelConfig{}).
+		Where("owner_user_id IS NULL AND model_id NOT IN ?", allowlist).
+		Updates(map[string]interface{}{"is_public": false, "is_default": false})
+	if result.Error != nil {
+		return fmt.Errorf("failed applying %s: %w", ModelAllowlistEnv, result.Error)
+	}
+	if result.RowsAffected > 0 {
+		logging.Infof("%s hides %d model config(s); %d allowlisted model id(s) stay published",
+			ModelAllowlistEnv, result.RowsAffected, len(allowlist))
+	}
+	return nil
 }

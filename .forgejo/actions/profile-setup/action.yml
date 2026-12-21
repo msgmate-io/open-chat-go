@@ -22,6 +22,20 @@ inputs:
 runs:
   using: composite
   steps:
+    # The PR CI jobs run as root inside node:20-bookworm, which does not ship
+    # sudo. Some private CI steps still call `sudo apt-get ...` (and the ffmpeg
+    # install in the E2E jobs), which then fails with exit 127. Install a shim
+    # that executes the command directly; it is a no-op when sudo is present.
+    - name: Ensure sudo is available
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v sudo >/dev/null 2>&1; then
+          printf '%s\n' '#!/bin/sh' 'exec "$@"' > /usr/local/bin/sudo
+          chmod 0755 /usr/local/bin/sudo
+          echo "installed the root sudo shim at /usr/local/bin/sudo"
+        fi
+
     - name: Materialize profile setup
       shell: bash
       env:

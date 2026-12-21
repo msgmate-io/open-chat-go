@@ -104,6 +104,23 @@ jobs:
       # The host-surface guard (ci#423) reads the integration-interface
       # submodule (`clients/go_integration_interface`), so check it out here;
       # the other steps in this job are submodule-free.
+      # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
+      # identifiable from the check log in one look instead of 24 identical 'Failing after 0s'.
+      - name: DNS preflight (ci#1686)
+        run: |
+          set -u
+          dns_probe() {
+            if command -v timeout >/dev/null 2>&1; then timeout 5 getent hosts "$1" 2>&1 | head -1; else getent hosts "$1" 2>&1 | head -1; fi
+          }
+          echo "[dns-preflight] cat /etc/resolv.conf:"
+          cat /etc/resolv.conf 2>/dev/null || echo "[dns-preflight] /etc/resolv.conf missing or empty"
+          for h in deb.debian.org git.msgmate.io; do
+            echo "[dns-preflight] getent hosts ${h}: $(dns_probe "${h}" || true)"
+          done
+          if [ ! -s /etc/resolv.conf ] || ! { dns_probe deb.debian.org >/dev/null 2>&1 || dns_probe git.msgmate.io >/dev/null 2>&1; }; then
+            echo "::warning::DNS preflight: runner container cannot resolve deb.debian.org or git.msgmate.io - runner DNS outage, see msgmate-io/open-chat-go-ci#1686"
+          fi
+          echo "[dns-preflight] done"
       - uses: actions/checkout@v4
         with:
           submodules: true
@@ -121,11 +138,14 @@ jobs:
 
       - name: shellcheck
         run: |
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           if ! command -v shellcheck >/dev/null 2>&1; then
             # The job container runs as root and has no `sudo`; using it here
             # failed with "sudo: command not found" before the check ever ran.
-            apt-get update -qq
-            apt-get install -y -qq shellcheck
+            apt-get update -qq && apt-get install -y -qq shellcheck \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           shellcheck development/scripts/integration_module_ci.sh
           shellcheck development/scripts/integration_workspace_path.sh
@@ -136,11 +156,14 @@ jobs:
 
       - name: workflow yaml parses
         run: |
+          # msgmate-io/open-chat-go-ci#1686: fail fast and loud when the runner container has no DNS.
+          [ -s /etc/resolv.conf ] || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (/etc/resolv.conf missing or empty) - see msgmate-io/open-chat-go-ci#1686"; exit 1; }
+          getent hosts deb.debian.org >/dev/null 2>&1 || getent hosts git.msgmate.io >/dev/null 2>&1 || { echo "::error::BOOTSTRAP PRECHECK FAILED: DNS resolution broken in runner container (cannot resolve deb.debian.org or git.msgmate.io) - see msgmate-io/open-chat-go-ci#1686"; sed -n 1,5p /etc/resolv.conf 2>/dev/null || true; exit 1; }
           # The node:20-bookworm runner has python3 but not PyYAML; install it
           # (the job runs as root) instead of failing before the check.
           if ! python3 -c 'import yaml' >/dev/null 2>&1; then
-            apt-get update -qq
-            apt-get install -y -qq python3-yaml
+            apt-get update -qq && apt-get install -y -qq python3-yaml \
+              || echo "BOOTSTRAP WARNING: apt bootstrap skipped (network/DNS unavailable) - continuing with preinstalled tooling: ${missing[*]:-}"
           fi
           python3 - <<'PY'
           import pathlib

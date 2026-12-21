@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ChatStateDot } from "./ChatItem";
+import { ChatItemCompact, ChatStateDot } from "./ChatItem";
 import {
   CHAT_LIST_FETCH_BATCH_SIZE,
   CHAT_LIST_INITIAL_BATCHES,
@@ -19,6 +19,18 @@ import {
   paintedRowBudget,
   applyPinnedToChatListValue,
 } from "./chat-list-helpers";
+
+describe("chat list row identity", () => {
+  it("exposes the stable chat uuid for exact sidebar navigation", () => {
+    const html = renderToStaticMarkup(
+      <ChatItemCompact
+        chat={{ uuid: "chat-123", settings: { title: "A duplicated title" } }}
+        navigateTo={() => {}}
+      />,
+    );
+    expect(html).toContain('data-chat-uuid="chat-123"');
+  });
+});
 
 describe("chat list fetch-pagination (ci#579)", () => {
   it("uses a bounded first page", () => {
