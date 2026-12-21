@@ -1,6 +1,7 @@
 package msgmate
 
 import (
+	tooldefs "backend/api/msgmate/tools"
 	"backend/logging"
 	"backend/providerregistry"
 	"backend/suspend"
@@ -299,6 +300,30 @@ func printToolDefinition(tool Tool) {
 }
 
 func buildConfirmationSuggestion(toolName string, toolInput interface{}, continueAfterExecute bool) string {
+	return buildConfirmationSuggestionWithContract(
+		toolName,
+		toolInput,
+		tooldefs.NewConfirmationContract(true, false, "", continueAfterExecute),
+		"",
+	)
+}
+
+// buildConfirmationSuggestionWithContract builds the stored tool result of a
+// call that paused for user confirmation (ci#1116, ci#1688).
+//
+// It carries both halves of the pause in one payload:
+//
+//   - the legacy confirm-action keys (type/tool_name/tool_input/status/...), so
+//     existing clients and the confirm/reject API keep working unchanged;
+//   - the unified confirmation contract under `confirmation_contract`, so a
+//     consumer can render *why* the call is paused and whether the approval
+//     request belongs in its own message;
+//   - the model-facing pause result under `pause_result`, which is the same
+//     text the model is handed for the interrupted call. Keeping it on the row
+//     means the replay path (confirmationResultForModel) can return exactly what
+//     the model already saw instead of re-deriving it, so the replayed prompt
+//     prefix stays byte-identical and the provider prompt cache still hits.
+func buildConfirmationSuggestionWithContract(toolName string, toolInput interface{}, contract tooldefs.ConfirmationContract, pauseModelResult string) string {
 	payload := map[string]interface{}{
 		"type":                  "confirm-action",
 		"requires_confirmation": true,
@@ -307,12 +332,21 @@ func buildConfirmationSuggestion(toolName string, toolInput interface{}, continu
 		"tool_input":            toolInput,
 		"status":                "pending_confirmation",
 	}
-	if continueAfterExecute {
+	if contract.ContinueAfterExecute {
 		payload["continue_after_execute"] = true
+	}
+	if encoded, err := json.Marshal(contract); err == nil {
+		var contractPayload map[string]interface{}
+		if err := json.Unmarshal(encoded, &contractPayload); err == nil && len(contractPayload) > 0 {
+			payload["confirmation_contract"] = contractPayload
+		}
+	}
+	if trimmed := strings.TrimSpace(pauseModelResult); trimmed != "" {
+		payload["pause_result"] = trimmed
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
-		if continueAfterExecute {
+		if contract.ContinueAfterExecute {
 			return "{\"type\":\"confirm-action\",\"requires_confirmation\":true,\"status\":\"pending_confirmation\",\"continue_after_execute\":true}"
 		}
 		return "{\"type\":\"confirm-action\",\"requires_confirmation\":true,\"status\":\"pending_confirmation\"}"
@@ -360,10 +394,65 @@ func buildConfirmationPauseModelResult(toolName, blockMessage string) string {
 // The substitution is deterministic, so the replayed prompt prefix stays
 // byte-identical between turns and the provider prompt cache still hits.
 func confirmationResultForModel(toolName, stored string) string {
-	if isConfirmActionPayload(stored) {
-		return buildConfirmationPauseModelResult(toolName, "")
+	if !isConfirmActionPayload(stored) {
+		return stored
 	}
-	return stored
+	// ci#1688: the pause result is folded into the payload, so the replay hands
+	// the model the exact text it saw when the call paused. That is what keeps
+	// the replayed prefix byte-identical when the tool supplied its own block
+	// message (the pre-contract path re-derived the generic guidance instead).
+	if pause, ok := confirmationPauseResultFromPayload(stored); ok {
+		return pause
+	}
+	return buildConfirmationPauseModelResult(toolName, "")
+}
+
+// confirmationPauseResultFromPayload reads the model-facing pause result stored
+// inside a confirm-action payload (ci#1688). It returns false for any other
+// payload shape, so a payload written before the contract existed still falls
+// back to the derived guidance.
+func confirmationPauseResultFromPayload(raw string) (string, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return "", false
+	}
+	var payload map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return "", false
+	}
+	if typeValue, _ := payload["type"].(string); typeValue != "confirm-action" {
+		return "", false
+	}
+	pause, _ := payload["pause_result"].(string)
+	pause = strings.TrimSpace(pause)
+	if pause == "" {
+		return "", false
+	}
+	return pause, true
+}
+
+// confirmationContractFromPayload reads the unified contract a paused call
+// folded into its confirm-action payload (ci#1688). A payload written before the
+// contract existed yields the zero contract, which parses as not_required.
+func confirmationContractFromPayload(raw string) tooldefs.ConfirmationContract {
+	if strings.TrimSpace(raw) == "" {
+		return tooldefs.ConfirmationContract{Outcome: tooldefs.ConfirmationNotRequired}
+	}
+	var payload map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return tooldefs.ConfirmationContract{Outcome: tooldefs.ConfirmationNotRequired}
+	}
+	if typeValue, _ := payload["type"].(string); typeValue != "confirm-action" {
+		return tooldefs.ConfirmationContract{Outcome: tooldefs.ConfirmationNotRequired}
+	}
+	contractValue, ok := payload["confirmation_contract"]
+	if !ok {
+		return tooldefs.ConfirmationContract{Outcome: tooldefs.ConfirmationNotRequired}
+	}
+	encoded, err := json.Marshal(contractValue)
+	if err != nil {
+		return tooldefs.ConfirmationContract{Outcome: tooldefs.ConfirmationNotRequired}
+	}
+	return tooldefs.ParseConfirmationContract(string(encoded))
 }
 
 func buildToolErrorPlaceholder(toolName string, runErr error) string {
@@ -2284,18 +2373,23 @@ func processParsedToolCall(
 	// the sandbox (node capacity), which is reported to the model with its own
 	// guidance and starts the process-wide provisioning cooldown.
 	toolSandboxCapacity := false
-	requiresConfirmation, resolvedResult := tool.ResolveConfirmation(toolInput)
+	// ci#1688: resolve the confirmation state through the shared contract so
+	// core tools and integration-provided tools are handled uniformly.
+	confirmation, resolvedResult := ResolveToolConfirmation(tool, toolInput)
+	requiresConfirmation := confirmation.BlocksExecution()
 	switch {
 	case requiresConfirmation:
-		continueAfterExecute := tool.GetStopOnFirstConfirmableToolCall()
-		toolResult = buildConfirmationSuggestion(tool.GetToolName(), toolInput, continueAfterExecute)
-		status = ToolCallStatusPendingConfirmation
-
 		// ci#1116: the model-facing result is the shared pending-confirmation
 		// guidance (or the tool's own block message), not the bare
 		// confirm-action payload, so the agent knows a human is in the loop
 		// instead of re-issuing the call.
-		result.result = buildConfirmationPauseModelResult(tool.GetToolName(), tool.GetConfirmationBlockMessage())
+		pauseModelResult := buildConfirmationPauseModelResult(tool.GetToolName(), tool.GetConfirmationBlockMessage())
+		// ci#1688: the stored row carries the unified contract and the pause
+		// result alongside the legacy confirm-action keys, so the pause is one
+		// payload for every consumer instead of three parallel representations.
+		toolResult = buildConfirmationSuggestionWithContract(tool.GetToolName(), toolInput, confirmation, pauseModelResult)
+		status = ToolCallStatusPendingConfirmation
+		result.result = pauseModelResult
 		if tool.GetStopOnFirstConfirmableToolCall() {
 			result.stopAfterTool = true
 		}
