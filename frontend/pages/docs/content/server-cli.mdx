@@ -22,6 +22,7 @@ export const toc = [
   { href: "#open-chat-run", label: "open-chat run" },
   { href: "#open-chat-client", label: "open-chat client" },
   { href: "#open-chat-code", label: "open-chat code" },
+  { href: "#open-chat-community-ssh-relay", label: "open-chat community-ssh relay" },
   { href: "#open-chat-tui", label: "open-chat tui" },
   { href: "#linking-text-files-into-the-config", label: "Linking text files" },
   { href: "#complete-deployment-document", label: "Complete deployment document" },
@@ -262,6 +263,23 @@ coder integration that binds the folder as a workspace, creates a chat and
 attaches the TUI. The section is therefore feature-detected by the compiled
 profile — see the [public modules](/docs#public-modules) profile note and the
 integration's own documentation for flags and workspace behaviour.
+
+## `open-chat community-ssh relay`
+
+Exposes one local folder to an agent through the reverse SSH relay of the
+`community_ssh` integration, without opening an inbound port:
+
+```bash
+open-chat community-ssh relay --folder /path/to/project \
+  --host https://your-open-chat --api-token "$OPEN_CHAT_API_KEY"
+```
+
+`--host` reads `OPEN_CHAT_HOST` and `--api-token` reads `OPEN_CHAT_API_KEY`
+(falling back to `OPEN_CHAT_API_TOKEN` / `OPENCHAT_ACCESS_TOKEN`). The command
+registers a temporary key and server, opens the relay websocket, and serves an
+SSH server rooted at the folder; it removes the key, server and endpoint on exit.
+See the [public modules](/docs#public-modules) note and the integration's own
+overview at `/integrations/community_ssh`.
 
 A second `open-chat code` in another shell is supported. When the configured
 host/port already answers `GET /api/version`, the CLI reuses that server
