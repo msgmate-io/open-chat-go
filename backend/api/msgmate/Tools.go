@@ -4,6 +4,7 @@ import (
 	tooldefs "backend/api/msgmate/tools"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -257,16 +258,20 @@ type BaseTool struct {
 	Repeatable                     bool
 	StopOnFirstConfirmableToolCall bool
 	ConfirmationBlockMessage       string
-	ToolName                       string
-	ToolFunctionName               string
-	ToolType                       string
-	ToolDescription                string
-	ToolInput                      interface{}
-	ToolInputSchema                map[string]interface{}
-	ToolInitSchema                 map[string]interface{}
-	ToolInit                       interface{}
-	RequiredParams                 []string
-	Parameters                     map[string]interface{}
+	// ConfirmationPolicy is the optional static half of the confirmation
+	// contract (ci#1688). Nil keeps the uniform default: a derived reason and no
+	// separate confirmation message.
+	ConfirmationPolicy *tooldefs.ConfirmationPolicy
+	ToolName           string
+	ToolFunctionName   string
+	ToolType           string
+	ToolDescription    string
+	ToolInput          interface{}
+	ToolInputSchema    map[string]interface{}
+	ToolInitSchema     map[string]interface{}
+	ToolInit           interface{}
+	RequiredParams     []string
+	Parameters         map[string]interface{}
 }
 
 func (t *BaseTool) ConstructTool() interface{} {
@@ -318,6 +323,14 @@ func (t *BaseTool) GetStopOnFirstConfirmableToolCall() bool {
 
 func (t *BaseTool) GetConfirmationBlockMessage() string {
 	return t.ConfirmationBlockMessage
+}
+
+// GetConfirmationPolicy returns the tool's declared confirmation policy
+// (ci#1688) or nil. Every tool embedding BaseTool therefore satisfies
+// ConfirmationPolicyProvider, and a tool that never sets the field keeps the
+// uniform default.
+func (t *BaseTool) GetConfirmationPolicy() *tooldefs.ConfirmationPolicy {
+	return t.ConfirmationPolicy
 }
 
 func (t *BaseTool) GetAdminOnly() bool {
@@ -432,15 +445,66 @@ func (t *BaseTool) SetInitData(data interface{}) {
 // ci#1688: ResolveToolConfirmation evaluates a tool call's confirmation state
 // through the shared ConfirmationContract, so core-owned tools and
 // integration-provided tools (toolinterface.Definition) are treated uniformly by
-// the chat loop: one outcome per call, no separate confirmation message, and no
-// interruption surfaced to the agent transcript.
+// the chat loop: one outcome per call, a populated reason, and no interruption
+// surfaced to the agent transcript.
 func ResolveToolConfirmation(tool Tool, toolInput interface{}) (tooldefs.ConfirmationContract, string) {
 	requiresConfirmation, resolvedResult := tool.ResolveConfirmation(toolInput)
+	policy := toolConfirmationPolicy(tool)
 	contract := tooldefs.NewConfirmationContract(
 		requiresConfirmation,
 		resolvedResult != "",
-		"",
+		confirmationReason(tool, requiresConfirmation, resolvedResult != "", policy),
 		tool.GetStopOnFirstConfirmableToolCall(),
 	)
-	return contract, resolvedResult
+	// The separate-message opt-in is a presentation policy: the uniform default
+	// (false) folds the approval request into the confirm-action payload only.
+	// Only a tool that declares a policy can ask for its own message.
+	return contract.WithSeparateMessage(policy.SeparateMessage), resolvedResult
+}
+
+// ConfirmationPolicyProvider is the optional extension of Tool through which a
+// tool declares the static half of its confirmation contract (ci#1688). It is
+// deliberately separate from Tool so no existing tool implementation - including
+// test stubs - has to grow a method to keep compiling.
+type ConfirmationPolicyProvider interface {
+	GetConfirmationPolicy() *tooldefs.ConfirmationPolicy
+}
+
+// toolConfirmationPolicy returns the tool's declared policy, or a zero policy
+// when it declares none.
+func toolConfirmationPolicy(tool Tool) tooldefs.ConfirmationPolicy {
+	if provider, ok := tool.(ConfirmationPolicyProvider); ok {
+		if policy := provider.GetConfirmationPolicy(); policy != nil {
+			return *policy
+		}
+	}
+	return tooldefs.ConfirmationPolicy{}
+}
+
+// confirmationReason builds the human-readable "why is this being asked"
+// justification carried by the contract. A tool-declared reason wins over its
+// confirmation block message (which is model-facing wording, not a user-facing
+// justification), which wins over the derived sentence.
+func confirmationReason(tool Tool, requiresConfirmation bool, autoApproved bool, policy tooldefs.ConfirmationPolicy) string {
+	name := strings.TrimSpace(tool.GetToolName())
+	if name == "" {
+		name = "this tool"
+	}
+	switch {
+	case requiresConfirmation:
+		if reason := strings.TrimSpace(policy.Reason); reason != "" {
+			return reason
+		}
+		if block := strings.TrimSpace(tool.GetConfirmationBlockMessage()); block != "" {
+			return block
+		}
+		return fmt.Sprintf("`%s` changes state, so it needs your approval before it runs.", name)
+	case autoApproved:
+		if reason := strings.TrimSpace(policy.Reason); reason != "" {
+			return reason
+		}
+		return fmt.Sprintf("`%s` was approved without asking: its confirmation resolver answered the call in this interaction.", name)
+	default:
+		return strings.TrimSpace(policy.Reason)
+	}
 }

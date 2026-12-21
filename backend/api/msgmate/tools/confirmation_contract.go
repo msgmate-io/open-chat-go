@@ -1,8 +1,7 @@
 package tools
 
 import (
-	"encoding/json"
-	"strings"
+	toolinterface "github.com/msgmate-io/go-tool-interface/toolinterface"
 )
 
 // ci#1688: unified tool-calling confirmation contract.
@@ -16,76 +15,40 @@ import (
 //     payload instead of emitting a second, user-visible confirmation message;
 //   - the interruption is never written to the agent transcript, so the agent
 //     does not observe a paused tool call as conversation content.
-type ConfirmationOutcome string
+//
+// The value type lives in the integration interface module rather than here, so
+// an integration can build and read the same contract without importing the
+// core; these aliases keep the core spelling (`tooldefs.ConfirmationContract`)
+// and make the two literally the same type instead of two lookalike structs.
+type ConfirmationOutcome = toolinterface.ConfirmationOutcome
 
 const (
 	// ConfirmationNotRequired means the call can execute immediately.
-	ConfirmationNotRequired ConfirmationOutcome = "not_required"
+	ConfirmationNotRequired = toolinterface.ConfirmationNotRequired
 	// ConfirmationAutoApproved means the call is confirmable in principle but the
 	// active interaction (autonomous run, trusted session) already approved it,
 	// so it executes without pausing.
-	ConfirmationAutoApproved ConfirmationOutcome = "auto_approved"
+	ConfirmationAutoApproved = toolinterface.ConfirmationAutoApproved
 	// ConfirmationRequired means the call pauses until the user approves.
-	ConfirmationRequired ConfirmationOutcome = "required"
+	ConfirmationRequired = toolinterface.ConfirmationRequired
 )
 
 // ConfirmationContract is the single source of truth for a tool call's
 // confirmation state.
-type ConfirmationContract struct {
-	Outcome              ConfirmationOutcome `json:"outcome"`
-	Reason               string              `json:"reason,omitempty"`
-	ContinueAfterExecute bool                `json:"continue_after_execute,omitempty"`
-}
+type ConfirmationContract = toolinterface.ConfirmationContract
+
+// ConfirmationPolicy is the optional, static half of the contract an
+// integration (or a core tool) can declare. A nil policy keeps the uniform
+// default: a derived reason and no separate confirmation message.
+type ConfirmationPolicy = toolinterface.ConfirmationPolicy
 
 // NewConfirmationContract normalises a resolver result into the contract.
 func NewConfirmationContract(required bool, autoApproved bool, reason string, continueAfterExecute bool) ConfirmationContract {
-	c := ConfirmationContract{
-		Outcome:              ConfirmationNotRequired,
-		Reason:               strings.TrimSpace(reason),
-		ContinueAfterExecute: continueAfterExecute,
-	}
-	switch {
-	case required:
-		c.Outcome = ConfirmationRequired
-	case autoApproved:
-		c.Outcome = ConfirmationAutoApproved
-	}
-	return c
-}
-
-// BlocksExecution reports whether the call must pause for user approval.
-func (c ConfirmationContract) BlocksExecution() bool {
-	return c.Outcome == ConfirmationRequired
-}
-
-// EmitsSeparateMessage reports whether the core chat loop must send an extra
-// confirmation message. It is always false: the approval request travels with
-// the confirmable action payload only (ci#1688).
-func (c ConfirmationContract) EmitsSeparateMessage() bool { return false }
-
-// Encode renders the contract for embedding in a tool result payload.
-func (c ConfirmationContract) Encode() (string, error) {
-	b, err := json.Marshal(c)
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
+	return toolinterface.NewConfirmationContract(required, autoApproved, reason, continueAfterExecute)
 }
 
 // ParseConfirmationContract is the inverse of Encode. Empty or malformed
 // payloads degrade to ConfirmationNotRequired.
 func ParseConfirmationContract(raw string) ConfirmationContract {
-	c := ConfirmationContract{Outcome: ConfirmationNotRequired}
-	if strings.TrimSpace(raw) == "" {
-		return c
-	}
-	if err := json.Unmarshal([]byte(raw), &c); err != nil {
-		return ConfirmationContract{Outcome: ConfirmationNotRequired}
-	}
-	switch c.Outcome {
-	case ConfirmationRequired, ConfirmationAutoApproved, ConfirmationNotRequired:
-	default:
-		c.Outcome = ConfirmationNotRequired
-	}
-	return c
+	return toolinterface.ParseConfirmationContract(raw)
 }
