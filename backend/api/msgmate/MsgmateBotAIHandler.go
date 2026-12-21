@@ -1071,16 +1071,25 @@ func (aih *AIHandlerImpl) buildOpenAIMessages(paginatedMessages *client.Paginate
 						// again and queued yet another continuation).
 						resultText = confirmationResultForModel(toolCallName, resultText)
 
-						// ci#630: cap a stored result on the way back into the
-						// context. Rows written before the persistence cap existed
-						// (or by an older backend) can still carry megabytes, and
-						// every follow-up turn used to replay them verbatim.
-						resultText = truncatePersistedToolResult(resultText)
+						// Replay an inline-image tool result as multimodal
+						// content parts (short summary + image_url) so the
+						// model sees the image instead of a truncated data URL.
+						var modelContent interface{}
+						if _, hasImage := ExtractToolResultImage(resultText); hasImage {
+							modelContent, _ = InlineImageToolResultContent(resultText, ResolveToolResultImageMaxBytes(nil))
+						} else {
+							// ci#630: cap a stored result on the way back into the
+							// context. Rows written before the persistence cap existed
+							// (or by an older backend) can still carry megabytes, and
+							// every follow-up turn used to replay them verbatim.
+							resultText = truncatePersistedToolResult(resultText)
+							modelContent = resultText
+						}
 
 						openAiMessages = append(openAiMessages, map[string]interface{}{
 							"role":         "tool",
 							"tool_call_id": toolCallID,
-							"content":      resultText,
+							"content":      modelContent,
 						})
 					}
 				}

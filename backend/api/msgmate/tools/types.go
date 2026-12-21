@@ -1,13 +1,18 @@
 package tools
 
 type ToolDefinition struct {
-	Name                           string
-	FunctionName                   string
-	Description                    string
-	AdminOnly                      bool
-	RequiresInit                   bool
-	InitSchema                     map[string]interface{}
-	RequiresConfirmation           bool
+	Name                 string
+	FunctionName         string
+	Description          string
+	AdminOnly            bool
+	RequiresInit         bool
+	InitSchema           map[string]interface{}
+	RequiresConfirmation bool
+	// Repeatable marks a tool that must execute every time it is called, even
+	// with identical arguments within one turn (observation/input tools such as
+	// computer_use_screenshot and computer_use_key). Repeatable tools bypass the
+	// per-turn duplicate-call cache.
+	Repeatable                     bool
 	StopOnFirstConfirmableToolCall bool
 	ConfirmationBlockMessage       string
 	InputType                      interface{}

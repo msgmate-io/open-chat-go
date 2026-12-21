@@ -86,6 +86,7 @@ func toolDefinitionFromIntegration(def toolinterface.Definition) tooldefs.ToolDe
 		RequiresInit:                   def.RequiresInit,
 		InitSchema:                     def.InitSchema,
 		RequiresConfirmation:           def.RequiresConfirmation,
+		Repeatable:                     def.Repeatable,
 		StopOnFirstConfirmableToolCall: def.StopOnFirstConfirmableToolCall,
 		ConfirmationBlockMessage:       def.ConfirmationBlockMessage,
 		InputType:                      def.InputType,
