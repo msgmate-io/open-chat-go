@@ -29,6 +29,22 @@ export interface StatusIndicatorInput {
 
 export const BOOTING_STATUS_LABEL = "Msgmate Booting";
 export const QUEUED_STATUS_LABEL = "Msgmate Agent Queued";
+export const INTERACTION_START_PENDING_HINT = "Setting up the workspace...";
+
+// isInteractionStartPendingMessage recognises a user message the server holds
+// pending until the configured interaction_start startup tools have run (the
+// message is released only after the startup rows, so it must not be rendered
+// as an already-delivered transcript row).
+export function isInteractionStartPendingMessage(message: {
+  meta_data?: any;
+} | null | undefined): boolean {
+  const value = message?.meta_data?.interaction_start_pending;
+  return value === true || value === "pending";
+}
+
+export function interactionStartPendingHintLabel(isPending: boolean): string | null {
+  return isPending ? INTERACTION_START_PENDING_HINT : null;
+}
 
 // resolveStatusIndicator returns the placeholder to show, or null once the turn
 // has anything to render (text, thoughts or a tool call) or has finished.

@@ -1763,6 +1763,12 @@ func createBotInteraction(
 		return BotInteractionResponse{}, &interactionConfigError{message: "failed to process config"}
 	}
 
+	// ci#1760 ordering: when the config declares an interaction_start pipeline,
+	// the first human message is held hidden until the startup rows exist so the
+	// startup tool calls/results are the first messages of the interaction. The
+	// confirmation gate defers the whole reply and keeps its existing flow.
+	deferForInteractionStart := !requireConfirmation && chats.ShouldDeferMessageForInteractionStart(DB, 0, effectiveConfig, actingUser.IsAutomated, true)
+
 	// ci#650: a native coder interaction additionally carries a per-bot and a
 	// per-repo tag (mirroring the opencode integration's single tag), so coder
 	// chats can be grouped per bot/repo and filtered by `tags=repo:<owner/name>`.
@@ -1820,28 +1826,41 @@ func createBotInteraction(
 			}
 			message.MetaData = database.JSONRaw(metaBytes)
 		}
+		if deferForInteractionStart {
+			if markErr := chats.MarkMessageInteractionStartPending(&message); markErr != nil {
+				return markErr
+			}
+		}
 		if err := tx.Create(&message).Error; err != nil {
 			return err
 		}
-		latestMessageID := message.ID
-		if requireConfirmation {
-			confirmation, confirmErr := chats.BuildInteractionConfirmationMessage(
-				tx,
-				chat,
-				runtime.BotUserId,
-				actingUser.ID,
-				runtime.UUID,
-				message,
-				"Start coding interaction?",
-				"The bot interaction was created and is waiting for your confirmation. Approve to start it, or reject to cancel.",
-			)
-			if confirmErr != nil {
-				return confirmErr
+		if deferForInteractionStart {
+			// Hold the user message hidden until interaction_start completes; the
+			// worker promotes it with a timestamp after the startup rows.
+			if err := tx.Delete(&message).Error; err != nil {
+				return err
 			}
-			latestMessageID = confirmation.ID
-		}
-		if err := tx.Model(&chat).Update("latest_message_id", latestMessageID).Error; err != nil {
-			return err
+		} else {
+			latestMessageID := message.ID
+			if requireConfirmation {
+				confirmation, confirmErr := chats.BuildInteractionConfirmationMessage(
+					tx,
+					chat,
+					runtime.BotUserId,
+					actingUser.ID,
+					runtime.UUID,
+					message,
+					"Start coding interaction?",
+					"The bot interaction was created and is waiting for your confirmation. Approve to start it, or reject to cancel.",
+				)
+				if confirmErr != nil {
+					return confirmErr
+				}
+				latestMessageID = confirmation.ID
+			}
+			if err := tx.Model(&chat).Update("latest_message_id", latestMessageID).Error; err != nil {
+				return err
+			}
 		}
 
 		if req.AutoShare {
@@ -1858,11 +1877,18 @@ func createBotInteraction(
 	}
 
 	if !requireConfirmation {
-		if _, enqueueErr := workqueue.EnqueueBotReply(queueClient, queueInspector, workqueue.BotReplyPayload{
+		payload := workqueue.BotReplyPayload{
 			ChatUUID:    chat.UUID,
 			MessageUUID: message.UUID,
 			BotUserID:   runtime.BotUserId,
-		}); enqueueErr != nil {
+		}
+		var enqueueErr error
+		if deferForInteractionStart {
+			_, enqueueErr = workqueue.EnqueueBotReplyForPendingStartup(queueClient, queueInspector, payload)
+		} else {
+			_, enqueueErr = workqueue.EnqueueBotReply(queueClient, queueInspector, payload)
+		}
+		if enqueueErr != nil {
 			return BotInteractionResponse{}, fmt.Errorf("failed to enqueue bot reply: %w", enqueueErr)
 		}
 	}
