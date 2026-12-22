@@ -199,6 +199,20 @@ func (h *ChatsHandler) MessageSend(w http.ResponseWriter, r *http.Request) {
 		receiver = chat.User1
 	}
 
+	// ci#1760 ordering: when the chat declares an interaction_start pipeline
+	// that has not completed yet, the human message is persisted as a hidden
+	// pending row and released only after the startup rows, so the startup tool
+	// calls/results are the first messages of the chat by construction. A chat
+	// without interaction_start (or after its startup completed) is unchanged.
+	sharedConfigMap := map[string]interface{}{}
+	if chat.SharedConfig != nil && len(chat.SharedConfig.ConfigData) > 0 {
+		_ = json.Unmarshal(chat.SharedConfig.ConfigData, &sharedConfigMap)
+	}
+	deferForInteractionStart := ShouldDeferMessageForInteractionStart(DB, chat.ID, sharedConfigMap, user.IsAutomated, receiver.IsAutomated)
+	if deferForInteractionStart && data.MetaData != nil && chatstate.IsContextExcludedMetadata(data.MetaData) {
+		deferForInteractionStart = false
+	}
+
 	messageDataType := "text"
 	if data.DataType != nil && supportedSendMessageDataTypes[strings.TrimSpace(strings.ToLower(*data.DataType))] {
 		messageDataType = strings.TrimSpace(*data.DataType)
@@ -291,12 +305,27 @@ func (h *ChatsHandler) MessageSend(w http.ResponseWriter, r *http.Request) {
 			message.MetaData = database.JSONRaw(encoded)
 		}
 	}
+	if deferForInteractionStart {
+		if markErr := MarkMessageInteractionStartPending(&message); markErr != nil {
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+	}
 
 	// Wrap message creation and chat update in a transaction
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		// Create the message
 		if err := tx.Create(&message).Error; err != nil {
 			return err
+		}
+		if deferForInteractionStart {
+			// Hold the message hidden (soft-deleted) until interaction_start has
+			// completed; the worker promotes it with a timestamp after the
+			// startup rows. The chat preview / latest_message stays unchanged.
+			if err := tx.Delete(&message).Error; err != nil {
+				return err
+			}
+			return nil
 		}
 
 		// Update only the latest_message_id field
@@ -356,11 +385,28 @@ func (h *ChatsHandler) MessageSend(w http.ResponseWriter, r *http.Request) {
 		// server never writes the marker the transcript reads.
 		decision := workqueue.DecideBotReplyEnqueue(deliveryMode, workqueue.BotReplyIsActive(queueInspector, chatUuid))
 
-		if _, enqueueErr := workqueue.EnqueueBotReplyWithDelivery(queueClient, queueInspector, workqueue.BotReplyPayload{
+		payload := workqueue.BotReplyPayload{
 			ChatUUID:    chatUuid,
 			MessageUUID: message.UUID,
 			BotUserID:   receiver.ID,
-		}, deliveryMode); enqueueErr != nil {
+		}
+		if deferForInteractionStart {
+			// A startup-gated message uses a per-message task ID and does not
+			// sweep sibling tasks, so a second message sent before the worker
+			// picks up the first cannot orphan the first pending message. An
+			// explicit interrupt still cancels live work first.
+			if deliveryMode == workqueue.BotReplyDeliveryInterrupt {
+				workqueue.CancelBotReplyTask(queueInspector, chatUuid)
+			}
+			if _, enqueueErr := workqueue.EnqueueBotReplyForPendingStartup(queueClient, queueInspector, payload); enqueueErr != nil {
+				http.Error(w, "Failed to schedule bot response", http.StatusInternalServerError)
+				return
+			}
+			// Pending messages are hidden and promoted after startup, so the
+			// visible queued-marker drain/stamp below is not applicable.
+			ClearQueuedMarkersForChat(DB, chat.ID, chatUuid)
+			decision = workqueue.BotReplyDecisionReplace
+		} else if _, enqueueErr := workqueue.EnqueueBotReplyWithDelivery(queueClient, queueInspector, payload, deliveryMode); enqueueErr != nil {
 			http.Error(w, "Failed to schedule bot response", http.StatusInternalServerError)
 			return
 		}
@@ -406,7 +452,8 @@ func (h *ChatsHandler) MessageSend(w http.ResponseWriter, r *http.Request) {
 		// startup tool call/result) is audit-only. It is a persisted bot message,
 		// but it is not a finished turn, so it must not drive auto-continue, the
 		// post-interaction hook or the completion/failure notifications.
-		if isContextExcludedTurnRow(message) {
+		// A pending startup-gated user message is not delivered yet either.
+		if isContextExcludedTurnRow(message) || deferForInteractionStart {
 			return
 		}
 		if maybeAutoContinueInteraction(context.Background(), DB, autoContinueClient, autoContinueInspector, chat, *user, receiver, message) {

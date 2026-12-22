@@ -354,6 +354,27 @@ func enqueueBotReplyTaskUnderID(client *asynq.Client, payload BotReplyPayload, t
 	return info, err
 }
 
+// EnqueueBotReplyForPendingStartup schedules the bot reply of a message that is
+// being held pending until the chat's interaction_start pipeline completes. It
+// uses the stable per-chat task ID when the chat has no queued/running reply and
+// a per-message task ID when work already exists, and it never sweeps sibling
+// task IDs: a second message sent before the worker picks up the first cannot
+// orphan the first pending message's task. Startup execution is serialized
+// independently by the durable interaction_start claim.
+func EnqueueBotReplyForPendingStartup(client *asynq.Client, inspector *asynq.Inspector, payload BotReplyPayload, opts ...asynq.Option) (*asynq.TaskInfo, error) {
+	if client == nil {
+		return nil, fmt.Errorf("asynq client is required")
+	}
+	taskID := BotReplyTaskID(payload.ChatUUID)
+	if BotReplyHasWork(inspector, payload.ChatUUID) {
+		taskID = botReplyTaskID(payload.ChatUUID, payload.MessageUUID)
+		if taskID == BotReplyTaskID(payload.ChatUUID) || strings.HasSuffix(taskID, ":") {
+			taskID = BotReplyTaskID(payload.ChatUUID) + ":startup:" + strconv.FormatInt(time.Now().UnixNano(), 36)
+		}
+	}
+	return enqueueBotReplyTaskUnderID(client, payload, taskID, opts...)
+}
+
 // EnqueueBotReplyContinuation enqueues the follow-up bot turn of a confirmable
 // action that no parked generation picked up (ci#1142, ci#1147).
 //

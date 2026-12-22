@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"backend/api/chats"
 	"backend/api/msgmate"
 	wsapi "backend/api/websocket"
 	"backend/botloop"
@@ -129,7 +130,25 @@ func HandleBotReply(ctx context.Context, task *asynq.Task, deps Deps) error {
 	}
 
 	var incomingMessage database.Message
-	if err := deps.DB.Where("uuid = ?", payload.MessageUUID).First(&incomingMessage).Error; err != nil {
+	pendingInteractionStart := false
+	loadMessageErr := deps.DB.Where("uuid = ?", payload.MessageUUID).First(&incomingMessage).Error
+	if errors.Is(loadMessageErr, gorm.ErrRecordNotFound) {
+		// ci#1760 ordering: a first message of a chat with an interaction_start
+		// pipeline is persisted softly deleted (hidden from every normal query)
+		// until the startup rows exist. Un-scope just this lookup so the worker
+		// can run the startup first and then release the row.
+		loadMessageErr = deps.DB.Unscoped().
+			Where("uuid = ? AND deleted_at IS NOT NULL", payload.MessageUUID).
+			First(&incomingMessage).Error
+		if loadMessageErr == nil {
+			if chats.IsInteractionStartPendingMessage(incomingMessage) {
+				pendingInteractionStart = true
+			} else {
+				loadMessageErr = gorm.ErrRecordNotFound
+			}
+		}
+	}
+	if loadMessageErr != nil {
 		return fmt.Errorf("%w: source message not found", asynq.SkipRetry)
 	}
 
@@ -138,8 +157,12 @@ func HandleBotReply(ctx context.Context, task *asynq.Task, deps Deps) error {
 	// as pending before the metadata is forwarded, so a consumed message never
 	// reaches the agent looking queued - on the success path and on every
 	// failure/retry path alike, because the drain happens before the turn.
-	if _, clearErr := database.ClearMessageQueued(deps.DB, &incomingMessage); clearErr != nil {
-		logging.Errorf("ci#656: failed to clear the queued marker on message %s: %v", incomingMessage.UUID, clearErr)
+	// A pending startup message is still hidden; its queued marker is cleared
+	// when it is promoted after the startup.
+	if !pendingInteractionStart {
+		if _, clearErr := database.ClearMessageQueued(deps.DB, &incomingMessage); clearErr != nil {
+			logging.Errorf("ci#656: failed to clear the queued marker on message %s: %v", incomingMessage.UUID, clearErr)
+		}
 	}
 
 	var senderUser database.User
@@ -217,42 +240,70 @@ func HandleBotReply(ctx context.Context, task *asynq.Task, deps Deps) error {
 		WSHandler: wsHandler,
 	}
 
-	message := wsapi.NewMessage{Type: "new_message"}
-	message.Content.ChatUUID = payload.ChatUUID
-	message.Content.SenderUUID = senderUser.UUID
-	if incomingMessage.Text != nil {
-		message.Content.Text = *incomingMessage.Text
-	}
-	if incomingMessage.Reasoning != nil {
-		message.Content.Reasoning = *incomingMessage.Reasoning
-	}
+	// Shared failure path for the pre-materialization startup gate and the
+	// generation turn below: a startup failure under fail_on_error=true must
+	// surface exactly like a generation failure, and the pending user message
+	// stays hidden instead of appearing as if the turn were normal.
+	handleFailure := func(err error) error {
+		responseAlreadySent := errors.Is(err, msgmate.ErrResponseAlreadySent)
+		if isBotReplyCancellation(err, ctx) {
+			failure := ToolExecutionResult{Success: false, Error: botReplyFailureMessage(context.Canceled)}
+			_ = writeResult(task, failure)
+			persistTaskResult(deps.DB, task, failure)
+			return fmt.Errorf("bot reply interrupted: %w", asynq.SkipRetry)
+		}
 
-	if len(incomingMessage.MetaData) > 0 {
-		var meta map[string]interface{}
-		if err := json.Unmarshal(incomingMessage.MetaData, &meta); err == nil {
-			message.Content.MetaData = &meta
-			if rawAttachments, ok := meta["attachments"].([]interface{}); ok {
-				attachments := make([]wsapi.FileAttachment, 0, len(rawAttachments))
-				for _, rawAttachment := range rawAttachments {
-					attachmentMap, ok := rawAttachment.(map[string]interface{})
-					if !ok {
-						continue
-					}
-					attachment := wsapi.FileAttachment{}
-					if fileID, ok := attachmentMap["file_id"].(string); ok {
-						attachment.FileID = fileID
-					}
-					if mimeType, ok := attachmentMap["mime_type"].(string); ok {
-						attachment.MimeType = mimeType
-					}
-					attachments = append(attachments, attachment)
-				}
-				if len(attachments) > 0 {
-					message.Content.Attachments = &attachments
-				}
+		failureMessage := botReplyFailureMessage(err)
+		if !responseAlreadySent {
+			if sendErr := sendBotFailureMessage(ocClient, payload.ChatUUID, failureMessage, err); sendErr != nil {
+				failureMessage = fmt.Sprintf("%s (fallback send failed: %v)", failureMessage, sendErr)
 			}
 		}
+		if responseAlreadySent {
+			if disposeErr := disposeToolInitAfterBotReply(deps.DB, payload.ChatUUID); disposeErr != nil {
+				logging.Errorf("tool_init disposal failed after already-sent response for chat %s: %v", payload.ChatUUID, disposeErr)
+			}
+			failureMessage = fmt.Sprintf("%s (response already sent)", failureMessage)
+		}
+		failure := ToolExecutionResult{Success: false, Error: failureMessage}
+		_ = writeResult(task, failure)
+		persistTaskResult(deps.DB, task, failure)
+		return fmt.Errorf("bot reply generation failed: %w", asynq.SkipRetry)
 	}
+
+	if pendingInteractionStart {
+		// ci#1760 ordering: run the config-declared interaction_start pipeline
+		// BEFORE the user message is materialized, so the startup tool calls and
+		// their results are the first messages of the chat (older created_at /
+		// lower id) and the user message arrives only once startup completed.
+		var chat database.Chat
+		if err := deps.DB.Preload("SharedConfig").Preload("User1").Preload("User2").
+			Where("uuid = ?", payload.ChatUUID).First(&chat).Error; err != nil {
+			return handleFailure(fmt.Errorf("interaction_start: could not load chat %s: %w", payload.ChatUUID, err))
+		}
+		configMap := map[string]interface{}{}
+		if chat.SharedConfig != nil && len(chat.SharedConfig.ConfigData) > 0 {
+			if err := json.Unmarshal(chat.SharedConfig.ConfigData, &configMap); err != nil {
+				return handleFailure(fmt.Errorf("interaction_start: could not decode chat config: %w", err))
+			}
+		}
+		toolInit, _ := configMap["tool_init"].(map[string]interface{})
+		startupMessage := buildWsMessageFromStoredMessage(payload.ChatUUID, senderUser.UUID, incomingMessage)
+		handler := msgmate.NewAIHandler(botContext)
+		if err := handler.EnsureConfiguredInteractionStart(ctx, startupMessage, configMap, toolInit); err != nil {
+			return handleFailure(err)
+		}
+		promoted, promotedNow, promoteErr := chats.PromoteInteractionStartPendingMessage(deps.DB, chat.ID, incomingMessage.UUID)
+		if promoteErr != nil {
+			return handleFailure(fmt.Errorf("interaction_start: could not release pending message after startup: %w", promoteErr))
+		}
+		incomingMessage = promoted
+		if promotedNow {
+			broadcastPromotedMessage(wsHandler, chat, senderUser, promoted)
+		}
+	}
+
+	message := buildWsMessageFromStoredMessage(payload.ChatUUID, senderUser.UUID, incomingMessage)
 
 	// ci#1162: the continuation turn of a stalled chat re-enters the handler and
 	// then produces no further line until the turn ends, so a relayed
@@ -294,30 +345,7 @@ func HandleBotReply(ctx context.Context, task *asynq.Task, deps Deps) error {
 		taskID, continuationTurn, time.Since(generationStartedAt).Round(time.Millisecond), err,
 	)
 	if err != nil {
-		responseAlreadySent := errors.Is(err, msgmate.ErrResponseAlreadySent)
-		if isBotReplyCancellation(err, ctx) {
-			failure := ToolExecutionResult{Success: false, Error: botReplyFailureMessage(context.Canceled)}
-			_ = writeResult(task, failure)
-			persistTaskResult(deps.DB, task, failure)
-			return fmt.Errorf("bot reply interrupted: %w", asynq.SkipRetry)
-		}
-
-		failureMessage := botReplyFailureMessage(err)
-		if !responseAlreadySent {
-			if sendErr := sendBotFailureMessage(ocClient, payload.ChatUUID, failureMessage, err); sendErr != nil {
-				failureMessage = fmt.Sprintf("%s (fallback send failed: %v)", failureMessage, sendErr)
-			}
-		}
-		if responseAlreadySent {
-			if disposeErr := disposeToolInitAfterBotReply(deps.DB, payload.ChatUUID); disposeErr != nil {
-				logging.Errorf("tool_init disposal failed after already-sent response for chat %s: %v", payload.ChatUUID, disposeErr)
-			}
-			failureMessage = fmt.Sprintf("%s (response already sent)", failureMessage)
-		}
-		failure := ToolExecutionResult{Success: false, Error: failureMessage}
-		_ = writeResult(task, failure)
-		persistTaskResult(deps.DB, task, failure)
-		return fmt.Errorf("bot reply generation failed: %w", asynq.SkipRetry)
+		return handleFailure(err)
 	}
 
 	if disposeErr := disposeToolInitAfterBotReply(deps.DB, payload.ChatUUID); disposeErr != nil {
@@ -339,6 +367,103 @@ func HandleBotReply(ctx context.Context, task *asynq.Task, deps Deps) error {
 	success := ToolExecutionResult{Success: true, Result: "bot reply generated"}
 	persistTaskResult(deps.DB, task, success)
 	return writeResult(task, success)
+}
+
+// buildWsMessageFromStoredMessage reconstructs the websocket-style incoming
+// message the AI handler consumes from a persisted (or promoted-pending) row.
+func buildWsMessageFromStoredMessage(chatUUID, senderUUID string, stored database.Message) wsapi.NewMessage {
+	message := wsapi.NewMessage{Type: "new_message"}
+	message.Content.ChatUUID = chatUUID
+	message.Content.SenderUUID = senderUUID
+	if stored.Text != nil {
+		message.Content.Text = *stored.Text
+	}
+	if stored.Reasoning != nil {
+		message.Content.Reasoning = *stored.Reasoning
+	}
+
+	if len(stored.MetaData) > 0 {
+		var meta map[string]interface{}
+		if err := json.Unmarshal(stored.MetaData, &meta); err == nil {
+			message.Content.MetaData = &meta
+			if rawAttachments, ok := meta["attachments"].([]interface{}); ok {
+				attachments := make([]wsapi.FileAttachment, 0, len(rawAttachments))
+				for _, rawAttachment := range rawAttachments {
+					attachmentMap, ok := rawAttachment.(map[string]interface{})
+					if !ok {
+						continue
+					}
+					attachment := wsapi.FileAttachment{}
+					if fileID, ok := attachmentMap["file_id"].(string); ok {
+						attachment.FileID = fileID
+					}
+					if mimeType, ok := attachmentMap["mime_type"].(string); ok {
+						attachment.MimeType = mimeType
+					}
+					attachments = append(attachments, attachment)
+				}
+				if len(attachments) > 0 {
+					message.Content.Attachments = &attachments
+				}
+			}
+		}
+	}
+	return message
+}
+
+// broadcastPromotedMessage emits the existing new_message websocket frame for a
+// pending user message that was just revealed after interaction_start, so the
+// transcript (and any optimistic pending bubble) updates through the regular
+// streaming path rather than a timer/poll.
+func broadcastPromotedMessage(ws *wsapi.WebSocketHandler, chat database.Chat, sender database.User, stored database.Message) {
+	if ws == nil || ws.MessageHandler == nil {
+		return
+	}
+	meta := map[string]interface{}{}
+	if len(stored.MetaData) > 0 {
+		_ = json.Unmarshal(stored.MetaData, &meta)
+	}
+	text := ""
+	if stored.Text != nil {
+		text = *stored.Text
+	}
+	var reasoning []string
+	if stored.Reasoning != nil {
+		reasoning = *stored.Reasoning
+	}
+	var toolCalls *[]interface{}
+	if stored.ToolCalls != nil {
+		decoded := make([]interface{}, 0, len(*stored.ToolCalls))
+		for _, raw := range *stored.ToolCalls {
+			var entry interface{}
+			if err := json.Unmarshal(raw, &entry); err == nil {
+				decoded = append(decoded, entry)
+			}
+		}
+		toolCalls = &decoded
+	}
+	payload := ws.MessageHandler.NewMessage(
+		chat.UUID,
+		sender.UUID,
+		text,
+		reasoning,
+		&meta,
+		toolCalls,
+		nil,
+		stored.DataType,
+	)
+	// Normal chat clients subscribe on their own user channel. Deliver the
+	// promoted message to the human participant (the sender of the pending
+	// human->bot message); the chat channel receives it too via SendMessage.
+	targetUUID := sender.UUID
+	if sender.IsAutomated {
+		if chat.User1.ID != 0 && !chat.User1.IsAutomated {
+			targetUUID = chat.User1.UUID
+		} else if chat.User2.ID != 0 && !chat.User2.IsAutomated {
+			targetUUID = chat.User2.UUID
+		}
+	}
+	ws.MessageHandler.SendMessage(ws, targetUUID, payload)
 }
 
 // isBotReplyCancellation reports whether a bot reply error is a user/queue

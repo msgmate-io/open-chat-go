@@ -68,7 +68,16 @@ import {
 } from "./ProviderRetryEventWidget";
 import { optimisticResolveActionTask, revalidateChatData } from "../../lib/chat-cache";
 import { latestPendingConfirmableActionId } from "../../lib/confirmable-actions";
-import { isQueuePendingMessage, resolveStatusIndicator } from "../../lib/status-indicator";
+import {
+  interactionStartPendingHintLabel,
+  isInteractionStartPendingMessage,
+  isQueuePendingMessage,
+  resolveStatusIndicator,
+} from "../../lib/status-indicator";
+import {
+  isInteractionStartGroupMessage,
+  isInteractionStartRow,
+} from "../../lib/interaction-start-rows";
 import { queuedReplyHintLabel } from "../../../lib/delivery-mode";
 import { MoreHorizontal } from "lucide-react";
 
@@ -1147,6 +1156,8 @@ export function UserMessageItem({
       confirmable_action_execution?: Record<string, unknown>;
       /** ci#656: server marker for a message parked behind a live turn. */
       queue_state?: string;
+      /** ci#1760: message held pending until interaction_start completes. */
+      interaction_start_pending?: boolean | string;
     };
   };
   chat: { partner?: { is_bot?: boolean; name?: string } };
@@ -1163,6 +1174,10 @@ export function UserMessageItem({
   // persisted immediately but consumed later. Label it so the sender knows it
   // was accepted and is waiting, instead of looking ignored.
   const queuedHint = queuedReplyHintLabel(isQueuePendingMessage(message));
+  const startupPendingHint = interactionStartPendingHintLabel(
+    isInteractionStartPendingMessage(message),
+  );
+  const pendingHint = startupPendingHint ?? queuedHint;
 
   // Never render a contentless user bubble: a synthetic kickoff/scheduler
   // message carries no text and no attachments, and an empty shell reads as a
@@ -1170,7 +1185,7 @@ export function UserMessageItem({
   const hasUserBody =
     Boolean(providerRetryEvent) ||
     Boolean(isConfirmableEvent) ||
-    Boolean(queuedHint) ||
+    Boolean(pendingHint) ||
     (message?.text || "").trim().length > 0 ||
     attachments.length > 0;
   if (!hasUserBody) {
@@ -1185,12 +1200,12 @@ export function UserMessageItem({
       avatarLabel={senderLabel}
       avatarVariant={avatarVariant}
       footer={
-        queuedHint ? (
+        pendingHint ? (
           <div
             className="text-muted-foreground mt-1 text-xs"
-            data-testid="queued-reply-hint"
+            data-testid={startupPendingHint ? "interaction-start-pending-hint" : "queued-reply-hint"}
           >
-            {queuedHint}
+            {pendingHint}
           </div>
         ) : undefined
       }
@@ -1325,15 +1340,24 @@ export function BotMessageItem({
     // the transcript's existing isQueuePendingMessage; the shared helper only
     // names the text, so the two cannot drift apart.
     const queuedReplyHint = queuedReplyHintLabel(isQueuePendingMessage(message));
+    // ci#1760: while interaction_start runs, the user message is held by the
+    // server and rendered optimistically as pending after the startup rows.
+    const startupPendingHint = interactionStartPendingHintLabel(
+      isInteractionStartPendingMessage(message),
+    );
+    const pendingHint = startupPendingHint ?? queuedReplyHint;
     return (
       <UserMessageShell
         key={message.uuid}
         senderLabel="You"
         align="end"
         footer={
-          queuedReplyHint ? (
-            <div className="mt-1 text-xs text-muted-foreground" data-testid="queued-reply-hint">
-              {queuedReplyHint}
+          pendingHint ? (
+            <div
+              className="mt-1 text-xs text-muted-foreground"
+              data-testid={startupPendingHint ? "interaction-start-pending-hint" : "queued-reply-hint"}
+            >
+              {pendingHint}
             </div>
           ) : null
         }
@@ -1445,10 +1469,14 @@ export function BotMessageItem({
   const canCopyMessage = normalizedMessageText.trim().length > 0;
   const canRegenerate = Boolean(chatUUID && rerunSourceMessageUUID);
   const showMessageActions = showToolbar && (canCopyMessage || canRegenerate) && !hideMessageActions;
-  // Once a turn has started producing content but is not finished yet, show a
-  // small animated "working" footer at the bottom of the bubble so the running
-  // state is visible without scrolling back to the top placeholder.
-  const showWorkingFooter = !metaFinished && !isQueuePending && statusIndicator === null;
+  // interaction_start audit rows (and their folded tool-call group) are
+  // background pre-setup progress, not the assistant's live reply. A running
+  // startup call must not paint an extra "Working…" footer under every row:
+  // the tool-call group already carries the running/done status.
+  const isInteractionStartMessage =
+    isInteractionStartGroupMessage(message as any) || isInteractionStartRow(message as any);
+  const showWorkingFooter =
+    !metaFinished && !isQueuePending && statusIndicator === null && !isInteractionStartMessage;
 
   // A finished turn with nothing to show must never leave an empty bubble
   // behind. A chat UI extension renders the message body itself, so an event

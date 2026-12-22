@@ -24,6 +24,10 @@ type ToolDefinition struct {
 	// time from code (never user config). See
 	// toolinterface.ConfirmationResolver.
 	ResolveConfirmation func(input interface{}, init map[string]interface{}) (requiresConfirmation bool, resolvedResult string)
+	// ConfirmationPolicy is the optional static half of the confirmation
+	// contract (ci#1688): the reason shown to the user and whether the approval
+	// request gets its own message. Nil keeps the uniform default.
+	ConfirmationPolicy *ConfirmationPolicy
 }
 
 var RunCallbackExecutor func(initData map[string]interface{}, input map[string]interface{}) error

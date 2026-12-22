@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	wsapi "backend/api/websocket"
@@ -18,6 +19,7 @@ import (
 	"backend/logging"
 	client "github.com/msgmate-io/go-client-integration/goclient"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // This file implements the config-declared `interaction_start` pipeline
@@ -32,6 +34,17 @@ import (
 // context: every row carries `{"context": {"exclude": true}}` and
 // buildOpenAIMessages/loadContextMessages/countConversationalMessages drop
 // exactly those rows.
+//
+// Ordering: the startup rows must be the FIRST messages of the chat, before the
+// user's message. The message-send / interaction-create paths therefore persist
+// a human->bot message as a hidden pending row (soft-deleted, meta
+// `interaction_start_pending`) when interaction_start is configured and its
+// marker is absent. The bot-reply worker calls EnsureConfiguredInteractionStart
+// BEFORE releasing that row, then promotes it with a created_at strictly after
+// the startup rows. Idempotency and multi-worker safety ride the existing
+// completion marker plus a durable claim/failure state in ChatSettings
+// (interaction_start_claim); cancellation releases the claim. Chats without
+// interaction_start (or whose marker exists) are completely unchanged.
 //
 // Example (chat config = the merged bot `default_shared_config`):
 //
@@ -57,7 +70,7 @@ import (
 //	        command: development/scripts/setup_workspace.sh
 const (
 	// interactionStartConfigKey is the chat-config key holding the pipeline.
-	interactionStartConfigKey = "interaction_start"
+	interactionStartConfigKey = chatstate.InteractionStartConfigKey
 	// interactionStartRowMetadataKey marks a persisted startup row and carries
 	// the step id/tool name it belongs to.
 	interactionStartRowMetadataKey = "interaction_start"
@@ -67,7 +80,11 @@ const (
 	interactionStartContextExcludeKey = chatstate.ContextExcludedMetadataKey
 	// interactionStartMarkerSettingsKey is the chat-settings key the completion
 	// marker is persisted under (alongside the auto-continue state keys).
-	interactionStartMarkerSettingsKey = "interaction_start_marker"
+	interactionStartMarkerSettingsKey = chatstate.InteractionStartMarkerSettingsKey
+	// interactionStartClaimSettingsKey holds the durable cross-worker claim
+	// (status running/failed) so two bot-reply workers never run the startup
+	// concurrently or promote a pending user message before it completed.
+	interactionStartClaimSettingsKey = chatstate.InteractionStartClaimSettingsKey
 
 	defaultInteractionStartTimeoutSeconds = 900
 )
@@ -168,6 +185,233 @@ func resetInteractionStartGuard() {
 	interactionStartGuard.Lock()
 	defer interactionStartGuard.Unlock()
 	interactionStartGuard.claims = map[string]struct{}{}
+}
+
+// releaseInteractionStart drops the in-process claim of chatUUID (used when a
+// startup was cancelled or failed so a later turn can try again).
+func releaseInteractionStart(chatUUID string) {
+	chatUUID = strings.TrimSpace(chatUUID)
+	if chatUUID == "" {
+		return
+	}
+	interactionStartGuard.Lock()
+	defer interactionStartGuard.Unlock()
+	delete(interactionStartGuard.claims, chatUUID)
+}
+
+// interactionStartClaim is the durable cross-worker startup state persisted in
+// the chat-settings row. It is separate from the completion marker: a failed
+// or cancelled attempt is visible here without pretending the startup completed.
+type interactionStartClaim struct {
+	Owner     string    `json:"owner,omitempty"`
+	StartedAt time.Time `json:"started_at,omitempty"`
+	Status    string    `json:"status,omitempty"`
+	Error     string    `json:"error,omitempty"`
+}
+
+const (
+	interactionStartClaimRunning = "running"
+	interactionStartClaimFailed  = "failed"
+)
+
+// interactionStartClaimOutcome is the result of trying to claim the startup.
+type interactionStartClaimOutcome string
+
+const (
+	interactionStartOutcomeClaimed   interactionStartClaimOutcome = "claimed"
+	interactionStartOutcomeCompleted interactionStartClaimOutcome = "completed"
+	interactionStartOutcomeRunning   interactionStartClaimOutcome = "running"
+	interactionStartOutcomeFailed    interactionStartClaimOutcome = "failed"
+)
+
+var interactionStartTokenSeq atomic.Uint64
+
+func newInteractionStartClaimToken() string {
+	return fmt.Sprintf("startup-%d-%d", time.Now().UnixNano(), interactionStartTokenSeq.Add(1))
+}
+
+// Seams for the durable claim state; tests can override them without a database.
+var (
+	interactionStartClaimDurable   = claimInteractionStartInDB
+	interactionStartFailDurable    = failInteractionStartInDB
+	interactionStartReleaseDurable = releaseInteractionStartInDB
+	interactionStartClaimPollDelay = 200 * time.Millisecond
+)
+
+// claimInteractionStartInDB atomically claims chatUUID's startup for owner.
+func claimInteractionStartInDB(chatUUID, owner string, staleAfter time.Duration) (interactionStartClaimOutcome, interactionStartClaim, error) {
+	db := database.GetGlobalDB()
+	if db == nil {
+		return interactionStartOutcomeRunning, interactionStartClaim{}, fmt.Errorf("no database handle is available")
+	}
+	chatID, err := interactionStartChatID(db, chatUUID)
+	if err != nil {
+		return interactionStartOutcomeRunning, interactionStartClaim{}, err
+	}
+	var (
+		outcome interactionStartClaimOutcome = interactionStartOutcomeRunning
+		current interactionStartClaim
+	)
+	err = db.Transaction(func(tx *gorm.DB) error {
+		// Serialize claim decisions per chat. SQLite serializes writes at the
+		// database level and does not support SELECT ... FOR UPDATE.
+		if tx.Dialector.Name() != "sqlite" {
+			var chat database.Chat
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&chat, chatID).Error; err != nil {
+				return err
+			}
+		}
+		settings := database.ChatSettings{}
+		findErr := tx.Where("chat_id = ?", chatID).First(&settings).Error
+		if findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound) {
+			return findErr
+		}
+		config := map[string]interface{}{}
+		if findErr == nil && len(settings.ConfigData) > 0 {
+			if err := json.Unmarshal(settings.ConfigData, &config); err != nil {
+				return err
+			}
+		}
+		if _, completed := config[interactionStartMarkerSettingsKey]; completed {
+			outcome = interactionStartOutcomeCompleted
+			return nil
+		}
+		if raw, exists := config[interactionStartClaimSettingsKey]; exists {
+			if encoded, marshalErr := json.Marshal(raw); marshalErr == nil {
+				_ = json.Unmarshal(encoded, &current)
+			}
+		}
+		now := time.Now().UTC()
+		if current.Status == interactionStartClaimFailed {
+			outcome = interactionStartOutcomeFailed
+			return nil
+		}
+		if current.Status == interactionStartClaimRunning && current.Owner != "" {
+			stale := staleAfter
+			if stale <= 0 {
+				stale = defaultInteractionStartTimeoutSeconds * time.Second
+			}
+			if current.StartedAt.IsZero() || now.Sub(current.StartedAt) < stale {
+				outcome = interactionStartOutcomeRunning
+				return nil
+			}
+		}
+		current = interactionStartClaim{Owner: owner, StartedAt: now, Status: interactionStartClaimRunning}
+		config[interactionStartClaimSettingsKey] = current
+		encoded, err := json.Marshal(config)
+		if err != nil {
+			return err
+		}
+		if findErr != nil {
+			if err := tx.Create(&database.ChatSettings{ChatId: chatID, ConfigData: encoded}).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Model(&settings).Update("config_data", database.JSONRaw(encoded)).Error; err != nil {
+			return err
+		}
+		outcome = interactionStartOutcomeClaimed
+		return nil
+	})
+	if err != nil {
+		return outcome, current, err
+	}
+	return outcome, current, nil
+}
+
+// failInteractionStartInDB records a terminal failure of the current worker's
+// claim so another waiting worker does not promote the pending message.
+func failInteractionStartInDB(chatUUID, owner string, failure error) error {
+	db := database.GetGlobalDB()
+	if db == nil {
+		return fmt.Errorf("no database handle is available")
+	}
+	chatID, err := interactionStartChatID(db, chatUUID)
+	if err != nil {
+		return err
+	}
+	message := ""
+	if failure != nil {
+		message = failure.Error()
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() != "sqlite" {
+			var chat database.Chat
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&chat, chatID).Error; err != nil {
+				return err
+			}
+		}
+		settings := database.ChatSettings{}
+		findErr := tx.Where("chat_id = ?", chatID).First(&settings).Error
+		if findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound) {
+			return findErr
+		}
+		config := map[string]interface{}{}
+		if findErr == nil && len(settings.ConfigData) > 0 {
+			_ = json.Unmarshal(settings.ConfigData, &config)
+		}
+		config[interactionStartClaimSettingsKey] = interactionStartClaim{
+			Owner:     owner,
+			StartedAt: time.Now().UTC(),
+			Status:    interactionStartClaimFailed,
+			Error:     message,
+		}
+		encoded, err := json.Marshal(config)
+		if err != nil {
+			return err
+		}
+		if findErr != nil {
+			return tx.Create(&database.ChatSettings{ChatId: chatID, ConfigData: encoded}).Error
+		}
+		return tx.Model(&settings).Update("config_data", database.JSONRaw(encoded)).Error
+	})
+}
+
+// releaseInteractionStartInDB removes the current worker's running claim (used
+// on cancellation so the startup can be retried by a later turn).
+func releaseInteractionStartInDB(chatUUID, owner string) error {
+	db := database.GetGlobalDB()
+	if db == nil {
+		return fmt.Errorf("no database handle is available")
+	}
+	chatID, err := interactionStartChatID(db, chatUUID)
+	if err != nil {
+		return err
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() != "sqlite" {
+			var chat database.Chat
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&chat, chatID).Error; err != nil {
+				return err
+			}
+		}
+		settings := database.ChatSettings{}
+		findErr := tx.Where("chat_id = ?", chatID).First(&settings).Error
+		if findErr != nil {
+			if errors.Is(findErr, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return findErr
+		}
+		config := map[string]interface{}{}
+		if len(settings.ConfigData) > 0 {
+			_ = json.Unmarshal(settings.ConfigData, &config)
+		}
+		current := interactionStartClaim{}
+		if raw, exists := config[interactionStartClaimSettingsKey]; exists {
+			if encoded, marshalErr := json.Marshal(raw); marshalErr == nil {
+				_ = json.Unmarshal(encoded, &current)
+			}
+		}
+		if current.Owner != owner || current.Status != interactionStartClaimRunning {
+			return nil
+		}
+		delete(config, interactionStartClaimSettingsKey)
+		encoded, err := json.Marshal(config)
+		if err != nil {
+			return err
+		}
+		return tx.Model(&settings).Update("config_data", database.JSONRaw(encoded)).Error
+	})
 }
 
 // parseInteractionStartConfig parses the raw `interaction_start` config value.
@@ -480,6 +724,16 @@ func runInteractionStartPipeline(ctx context.Context, chatUUID string, cfg Inter
 		logf("interaction_start: startup of chat %s already ran in this process, skipping", chatUUID)
 		return nil
 	}
+	return executeInteractionStartPipeline(ctx, chatUUID, cfg, hooks, logf)
+}
+
+// executeInteractionStartPipeline runs the steps of a startup whose claim the
+// caller already owns. It persists the completion marker on success and
+// returns the step error under fail_on_error=true (without saving a marker).
+func executeInteractionStartPipeline(ctx context.Context, chatUUID string, cfg InteractionStartConfig, hooks interactionStartHooks, logf func(string, ...interface{})) error {
+	if logf == nil {
+		logf = logging.Infof
+	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = defaultInteractionStartTimeoutSeconds * time.Second
 	}
@@ -560,6 +814,114 @@ func runInteractionStartPipeline(ctx context.Context, chatUUID string, cfg Inter
 	}
 	logf("interaction_start: chat %s completed %d startup step(s)", chatUUID, len(cfg.Steps))
 	return nil
+}
+
+// ensureInteractionStartCompleted is the cross-worker-safe startup gate used by
+// the bot-reply worker before it releases a pending user message. A durable
+// claim in the chat-settings row guarantees exactly one worker executes the
+// steps; a concurrent worker waits for the completion marker (or observes a
+// terminal failure) instead of promoting its message early. Cancellation
+// releases the claim so a later turn can run the startup again.
+func ensureInteractionStartCompleted(ctx context.Context, chatUUID string, cfg InteractionStartConfig, hooks interactionStartHooks) error {
+	if len(cfg.Steps) == 0 {
+		return nil
+	}
+	logf := hooks.Logf
+	if logf == nil {
+		logf = logging.Infof
+	}
+	chatUUID = strings.TrimSpace(chatUUID)
+	if chatUUID == "" {
+		return fmt.Errorf("interaction_start needs the chat identity of the running turn")
+	}
+	if _, completed := interactionStartLoadMarker(chatUUID); completed {
+		logf("interaction_start: chat %s already completed its startup, skipping", chatUUID)
+		return nil
+	}
+	staleAfter := cfg.Timeout * time.Duration(len(cfg.Steps))
+	if staleAfter <= 0 {
+		staleAfter = defaultInteractionStartTimeoutSeconds * time.Second
+	}
+	staleAfter += 5 * time.Minute
+
+	// Without a database handle fall back to the in-process guard (test hosts
+	// and embedded use); the marker is persisted via the same seam.
+	if database.GetGlobalDB() == nil {
+		if !claimInteractionStart(chatUUID) {
+			logf("interaction_start: startup of chat %s already ran in this process, skipping", chatUUID)
+			return nil
+		}
+		err := executeInteractionStartPipeline(ctx, chatUUID, cfg, hooks, logf)
+		if err != nil {
+			releaseInteractionStart(chatUUID)
+		}
+		return err
+	}
+
+	owner := newInteractionStartClaimToken()
+	for {
+		outcome, claim, err := interactionStartClaimDurable(chatUUID, owner, staleAfter)
+		if err != nil {
+			return fmt.Errorf("interaction_start: could not claim startup for chat %s: %w", chatUUID, err)
+		}
+		switch outcome {
+		case interactionStartOutcomeCompleted:
+			logf("interaction_start: chat %s already completed its startup, skipping", chatUUID)
+			return nil
+		case interactionStartOutcomeFailed:
+			if strings.TrimSpace(claim.Error) != "" {
+				return fmt.Errorf("interaction_start: startup of chat %s failed: %s", chatUUID, claim.Error)
+			}
+			return fmt.Errorf("interaction_start: startup of chat %s failed", chatUUID)
+		case interactionStartOutcomeRunning:
+			delay := interactionStartClaimPollDelay
+			if delay <= 0 {
+				delay = 200 * time.Millisecond
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		case interactionStartOutcomeClaimed:
+			// Mirror the claim into the in-process guard so a later call in the
+			// same process (e.g. GenerateResponse right after promotion) still
+			// short-circuits even if the marker could not be persisted.
+			claimInteractionStart(chatUUID)
+			err := executeInteractionStartPipeline(ctx, chatUUID, cfg, hooks, logf)
+			if err != nil {
+				releaseInteractionStart(chatUUID)
+				if ctx.Err() != nil {
+					_ = interactionStartReleaseDurable(chatUUID, owner)
+					return ctx.Err()
+				}
+				if failErr := interactionStartFailDurable(chatUUID, owner, err); failErr != nil {
+					logging.Errorf("interaction_start: could not persist failure state for chat %s: %v", chatUUID, failErr)
+				}
+				return err
+			}
+			return nil
+		}
+	}
+}
+
+// EnsureConfiguredInteractionStart is the worker-side pre-materialization gate:
+// it runs the config-declared startup pipeline before a pending user message is
+// revealed, waiting for another worker's startup if one is already in flight.
+func (aih *AIHandlerImpl) EnsureConfiguredInteractionStart(ctx context.Context, message wsapi.NewMessage, configMap map[string]interface{}, toolInit map[string]interface{}) error {
+	cfg, enabled, err := parseInteractionStartConfig(configMap[interactionStartConfigKey])
+	if err != nil {
+		return fmt.Errorf("invalid interaction_start config: %w", err)
+	}
+	if !enabled {
+		return nil
+	}
+	if _, completed := interactionStartLoadMarker(message.Content.ChatUUID); completed {
+		return nil
+	}
+	return ensureInteractionStartCompleted(ctx, message.Content.ChatUUID, cfg, newInteractionStartHooks(aih, message, toolInit))
 }
 
 // resolveInteractionStartStepInput resolves a step's placeholders, reporting a
@@ -889,6 +1251,7 @@ func saveInteractionStartMarkerToDB(chatUUID string, marker interactionStartMark
 			_ = json.Unmarshal(settings.ConfigData, &config)
 		}
 		config[interactionStartMarkerSettingsKey] = marker
+		delete(config, interactionStartClaimSettingsKey)
 		encoded, err := json.Marshal(config)
 		if err != nil {
 			return err
