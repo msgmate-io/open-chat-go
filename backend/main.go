@@ -407,6 +407,14 @@ func isPathTooLongError(err error) bool {
 }
 
 func loadOpenChatConfig(raw []byte, source string) (openChatConfig, error) {
+	return loadOpenChatConfigWithBootPassword(raw, source, nil)
+}
+
+// loadOpenChatConfigWithBootPassword loads the config document, passing the
+// lazy boot secret password resolver to registered integration config-file
+// resolvers (e.g. tvault-encrypted "$file." links). bootPassword may be nil
+// when the caller cannot supply a password; encrypted files then fail closed.
+func loadOpenChatConfigWithBootPassword(raw []byte, source string, bootPassword func() (string, error)) (openChatConfig, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return openChatConfig{}, nil
 	}
@@ -417,9 +425,13 @@ func loadOpenChatConfig(raw []byte, source string) (openChatConfig, error) {
 		// (e.g. the CI config-delta publisher) emits minified JSON, so a JSON
 		// config must resolve references exactly like its YAML equivalent:
 		// fall through to the resolution path when the document still carries
-		// a "$anchors." or "$file" marker instead of returning the raw
+		// an anchors/file/tvault marker instead of returning the raw
 		// reference strings.
-		if !bytes.Contains(raw, []byte(openChatYamlRefPrefix)) && !bytes.Contains(raw, []byte(openChatFileRefPrefix)) {
+		if !bytes.Contains(raw, []byte(openChatYamlRefPrefix)) &&
+			!bytes.Contains(raw, []byte(openChatFileRefPrefix)) &&
+			!bytes.Contains(raw, []byte(tvaultRefKey)) &&
+			!bytes.Contains(raw, []byte(tvaultRefScheme)) {
+			secretstore.SetConfigBlocks(cfg.Secrets)
 			return cfg, nil
 		}
 	} else if !isOpenChatConfigSyntaxError(err) {
@@ -436,14 +448,19 @@ func loadOpenChatConfig(raw []byte, source string) (openChatConfig, error) {
 	if err := resolveOpenChatConfigYamlRefs(intermediate); err != nil {
 		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
 	}
-	if err := resolveOpenChatConfigLinkedFiles(intermediate, openChatConfigBaseDir(source)); err != nil {
+	if err := resolveOpenChatConfigLinkedFilesWithPassword(intermediate, openChatConfigBaseDir(source), source, bootPassword); err != nil {
 		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
 	}
 	converted, err := json.Marshal(intermediate)
 	if err != nil {
 		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
 	}
-	return decodeOpenChatConfigJSON(converted, source)
+	cfg, err := decodeOpenChatConfigJSON(converted, source)
+	if err != nil {
+		return openChatConfig{}, err
+	}
+	secretstore.SetConfigBlocks(cfg.Secrets)
+	return cfg, nil
 }
 
 // openChatYamlRefPrefix marks a YAML config value as a reference into the
@@ -647,6 +664,14 @@ const openChatFileRefPrefix = "$file."
 // decoded document with the content of the referenced text file. baseDir is the
 // directory the relative paths resolve against.
 func resolveOpenChatConfigLinkedFiles(doc map[string]interface{}, baseDir string) error {
+	return resolveOpenChatConfigLinkedFilesWithPassword(doc, baseDir, "", nil)
+}
+
+// resolveOpenChatConfigLinkedFilesWithPassword is resolveOpenChatConfigLinkedFiles
+// with registered integration file resolvers (for encrypted envelopes) and the
+// lazy boot password resolver they may use. Plaintext files resolve exactly as
+// before; a resolver error aborts startup (fail closed).
+func resolveOpenChatConfigLinkedFilesWithPassword(doc map[string]interface{}, baseDir, configSource string, bootPassword func() (string, error)) error {
 	if strings.TrimSpace(baseDir) == "" {
 		baseDir = "."
 	}
@@ -662,45 +687,76 @@ func resolveOpenChatConfigLinkedFiles(doc map[string]interface{}, baseDir string
 		if idx != 0 {
 			return nil, false, fmt.Errorf("%s links must be the entire config value (found one inside %q)", openChatFileRefPrefix, str)
 		}
-		content, err := readOpenChatLinkedFile(strings.TrimSpace(strings.TrimPrefix(str, openChatFileRefPrefix)), baseDir)
+		relPath := strings.TrimSpace(strings.TrimPrefix(str, openChatFileRefPrefix))
+		content, err := readOpenChatLinkedFileBytes(relPath, baseDir)
 		if err != nil {
 			return nil, false, err
 		}
-		return content, true, nil
+		for _, resolver := range integrationboot.ConfigFileResolvers() {
+			if !resolver.Enabled() {
+				continue
+			}
+			plaintext, handled, err := resolver.ResolveFile(context.Background(), integrationboot.ConfigFileRequest{
+				Path:         relPath,
+				BaseDir:      baseDir,
+				ConfigSource: configSource,
+				Raw:          content,
+				BootPassword: bootPassword,
+			})
+			if err != nil {
+				return nil, false, fmt.Errorf("%s%s: %w", openChatFileRefPrefix, relPath, err)
+			}
+			if handled {
+				if plaintext == nil {
+					plaintext = []byte{}
+				}
+				return string(plaintext), true, nil
+			}
+		}
+		return string(content), true, nil
 	}
 	return resolveRefsInValue(doc, resolve)
 }
 
-// readOpenChatLinkedFile reads the text file referenced by a "$file." link,
-// enforcing that it stays inside baseDir and really is a text file.
+// readOpenChatLinkedFile reads the text file referenced by a "$file." link.
 func readOpenChatLinkedFile(relPath, baseDir string) (string, error) {
+	content, err := readOpenChatLinkedFileBytes(relPath, baseDir)
+	if err != nil {
+		return "", err
+	}
+	return string(content), nil
+}
+
+// readOpenChatLinkedFileBytes reads the text file referenced by a "$file." link,
+// enforcing that it stays inside baseDir and really is a text file.
+func readOpenChatLinkedFileBytes(relPath, baseDir string) ([]byte, error) {
 	if relPath == "" {
-		return "", fmt.Errorf("%s link is missing a file path", openChatFileRefPrefix)
+		return nil, fmt.Errorf("%s link is missing a file path", openChatFileRefPrefix)
 	}
 	if filepath.IsAbs(relPath) {
-		return "", fmt.Errorf("%s%s must be a path relative to the config directory", openChatFileRefPrefix, relPath)
+		return nil, fmt.Errorf("%s%s must be a path relative to the config directory", openChatFileRefPrefix, relPath)
 	}
 	root := filepath.Clean(baseDir)
 	full := filepath.Join(root, filepath.FromSlash(relPath))
 	inside, err := filepath.Rel(root, full)
 	if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("%s%s points outside the config directory", openChatFileRefPrefix, relPath)
+		return nil, fmt.Errorf("%s%s points outside the config directory", openChatFileRefPrefix, relPath)
 	}
 	info, err := os.Stat(full)
 	if err != nil {
-		return "", fmt.Errorf("%s%s could not be read: %w", openChatFileRefPrefix, relPath, err)
+		return nil, fmt.Errorf("%s%s could not be read: %w", openChatFileRefPrefix, relPath, err)
 	}
 	if info.IsDir() {
-		return "", fmt.Errorf("%s%s is a directory, not a text file", openChatFileRefPrefix, relPath)
+		return nil, fmt.Errorf("%s%s is a directory, not a text file", openChatFileRefPrefix, relPath)
 	}
 	content, err := os.ReadFile(full)
 	if err != nil {
-		return "", fmt.Errorf("%s%s could not be read: %w", openChatFileRefPrefix, relPath, err)
+		return nil, fmt.Errorf("%s%s could not be read: %w", openChatFileRefPrefix, relPath, err)
 	}
 	if bytes.IndexByte(content, 0) >= 0 {
-		return "", fmt.Errorf("%s%s is not a text file", openChatFileRefPrefix, relPath)
+		return nil, fmt.Errorf("%s%s is not a text file", openChatFileRefPrefix, relPath)
 	}
-	return string(content), nil
+	return content, nil
 }
 
 // openChatConfigBaseDir returns the directory "$file." links resolve against:
@@ -879,7 +935,7 @@ func flattenConfigEnv(cfg openChatConfig, secretValues map[string]string) (map[s
 			if envKey == "" {
 				return nil, fmt.Errorf("config integrations.%s.%s does not map to a declared runtime env var", integrationNameRaw, key)
 			}
-			resolved, err := resolveIntegrationSecretValue(value, secretValues)
+			resolved, err := resolveIntegrationSecretValueFor(integrationName, trimmedKey, value, cfg.Secrets, secretValues)
 			if err != nil {
 				return nil, fmt.Errorf("config integrations.%s.%s: %w", integrationNameRaw, key, err)
 			}
@@ -960,6 +1016,15 @@ func resolveEnvSecretValue(value interface{}, secretValues map[string]string) (s
 	if ref, ok := extractSecretRef(value); ok {
 		return lookupSecretValue(ref, secretValues)
 	}
+	resolved, changed, err := replaceSecretRefsInValue(value, func(ref string) (string, error) {
+		return lookupSecretValue(ref, secretValues)
+	})
+	if err != nil {
+		return "", err
+	}
+	if changed {
+		return stringifyConfigValue(resolved), nil
+	}
 	return fmt.Sprintf("%v", value), nil
 }
 
@@ -972,21 +1037,330 @@ func resolveIntegrationSecretValue(value interface{}, secretValues map[string]st
 	return stringifyConfigValue(value), nil
 }
 
+// resolveIntegrationSecretValueFor resolves one integration config value with
+// the encrypted-block declaration policy: an integration that declared support
+// for a config key receives a stable `tvault://<ref>` reference for on-demand
+// resolution instead of an eagerly decrypted value. The block must still exist
+// in the config document's `secrets` map so dangling references fail at boot.
+func resolveIntegrationSecretValueFor(integrationName, key string, value interface{}, blocks map[string]secretstore.Block, secretValues map[string]string) (string, error) {
+	if ref, ok := extractSecretRef(value); ok {
+		if integrationboot.IntegrationSupportsEncryptedConfigKey(integrationName, key) {
+			if len(blocks) > 0 {
+				if _, exists := blocks[ref]; !exists {
+					return "", fmt.Errorf("$tvault reference %q has no matching entry under `secrets`", ref)
+				}
+			}
+			return secretstore.BlockRefString(ref), nil
+		}
+		return lookupSecretValue(ref, secretValues)
+	}
+	// Structured integration values (for example bootstrap cluster lists) can
+	// contain nested $tvault markers; resolve them recursively before the
+	// value is rendered as JSON.
+	resolved, changed, err := replaceSecretRefsInValue(value, func(ref string) (string, error) {
+		return lookupSecretValue(ref, secretValues)
+	})
+	if err != nil {
+		return "", err
+	}
+	if changed {
+		return stringifyConfigValue(resolved), nil
+	}
+	return stringifyConfigValue(value), nil
+}
+
 // resolveConfigSecretValues decrypts the config document's `secrets:` blocks
 // using the boot password. It returns nil when the document has no blocks.
 func resolveConfigSecretValues(cfg openChatConfig, args []string) (map[string]string, error) {
+	return resolveConfigSecretValuesWithPassword(cfg, func() (string, error) {
+		return resolveBootSecretPassword(args)
+	})
+}
+
+func resolveConfigSecretValuesWithPassword(cfg openChatConfig, bootPassword func() (string, error)) (map[string]string, error) {
 	if len(cfg.Secrets) == 0 {
 		return nil, nil
 	}
+	refs := collectNeededConfigSecretRefs(cfg)
+
+	provider := secretstore.Active()
+	needBootAuth := len(refs) > 0
+	if !needBootAuth {
+		for _, block := range cfg.Secrets {
+			if strings.TrimSpace(block.KeyRef) == "" {
+				needBootAuth = true
+				break
+			}
+		}
+	}
 	password := ""
-	if secretstore.ProviderRequiresPassword(secretstore.Active()) {
-		resolved, err := resolveBootSecretPassword(args)
+	if provider != nil && secretstore.ProviderRequiresPassword(provider) && needBootAuth {
+		if bootPassword == nil {
+			return nil, errors.New("config defines secret blocks but no boot password resolver is available")
+		}
+		resolved, err := bootPassword()
 		if err != nil {
 			return nil, err
 		}
 		password = resolved
 	}
-	return secretstore.ResolveBlocks(context.Background(), cfg.Secrets, password)
+	values, err := secretstore.ResolveBlockRefs(context.Background(), cfg.Secrets, password, refs)
+	if err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
+// collectNeededConfigSecretRefs returns the block refs that must be decrypted
+// at boot: env values and bootstrap values always (startup-required), and
+// integration config values unless the integration declared encrypted-block
+// support for that key (those receive a deferred tvault:// ref). Unreferenced
+// blocks in `secrets:` are never included, so dynamic blocks stay sealed.
+func collectNeededConfigSecretRefs(cfg openChatConfig) []string {
+	needed := map[string]struct{}{}
+	add := func(ref string) {
+		if trimmed := strings.TrimSpace(ref); trimmed != "" {
+			needed[trimmed] = struct{}{}
+		}
+	}
+	for _, value := range cfg.Env {
+		collectSecretRefsFromValue(value, add)
+	}
+	for integrationName, values := range cfg.Integrations {
+		for key, value := range values {
+			if integrationboot.IntegrationSupportsEncryptedConfigKey(integrationName, key) {
+				if _, direct := extractSecretRef(value); direct {
+					continue
+				}
+			}
+			collectSecretRefsFromValue(value, add)
+		}
+	}
+	if cfg.Bootstrap != nil {
+		collectSecretRefsFromBootstrap(cfg.Bootstrap, add)
+	}
+	out := make([]string, 0, len(needed))
+	for ref := range needed {
+		out = append(out, ref)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func collectSecretRefsFromBootstrap(bootstrap *openChatBootstrapConfig, add func(string)) {
+	if bootstrap == nil {
+		return
+	}
+	for _, raw := range []json.RawMessage{
+		bootstrap.Users,
+		bootstrap.Bots,
+	} {
+		collectSecretRefsFromRawJSON(raw, add)
+	}
+	if bootstrap.SSH != nil {
+		for _, raw := range []json.RawMessage{
+			bootstrap.SSH.Keys,
+			bootstrap.SSH.Servers,
+			bootstrap.SSH.KeyGrants,
+			bootstrap.SSH.ServerGrants,
+		} {
+			collectSecretRefsFromRawJSON(raw, add)
+		}
+	}
+	if bootstrap.Opencode != nil {
+		collectSecretRefsFromRawJSON(bootstrap.Opencode.Projects, add)
+	}
+	if bootstrap.DockerSandbox != nil {
+		collectSecretRefsFromRawJSON(bootstrap.DockerSandbox.Sandboxes, add)
+	}
+	if bootstrap.Git != nil {
+		for _, raw := range []json.RawMessage{
+			bootstrap.Git.Tokens,
+			bootstrap.Git.Repositories,
+			bootstrap.Git.Workspaces,
+			bootstrap.Git.WorkspaceGrants,
+			bootstrap.Git.Triggers,
+		} {
+			collectSecretRefsFromRawJSON(raw, add)
+		}
+	}
+	if bootstrap.MCP != nil {
+		collectSecretRefsFromRawJSON(bootstrap.MCP.Servers, add)
+	}
+	for _, section := range bootstrap.Extra {
+		collectSecretRefsFromValue(section, add)
+	}
+}
+
+func collectSecretRefsFromRawJSON(raw json.RawMessage, add func(string)) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return
+	}
+	var value interface{}
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return
+	}
+	collectSecretRefsFromValue(value, add)
+}
+
+func collectSecretRefsFromValue(value interface{}, add func(string)) {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		if ref, ok := extractSecretRef(typed); ok {
+			add(ref)
+			return
+		}
+		for _, child := range typed {
+			collectSecretRefsFromValue(child, add)
+		}
+	case []interface{}:
+		for _, child := range typed {
+			collectSecretRefsFromValue(child, add)
+		}
+	case string:
+		if ref, ok := extractSecretRef(typed); ok {
+			add(ref)
+		}
+	}
+}
+
+// resolveBootstrapSecretRefs replaces `$tvault` markers inside bootstrap
+// sections (SSH keys, kubernetes/git/etc. bootstrap specs) with decrypted
+// values before the sections are handed to integration bootstrap hooks.
+func resolveBootstrapSecretRefs(bootstrap *openChatBootstrapConfig, secretValues map[string]string) error {
+	if bootstrap == nil {
+		return nil
+	}
+	resolve := func(ref string) (string, error) {
+		return lookupSecretValue(ref, secretValues)
+	}
+	resolveRaw := func(raw *json.RawMessage) error {
+		if raw == nil || len(bytes.TrimSpace(*raw)) == 0 {
+			return nil
+		}
+		var value interface{}
+		if err := json.Unmarshal(*raw, &value); err != nil {
+			return err
+		}
+		replaced, changed, err := replaceSecretRefsInValue(value, resolve)
+		if err != nil {
+			return err
+		}
+		if !changed {
+			return nil
+		}
+		encoded, err := json.Marshal(replaced)
+		if err != nil {
+			return err
+		}
+		*raw = encoded
+		return nil
+	}
+	for _, raw := range []*json.RawMessage{
+		&bootstrap.Users,
+		&bootstrap.Bots,
+	} {
+		if err := resolveRaw(raw); err != nil {
+			return err
+		}
+	}
+	if bootstrap.SSH != nil {
+		for _, raw := range []*json.RawMessage{
+			&bootstrap.SSH.Keys,
+			&bootstrap.SSH.Servers,
+			&bootstrap.SSH.KeyGrants,
+			&bootstrap.SSH.ServerGrants,
+		} {
+			if err := resolveRaw(raw); err != nil {
+				return err
+			}
+		}
+	}
+	if bootstrap.Opencode != nil {
+		if err := resolveRaw(&bootstrap.Opencode.Projects); err != nil {
+			return err
+		}
+	}
+	if bootstrap.DockerSandbox != nil {
+		if err := resolveRaw(&bootstrap.DockerSandbox.Sandboxes); err != nil {
+			return err
+		}
+	}
+	if bootstrap.Git != nil {
+		for _, raw := range []*json.RawMessage{
+			&bootstrap.Git.Tokens,
+			&bootstrap.Git.Repositories,
+			&bootstrap.Git.Workspaces,
+			&bootstrap.Git.WorkspaceGrants,
+			&bootstrap.Git.Triggers,
+		} {
+			if err := resolveRaw(raw); err != nil {
+				return err
+			}
+		}
+	}
+	if bootstrap.MCP != nil {
+		if err := resolveRaw(&bootstrap.MCP.Servers); err != nil {
+			return err
+		}
+	}
+	for name, section := range bootstrap.Extra {
+		replaced, _, err := replaceSecretRefsInValue(section, resolve)
+		if err != nil {
+			return err
+		}
+		if asMap, ok := replaced.(map[string]interface{}); ok {
+			bootstrap.Extra[name] = asMap
+		}
+	}
+	return nil
+}
+
+func replaceSecretRefsInValue(value interface{}, resolve func(string) (string, error)) (interface{}, bool, error) {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		if ref, ok := extractSecretRef(typed); ok {
+			plaintext, err := resolve(ref)
+			if err != nil {
+				return nil, false, err
+			}
+			return plaintext, true, nil
+		}
+		changed := false
+		out := make(map[string]interface{}, len(typed))
+		for key, child := range typed {
+			replaced, childChanged, err := replaceSecretRefsInValue(child, resolve)
+			if err != nil {
+				return nil, false, err
+			}
+			out[key] = replaced
+			changed = changed || childChanged
+		}
+		return out, changed, nil
+	case []interface{}:
+		changed := false
+		out := make([]interface{}, len(typed))
+		for idx, child := range typed {
+			replaced, childChanged, err := replaceSecretRefsInValue(child, resolve)
+			if err != nil {
+				return nil, false, err
+			}
+			out[idx] = replaced
+			changed = changed || childChanged
+		}
+		return out, changed, nil
+	case string:
+		if ref, ok := extractSecretRef(typed); ok {
+			plaintext, err := resolve(ref)
+			if err != nil {
+				return nil, false, err
+			}
+			return plaintext, true, nil
+		}
+		return typed, false, nil
+	default:
+		return value, false, nil
+	}
 }
 
 // resolveBootSecretPassword resolves the password used to unseal config blocks.
@@ -1056,7 +1430,7 @@ func resolveBootSecretPassword(args []string) (string, error) {
 		return password, nil
 	}
 
-	return "", errors.New("config defines secret blocks but no password was provided; set --secret-password, OPEN_CHAT_SECRET_PASSWORD or OPEN_CHAT_SECRET_PASSWORD_FILE")
+	return "", errors.New("config requires a boot secret password (secret blocks or encrypted files) but none was provided; set --secret-password, OPEN_CHAT_SECRET_PASSWORD or OPEN_CHAT_SECRET_PASSWORD_FILE")
 }
 
 func normalizeOwners(raw []string) []string {
@@ -1241,12 +1615,29 @@ func applyOpenChatConfigBootstrap(args []string) error {
 		return nil
 	}
 
-	cfg, err := loadOpenChatConfig(raw, source)
+	// The boot password may be needed both by an encrypted "$file." resolver
+	// and by the document's `secrets:` blocks. Resolve it at most once (and
+	// lazily, so plaintext configs never prompt).
+	passwordResolved := false
+	passwordValue := ""
+	var passwordErr error
+	bootPassword := func() (string, error) {
+		if !passwordResolved {
+			passwordValue, passwordErr = resolveBootSecretPassword(args)
+			passwordResolved = true
+		}
+		return passwordValue, passwordErr
+	}
+
+	cfg, err := loadOpenChatConfigWithBootPassword(raw, source, bootPassword)
 	if err != nil {
 		return err
 	}
-	secretValues, err := resolveConfigSecretValues(cfg, args)
+	secretValues, err := resolveConfigSecretValuesWithPassword(cfg, bootPassword)
 	if err != nil {
+		return err
+	}
+	if err := resolveBootstrapSecretRefs(cfg.Bootstrap, secretValues); err != nil {
 		return err
 	}
 	updates, err := flattenConfigEnv(cfg, secretValues)
@@ -1329,9 +1720,9 @@ func Main() {
 				Sources: ufcli.EnvVars("OPEN_CHAT_CONFIG_OVERRIDE_ENV"),
 			},
 			// Registered so the password advertised by resolveBootSecretPassword
-			// (and the `config defines secret blocks` error) is a real flag rather
-			// than one urfave/cli rejects as undefined. The value is read from the
-			// raw args before command parsing; the flag only needs to exist here.
+			// is a real flag rather than one urfave/cli rejects as undefined. The
+			// value is read from the raw args before command parsing; the flag
+			// only needs to exist here.
 			&ufcli.StringFlag{
 				Name:    "secret-password",
 				Usage:   "password used to unseal config `secrets:` blocks at boot",
