@@ -407,6 +407,14 @@ func isPathTooLongError(err error) bool {
 }
 
 func loadOpenChatConfig(raw []byte, source string) (openChatConfig, error) {
+	return loadOpenChatConfigWithBootPassword(raw, source, nil)
+}
+
+// loadOpenChatConfigWithBootPassword loads the config document, passing the
+// lazy boot secret password resolver to registered integration config-file
+// resolvers (e.g. tvault-encrypted "$file." links). bootPassword may be nil
+// when the caller cannot supply a password; encrypted files then fail closed.
+func loadOpenChatConfigWithBootPassword(raw []byte, source string, bootPassword func() (string, error)) (openChatConfig, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return openChatConfig{}, nil
 	}
@@ -436,7 +444,7 @@ func loadOpenChatConfig(raw []byte, source string) (openChatConfig, error) {
 	if err := resolveOpenChatConfigYamlRefs(intermediate); err != nil {
 		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
 	}
-	if err := resolveOpenChatConfigLinkedFiles(intermediate, openChatConfigBaseDir(source)); err != nil {
+	if err := resolveOpenChatConfigLinkedFilesWithPassword(intermediate, openChatConfigBaseDir(source), source, bootPassword); err != nil {
 		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
 	}
 	converted, err := json.Marshal(intermediate)
@@ -647,6 +655,14 @@ const openChatFileRefPrefix = "$file."
 // decoded document with the content of the referenced text file. baseDir is the
 // directory the relative paths resolve against.
 func resolveOpenChatConfigLinkedFiles(doc map[string]interface{}, baseDir string) error {
+	return resolveOpenChatConfigLinkedFilesWithPassword(doc, baseDir, "", nil)
+}
+
+// resolveOpenChatConfigLinkedFilesWithPassword is resolveOpenChatConfigLinkedFiles
+// with registered integration file resolvers (for encrypted envelopes) and the
+// lazy boot password resolver they may use. Plaintext files resolve exactly as
+// before; a resolver error aborts startup (fail closed).
+func resolveOpenChatConfigLinkedFilesWithPassword(doc map[string]interface{}, baseDir, configSource string, bootPassword func() (string, error)) error {
 	if strings.TrimSpace(baseDir) == "" {
 		baseDir = "."
 	}
@@ -662,45 +678,76 @@ func resolveOpenChatConfigLinkedFiles(doc map[string]interface{}, baseDir string
 		if idx != 0 {
 			return nil, false, fmt.Errorf("%s links must be the entire config value (found one inside %q)", openChatFileRefPrefix, str)
 		}
-		content, err := readOpenChatLinkedFile(strings.TrimSpace(strings.TrimPrefix(str, openChatFileRefPrefix)), baseDir)
+		relPath := strings.TrimSpace(strings.TrimPrefix(str, openChatFileRefPrefix))
+		content, err := readOpenChatLinkedFileBytes(relPath, baseDir)
 		if err != nil {
 			return nil, false, err
 		}
-		return content, true, nil
+		for _, resolver := range integrationboot.ConfigFileResolvers() {
+			if !resolver.Enabled() {
+				continue
+			}
+			plaintext, handled, err := resolver.ResolveFile(context.Background(), integrationboot.ConfigFileRequest{
+				Path:         relPath,
+				BaseDir:      baseDir,
+				ConfigSource: configSource,
+				Raw:          content,
+				BootPassword: bootPassword,
+			})
+			if err != nil {
+				return nil, false, fmt.Errorf("%s%s: %w", openChatFileRefPrefix, relPath, err)
+			}
+			if handled {
+				if plaintext == nil {
+					plaintext = []byte{}
+				}
+				return string(plaintext), true, nil
+			}
+		}
+		return string(content), true, nil
 	}
 	return resolveRefsInValue(doc, resolve)
 }
 
-// readOpenChatLinkedFile reads the text file referenced by a "$file." link,
-// enforcing that it stays inside baseDir and really is a text file.
+// readOpenChatLinkedFile reads the text file referenced by a "$file." link.
 func readOpenChatLinkedFile(relPath, baseDir string) (string, error) {
+	content, err := readOpenChatLinkedFileBytes(relPath, baseDir)
+	if err != nil {
+		return "", err
+	}
+	return string(content), nil
+}
+
+// readOpenChatLinkedFileBytes reads the text file referenced by a "$file." link,
+// enforcing that it stays inside baseDir and really is a text file.
+func readOpenChatLinkedFileBytes(relPath, baseDir string) ([]byte, error) {
 	if relPath == "" {
-		return "", fmt.Errorf("%s link is missing a file path", openChatFileRefPrefix)
+		return nil, fmt.Errorf("%s link is missing a file path", openChatFileRefPrefix)
 	}
 	if filepath.IsAbs(relPath) {
-		return "", fmt.Errorf("%s%s must be a path relative to the config directory", openChatFileRefPrefix, relPath)
+		return nil, fmt.Errorf("%s%s must be a path relative to the config directory", openChatFileRefPrefix, relPath)
 	}
 	root := filepath.Clean(baseDir)
 	full := filepath.Join(root, filepath.FromSlash(relPath))
 	inside, err := filepath.Rel(root, full)
 	if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("%s%s points outside the config directory", openChatFileRefPrefix, relPath)
+		return nil, fmt.Errorf("%s%s points outside the config directory", openChatFileRefPrefix, relPath)
 	}
 	info, err := os.Stat(full)
 	if err != nil {
-		return "", fmt.Errorf("%s%s could not be read: %w", openChatFileRefPrefix, relPath, err)
+		return nil, fmt.Errorf("%s%s could not be read: %w", openChatFileRefPrefix, relPath, err)
 	}
 	if info.IsDir() {
-		return "", fmt.Errorf("%s%s is a directory, not a text file", openChatFileRefPrefix, relPath)
+		return nil, fmt.Errorf("%s%s is a directory, not a text file", openChatFileRefPrefix, relPath)
 	}
 	content, err := os.ReadFile(full)
 	if err != nil {
-		return "", fmt.Errorf("%s%s could not be read: %w", openChatFileRefPrefix, relPath, err)
+		return nil, fmt.Errorf("%s%s could not be read: %w", openChatFileRefPrefix, relPath, err)
 	}
 	if bytes.IndexByte(content, 0) >= 0 {
-		return "", fmt.Errorf("%s%s is not a text file", openChatFileRefPrefix, relPath)
+		return nil, fmt.Errorf("%s%s is not a text file", openChatFileRefPrefix, relPath)
 	}
-	return string(content), nil
+	return content, nil
 }
 
 // openChatConfigBaseDir returns the directory "$file." links resolve against:
@@ -975,12 +1022,21 @@ func resolveIntegrationSecretValue(value interface{}, secretValues map[string]st
 // resolveConfigSecretValues decrypts the config document's `secrets:` blocks
 // using the boot password. It returns nil when the document has no blocks.
 func resolveConfigSecretValues(cfg openChatConfig, args []string) (map[string]string, error) {
+	return resolveConfigSecretValuesWithPassword(cfg, func() (string, error) {
+		return resolveBootSecretPassword(args)
+	})
+}
+
+func resolveConfigSecretValuesWithPassword(cfg openChatConfig, bootPassword func() (string, error)) (map[string]string, error) {
 	if len(cfg.Secrets) == 0 {
 		return nil, nil
 	}
 	password := ""
 	if secretstore.ProviderRequiresPassword(secretstore.Active()) {
-		resolved, err := resolveBootSecretPassword(args)
+		if bootPassword == nil {
+			return nil, errors.New("config defines secret blocks but no boot password resolver is available")
+		}
+		resolved, err := bootPassword()
 		if err != nil {
 			return nil, err
 		}
@@ -1056,7 +1112,7 @@ func resolveBootSecretPassword(args []string) (string, error) {
 		return password, nil
 	}
 
-	return "", errors.New("config defines secret blocks but no password was provided; set --secret-password, OPEN_CHAT_SECRET_PASSWORD or OPEN_CHAT_SECRET_PASSWORD_FILE")
+	return "", errors.New("config requires a boot secret password (secret blocks or encrypted files) but none was provided; set --secret-password, OPEN_CHAT_SECRET_PASSWORD or OPEN_CHAT_SECRET_PASSWORD_FILE")
 }
 
 func normalizeOwners(raw []string) []string {
@@ -1241,11 +1297,25 @@ func applyOpenChatConfigBootstrap(args []string) error {
 		return nil
 	}
 
-	cfg, err := loadOpenChatConfig(raw, source)
+	// The boot password may be needed both by an encrypted "$file." resolver
+	// and by the document's `secrets:` blocks. Resolve it at most once (and
+	// lazily, so plaintext configs never prompt).
+	passwordResolved := false
+	passwordValue := ""
+	var passwordErr error
+	bootPassword := func() (string, error) {
+		if !passwordResolved {
+			passwordValue, passwordErr = resolveBootSecretPassword(args)
+			passwordResolved = true
+		}
+		return passwordValue, passwordErr
+	}
+
+	cfg, err := loadOpenChatConfigWithBootPassword(raw, source, bootPassword)
 	if err != nil {
 		return err
 	}
-	secretValues, err := resolveConfigSecretValues(cfg, args)
+	secretValues, err := resolveConfigSecretValuesWithPassword(cfg, bootPassword)
 	if err != nil {
 		return err
 	}
@@ -1329,9 +1399,9 @@ func Main() {
 				Sources: ufcli.EnvVars("OPEN_CHAT_CONFIG_OVERRIDE_ENV"),
 			},
 			// Registered so the password advertised by resolveBootSecretPassword
-			// (and the `config defines secret blocks` error) is a real flag rather
-			// than one urfave/cli rejects as undefined. The value is read from the
-			// raw args before command parsing; the flag only needs to exist here.
+			// is a real flag rather than one urfave/cli rejects as undefined. The
+			// value is read from the raw args before command parsing; the flag
+			// only needs to exist here.
 			&ufcli.StringFlag{
 				Name:    "secret-password",
 				Usage:   "password used to unseal config `secrets:` blocks at boot",

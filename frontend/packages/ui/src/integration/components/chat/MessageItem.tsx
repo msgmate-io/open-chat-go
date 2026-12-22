@@ -78,6 +78,7 @@ import {
   isInteractionStartGroupMessage,
   isInteractionStartRow,
 } from "../../lib/interaction-start-rows";
+import { useMessageToolCallDetails } from "./useMessageToolCallDetails";
 import { queuedReplyHintLabel } from "../../../lib/delivery-mode";
 import { MoreHorizontal } from "lucide-react";
 
@@ -1286,6 +1287,16 @@ export function BotMessageItem({
   const providerRetryEvent = resolveProviderRetryEvent(message.meta_data as Record<string, unknown> | undefined);
   const thinkTagExtraction = useMemo(() => extractThoughtsFromThinkTags(message.text), [message.text]);
   const normalizedMessageText = thinkTagExtraction.thoughts.length > 0 ? thinkTagExtraction.cleanText : (message.text || "");
+  const rawToolCalls = (message?.tool_calls || []) as MessageToolCall[];
+  // ci#1283: the persisted transcript only carries a compact tool-call summary
+  // (arguments_bytes/result_bytes). Hydrate one message's arguments/results on
+  // demand so expanding a tool call in the core rows or an integration-owned
+  // message body (for example the coder timeline) shows the real payload.
+  const toolCalls = useMessageToolCallDetails({
+    chatUUID,
+    messageUUID: message?.uuid,
+    toolCalls: rawToolCalls,
+  });
 
   // The chat UI extension is resolved here (not just for the message body) so
   // an extension that renders its confirmable actions inline can also suppress
@@ -1295,7 +1306,7 @@ export function BotMessageItem({
   const uiExtension = resolveChatUIExtensionForChat({
     chatBackend: chat?.config?.chat_backend ?? chat?.config?.backend,
     chat,
-    toolCalls: message?.tool_calls || [],
+    toolCalls: rawToolCalls,
   });
   const inlineConfirmableActions = Boolean(uiExtension?.inlineConfirmableActions);
   // An extension body that interleaves the reasoning blocks with its tool calls
@@ -1409,7 +1420,6 @@ export function BotMessageItem({
   const usesTurnSequence = timelineThoughts.length > 0 && !uiExtension?.MessageBody;
   const isPartialMessageUUID = typeof message.uuid === "string" && message.uuid.startsWith("partial_");
   const isQueuePending = isQueuePendingMessage(message);
-  const toolCalls = (message?.tool_calls || []) as MessageToolCall[];
   const toolCallLabel = toolCalls.length === 1 ? "1 tool call" : `${toolCalls.length} tool calls`;
   // The timeline mixes two kinds of block: the model's reasoning ("thought")
   // and its user-visible narration between calls ("text"). Both make the turn
@@ -1461,7 +1471,7 @@ export function BotMessageItem({
     queuePending: isQueuePending,
     hasText: normalizedMessageText.length > 0,
     hasThoughts: nonEmptyThoughts.length > 0,
-    toolCallCount: message?.tool_calls?.length ?? 0,
+    toolCallCount: toolCalls.length,
   });
   const executionBlockedReason = isPartialMessageUUID
     ? "Action is still syncing. Wait for the final message to appear, then execute."

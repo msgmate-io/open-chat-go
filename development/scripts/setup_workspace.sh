@@ -53,9 +53,20 @@ REPO_ROOT="$(cd "$REPO_ROOT" && pwd)"
 CI_REPO_URL="${OPENCHAT_CI_REPO_URL:-https://git.msgmate.io/msgmate-io/open-chat-go-ci}"
 CI_REF="main"
 PROFILE="${OPENCHAT_WORKSPACE_PROFILE:-full}"
+NETWORK_TIMEOUT="${OPENCHAT_GIT_NETWORK_TIMEOUT_SECONDS:-120}"
 
 log() { printf '[workspace-setup] %s\n' "$*" >&2; }
 die() { printf '[workspace-setup] error: %s\n' "$1" >&2; exit "${2:-1}"; }
+
+run_with_timeout() {
+  local seconds="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout --kill-after=10 "$seconds" "$@"
+  else
+    "$@"
+  fi
+}
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -65,6 +76,34 @@ while [ "$#" -gt 0 ]; do
     *) die "unknown argument: $1" 2 ;;
   esac
 done
+
+# Serialise setup runs for the same checkout. A sandbox setup command that is
+# retried while the first run is still alive used to race itself over
+# .git/config.lock, .git/shallow and the shared .venv, turning a slow first
+# attempt into a fatal second one. The lock lives inside .git so it never shows
+# up as an untracked file and is released automatically if the process dies.
+if [ -d "$REPO_ROOT/.git" ]; then
+  LOCK_FILE="$REPO_ROOT/.git/openchat-workspace-setup.lock"
+else
+  LOCK_FILE="$REPO_ROOT/.openchat-workspace-setup.lock"
+fi
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$LOCK_FILE"
+  flock 9
+fi
+
+retry() {
+  local attempts="$1" attempt=1
+  shift
+  while ! "$@"; do
+    if [ "$attempt" -ge "$attempts" ]; then
+      return 1
+    fi
+    log "retrying ($attempt/$attempts): $*"
+    sleep 3
+    attempt=$((attempt + 1))
+  done
+}
 
 # --- 1. credential discovery -------------------------------------------------
 # The private repositories live on git.msgmate.io. A missing credential must be
@@ -104,6 +143,12 @@ add_git_config() {
   export GIT_CONFIG_COUNT=$((index + 1))
 }
 add_git_config "url.https://oauth2:${forgejo_token}@git.msgmate.io/.insteadOf" "https://git.msgmate.io/"
+# Do not let a stalled HTTP/2 response hold the whole workspace setup until
+# its outer timeout: abort a transfer that makes no progress for 30s so the
+# callers below can retry it. This is inherited by the Python integration
+# manager's git subprocesses as well.
+add_git_config "http.lowSpeedLimit" "1000"
+add_git_config "http.lowSpeedTime" "30"
 
 # --- 2. pinned submodules ----------------------------------------------------
 # `development/build-tools` and the client libraries are submodules; a plain
@@ -111,14 +156,14 @@ add_git_config "url.https://oauth2:${forgejo_token}@git.msgmate.io/.insteadOf" "
 # fallback would then install from the network instead of the pinned checkout.
 if [ -f "$REPO_ROOT/.gitmodules" ]; then
   log "initialising pinned submodules"
-  git -C "$REPO_ROOT" submodule update --init --recursive >/dev/null
+  retry 2 git -C "$REPO_ROOT" submodule update --init --recursive >/dev/null
 fi
 
 # --- 3. private CI checkout --------------------------------------------------
 CI_DIR="$REPO_ROOT/development/ci"
 if [ -d "$CI_DIR/.git" ]; then
   log "updating the private CI checkout ($CI_DIR @ $CI_REF)"
-  git -C "$CI_DIR" fetch --depth 1 origin "$CI_REF" >/dev/null
+  retry 2 git -C "$CI_DIR" fetch --depth 1 origin "$CI_REF" >/dev/null
   git -C "$CI_DIR" checkout -q -f FETCH_HEAD
   # A previous `ci_fragment` (sparse) checkout only has openchat/; full-ci needs
   # the complete CI tooling tree.
@@ -127,9 +172,12 @@ if [ -d "$CI_DIR/.git" ]; then
   fi
 else
   log "cloning the private CI checkout ($CI_REPO_URL @ $CI_REF)"
-  rm -rf "$CI_DIR"
   mkdir -p "$(dirname "$CI_DIR")"
-  git clone --depth 1 --filter=blob:none --branch "$CI_REF" "$CI_REPO_URL" "$CI_DIR" >/dev/null
+  clone_ci() {
+    rm -rf "$CI_DIR"
+    git clone --depth 1 --filter=blob:none --branch "$CI_REF" "$CI_REPO_URL" "$CI_DIR" >/dev/null
+  }
+  retry 2 clone_ci
 fi
 [ -f "$CI_DIR/openchat/integrations.private.lock.json" ] \
   || die "the private CI checkout has no openchat/integrations.private.lock.json (ref $CI_REF)"
@@ -141,14 +189,14 @@ BUILD_TOOLS_PY="$(dirname "$BUILD_TOOLS")/python"
 [ -x "$BUILD_TOOLS_PY" ] || BUILD_TOOLS_PY="python3"
 
 log "setup --profile full-ci (private CI tooling, Helm chart, private fragment)"
-"$BUILD_TOOLS" --repo-root "$REPO_ROOT" setup --profile full-ci
+retry 2 run_with_timeout "$NETWORK_TIMEOUT" "$BUILD_TOOLS" --repo-root "$REPO_ROOT" setup --profile full-ci
 
 # --- 5. integration checkouts at the pinned commits --------------------------
 # --no-setup: the profile setup above already materialised the repositories; a
 # second `setup` for this profile would re-apply the sparse fragment checkout
 # over the full ci checkout.
 log "sync --profile $PROFILE --frozen (every integration at its locked commit)"
-"$BUILD_TOOLS" --repo-root "$REPO_ROOT" sync --profile "$PROFILE" --frozen --no-setup
+retry 3 run_with_timeout "$NETWORK_TIMEOUT" "$BUILD_TOOLS" --repo-root "$REPO_ROOT" sync --profile "$PROFILE" --frozen --no-setup
 
 # --- 6. Go workspace ---------------------------------------------------------
 log "resolve --profile $PROFILE (backend/go.work, imports, build tags)"
