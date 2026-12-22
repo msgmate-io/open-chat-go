@@ -155,6 +155,13 @@ RUN openchat-integrations resolve --profile "${INTEGRATION_PROFILE}" \
        fi
 
 ARG MVPAPP_VERSION=dockerbuild
+# ci#1771: the build context excludes .git (.dockerignore), so the source
+# revision the binary is built from must be handed in as build args. They are
+# stamped into the binary (backend/api/metrics.SOURCE_SHA / SOURCE_TREE) and
+# surfaced by the liveness/version endpoints, so a deployment can be verified
+# against the intended source revision instead of the bumped VERSION alone.
+ARG OPEN_CHAT_SOURCE_SHA=
+ARG OPEN_CHAT_SOURCE_TREE=
 RUN ls -alt
 # Cache the compiler's content-addressed build cache and the repo-local tool bin
 # (swag) so incremental builds only recompile the packages that actually changed

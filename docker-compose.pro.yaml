@@ -6,6 +6,10 @@ services:
       target: prod-alpine
       args:
         INTEGRATION_PROFILE: ${INTEGRATION_PROFILE:-core-only}
+        # ci#1771: build provenance stamped into the binary so a deployment can
+        # be verified against the intended source revision, not VERSION alone.
+        OPEN_CHAT_SOURCE_SHA: ${OPEN_CHAT_SOURCE_SHA:-}
+        OPEN_CHAT_SOURCE_TREE: ${OPEN_CHAT_SOURCE_TREE:-}
     ports:
       - 1984:1984
     environment:
