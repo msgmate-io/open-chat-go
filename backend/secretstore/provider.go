@@ -14,6 +14,12 @@ type SealParams struct {
 	OwnerUUID string
 	Scope     string
 	Label     string
+	// Location is the logical config location for the value (bound into v3
+	// associated data and shown in the tvault overview).
+	Location string
+	// KeyRef optionally binds the block to a named key. Empty uses the boot
+	// (server master) or session's default key.
+	KeyRef string
 	// Algorithm optionally pins the algorithm/provider. When empty the active
 	// provider's default algorithm is used.
 	Algorithm string
@@ -22,10 +28,12 @@ type SealParams struct {
 
 // AuthParams carries an authorization attempt for a provider. SessionKey is the
 // cache key (a session id, a bearer-token hash, or BootSessionKey). OwnerUUID
-// scopes the authorization for per-user providers.
+// scopes the authorization for per-user providers. KeyRef selects one of a
+// user's named keys (empty = legacy default key).
 type AuthParams struct {
 	OwnerUUID  string
 	SessionKey string
+	KeyRef     string
 	Password   string
 }
 
@@ -33,6 +41,7 @@ type AuthParams struct {
 type AuthResult struct {
 	ExpiresAt time.Time
 	OwnerUUID string
+	KeyRef    string
 }
 
 // Provider is implemented by each backing secret store (tvault, local-master).
