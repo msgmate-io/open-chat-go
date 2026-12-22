@@ -526,6 +526,10 @@ func BackendRouting(
 	// asserted against this file by server latency_route_test.go.
 	v1PrivateApis.HandleFunc(obs.RouteMessagesList, obs.HotRoute(obs.RouteMessagesList, chatsHandler.ListMessages))
 	v1PrivateApis.HandleFunc(obs.RouteStreamingMessage, obs.HotRoute(obs.RouteStreamingMessage, chatsHandler.GetStreamingMessage))
+	// ci#1283: tool-call arguments/results live in message_tool_call_details, so
+	// the transcript list only carries the compact summary and an expanded
+	// widget fetches its full payload on demand.
+	v1PrivateApis.HandleFunc("GET /chats/{chat_uuid}/messages/{message_uuid}/tool-calls", chatsHandler.GetMessageToolCalls)
 	v1PrivateApis.HandleFunc("GET /chats/{chat_uuid}", chatsHandler.GetChat)
 	v1PrivateApis.HandleFunc("DELETE /chats/{chat_uuid}", chatsHandler.Delete)
 	v1PrivateApis.HandleFunc("PUT /chats/{chat_uuid}/settings", chatsHandler.UpdateSettings)
