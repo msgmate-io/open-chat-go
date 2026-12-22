@@ -54,6 +54,11 @@ profiles:
     # `!community_ssh`.
     - community_sandboxes
     - community_ssh
+    # The paid-harness path: run a user's Claude Code / OpenCode subscription
+    # inside a community sandbox. It is public and built on the public sandbox/SSH
+    # contracts above, so a private deployment that replaces those with
+    # `docker_sandbox`/`ssh` does not select it.
+    - harness_in_harness
   # The public coding profile: the thin Community Coder integration plus the
   # base integrations the core itself imports. It shares the coder turn
   # hooks/policy with the private `msgmate_coder` integration through the public
@@ -67,6 +72,7 @@ profiles:
     - community_coder
     - community_sandboxes
     - community_ssh
+    - harness_in_harness
     # NOTE: `tui` must not be listed here. The TUI is a *private* integration;
     # its profile membership is contributed by the private manifest fragment
     # (`development/ci/openchat/integrations.private.yaml`), which adds it to
@@ -103,6 +109,27 @@ integrations:
     private: false
     depends_on:
       - community_ssh
+
+  # Runs a paid coding harness (Claude Code, OpenCode) inside a community sandbox
+  # and lets it answer coding chats. The sandbox is the outer harness, the CLI the
+  # inner one: provisioning comes from `community_sandboxes`, the transport from
+  # `community_ssh`. See open-chat-go-ci#1826.
+  harness_in_harness:
+    module: github.com/msgmate-io/harness-in-harness-integration
+    import: github.com/msgmate-io/harness-in-harness-integration
+    source: git
+    repo: https://git.msgmate.io/open-chat/open-chat-go-harness-in-harness-integration
+    ref: main
+    path: clients/integrations/harness_in_harness_integration
+    private: false
+    depends_on:
+      - community_sandboxes
+      - community_ssh
+      - go_client
+      - rest_api_tool
+    # No `frontend` contribution: its management page is a single embedded HTML
+    # document (`frontend_assets/bindings/index.html`) served by the backend, like
+    # the community sandboxes/SSH pages, so there is no Vike page set to link.
 
   community_ssh:
     module: github.com/msgmate-io/open-chat-go-community-ssh-integration
