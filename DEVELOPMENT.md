@@ -425,12 +425,35 @@ python3 -m venv .venv
 
 | Profile | Includes | Extra repos |
 | --- | --- | --- |
-| `core-only` (default) | `mcp`, `rest_api_tool`, `go_client`, `community_coder` | – |
-| `community-coder` | public coder + base integrations (the private `tui` client is added by the private `default` profile) | – |
+| `core-only` (default) | `mcp`, `rest_api_tool`, `go_client`, `community_coder`, `community_sandboxes`, `community_ssh` | – |
+| `community-coder` | public coder + community sandboxes/ssh + base integrations (the private `tui` client is added by the private `default` profile) | – |
 | `default` | core integrations plus deployment-provided integrations | profile setup |
 | `full` | every integration | profile setup |
 | `full-ci` | every integration plus private CI tooling | profile setup |
 | `full-android` | full profile plus the mobile client | profile setup |
+
+### The community coding stack
+
+`core-only` (and `community-coder`) ship the public coding stack:
+
+- `community_coder` — the coder agent (turn hooks and policy).
+- `community_sandboxes` — a minimal Docker sandbox: one image, one `coding`
+  template, owner-scoped lifecycle, and the `coder_bash` / `coder_read` /
+  `coder_write` / `coder_edit` / `coder_list` / `coder_glob` / `coder_grep` tool
+  surface a public build otherwise lacks.
+- `community_ssh` — owner-scoped keys/servers, command execution, an interactive
+  shell websocket, and the reverse relay (`open-chat community-ssh relay
+  --folder <path>`) that exposes a local folder without an inbound port. It is
+  also the SSH transport the sandbox integration delegates to.
+
+They are the public counterparts of the private `msgmate_coder` / `docker_sandbox`
+/ `ssh` integrations and are mutually exclusive with them: the private profiles
+exclude the community ids with `!community_coder`, `!community_sandboxes` and
+`!community_ssh`, and
+[`backend/integrations/profile_exclusion_test.go`](backend/integrations/profile_exclusion_test.go)
+fails when a profile selects both halves of a pair. The sandbox image is built
+from the integration repository:
+`docker build -t community-coding-sandbox ./sandboxes/coding`.
 
 ```bash
 # Local development (Compose runs the integration-sync service for you)

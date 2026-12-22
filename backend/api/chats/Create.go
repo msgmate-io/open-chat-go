@@ -14,6 +14,8 @@ import (
 	"time"
 
 	extiface "github.com/msgmate-io/go-integration-interface/integrationinterface"
+	toolinterface "github.com/msgmate-io/go-tool-interface/toolinterface"
+	restapitoolintegration "github.com/msgmate-io/rest-api-tool-integration"
 	"gorm.io/gorm"
 
 	"backend/agentdefaults"
@@ -42,10 +44,112 @@ func applySharedConfigDefaults(config map[string]interface{}) map[string]interfa
 	// The coder integration owns the agent defaults (auto-consolidation ci#653,
 	// dev-agent hive-mind ci#757, autonomous confirmation ci#506).
 	withAgent, _ := agentdefaults.ApplyAgentDefaults(withDefaults)
+	// A tool_init entry for a compiled-in integration tool implicitly enables
+	// that tool on the bot-interaction path (ci#819). This direct chat-creation
+	// path must apply the same rule, otherwise a bot configured with a
+	// per-tool default such as tool_init.git_repo_index_read.repository_name
+	// silently drops the tool from the model's tool list when the chat is
+	// started from the composer instead of through /bots/{id}/interactions.
+	withAgent = enableStaticToolsReferencedByToolInit(withAgent)
 	// ci#709: record the per-chat tool-call budget snapshot so the budget a chat
 	// was started with survives a re-attach and a re-provision and stays
 	// inspectable as structured state.
 	return toolbudget.WithToolCallBudgetSnapshot(withAgent, time.Now())
+}
+
+// enableStaticToolsReferencedByToolInit appends tools named by
+// default_shared_config.tool_init keys to the configured tool list when they
+// resolve to a compiled-in integration tool. Unknown keys are left alone here;
+// bot validation still reports them on the interaction path. The input map is
+// mutated in place and returned for convenience.
+func enableStaticToolsReferencedByToolInit(config map[string]interface{}) map[string]interface{} {
+	if config == nil {
+		return nil
+	}
+	knownExternal := map[string]struct{}{}
+	for _, def := range toolinterface.List() {
+		if name := strings.TrimSpace(def.Name); name != "" {
+			knownExternal[name] = struct{}{}
+		}
+	}
+	return enableToolsReferencedByToolInit(config, func(name string) bool {
+		_, ok := knownExternal[name]
+		return ok
+	})
+}
+
+// enableToolsReferencedByToolInit is the resolver-parameterised helper shared
+// by the chat-creation path and its unit tests.
+func enableToolsReferencedByToolInit(config map[string]interface{}, available func(string) bool) map[string]interface{} {
+	if config == nil || available == nil {
+		return config
+	}
+	toolInit, ok := config["tool_init"].(map[string]interface{})
+	if !ok || len(toolInit) == 0 {
+		return config
+	}
+	configured := configuredToolNameSet(config["tools"])
+	for key := range toolInit {
+		trimmed := strings.TrimSpace(key)
+		if trimmed == "" {
+			continue
+		}
+		actual := normalizeToolInitKey(trimmed)
+		if actual == "" || configured[trimmed] || configured[actual] {
+			continue
+		}
+		if !available(actual) {
+			continue
+		}
+		config["tools"] = appendConfiguredTool(config["tools"], trimmed)
+		configured[trimmed] = true
+		configured[actual] = true
+	}
+	return config
+}
+
+func normalizeToolInitKey(key string) string {
+	trimmed := strings.TrimSpace(key)
+	if strings.HasPrefix(trimmed, "interaction_start:") || strings.HasPrefix(trimmed, "interaction_complete:") {
+		if parts := strings.SplitN(trimmed, ":", 2); len(parts) == 2 {
+			return strings.TrimSpace(parts[1])
+		}
+	}
+	return trimmed
+}
+
+func configuredToolNameSet(toolsRaw interface{}) map[string]bool {
+	out := map[string]bool{}
+	switch typed := toolsRaw.(type) {
+	case []string:
+		for _, name := range typed {
+			if trimmed := strings.TrimSpace(name); trimmed != "" {
+				out[trimmed] = true
+			}
+		}
+	case []interface{}:
+		for _, raw := range typed {
+			if name, ok := raw.(string); ok {
+				if trimmed := strings.TrimSpace(name); trimmed != "" {
+					out[trimmed] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+func appendConfiguredTool(toolsRaw interface{}, name string) interface{} {
+	switch typed := toolsRaw.(type) {
+	case nil:
+		return []interface{}{name}
+	case []string:
+		return append(append([]string(nil), typed...), name)
+	case []interface{}:
+		return append(append([]interface{}(nil), typed...), name)
+	default:
+		return toolsRaw
+	}
 }
 
 // TODO: should also supply user Id
@@ -129,6 +233,9 @@ func resolveSharedConfigForChat(DB *gorm.DB, botUser database.User, requestShare
 			return nil, nil
 		}
 		withDefaults := applySharedConfigDefaults(requestSharedConfig)
+		if err := attachDynamicToolSnapshots(withDefaults, dynamicRESTToolResolver(DB, botUser.ID)); err != nil {
+			return nil, err
+		}
 		return withDefaults, nil
 	}
 	var runtime database.BotRuntimeConfig
@@ -156,7 +263,105 @@ func resolveSharedConfigForChat(DB *gorm.DB, botUser database.User, requestShare
 		resolved = applyModelConfigBindingForUser(DB, runtime.OwnerUserId, merged)
 	}
 	withDefaults := applySharedConfigDefaults(resolved)
+	// A chat started directly (the UI composer or a recorder) never passes
+	// through the bot-interaction path that attaches `dynamic_tools`. Without
+	// the snapshot of each configured REST tool the model receives only a name
+	// in `tools` and no function definition, so it cannot call the tool at all.
+	// Attach the owner's registered dynamic tools here as well; unknown names
+	// (static tools, MCP tools) are simply left alone.
+	if err := attachDynamicToolSnapshots(withDefaults, dynamicRESTToolResolver(DB, runtime.OwnerUserId)); err != nil {
+		return nil, err
+	}
 	return withDefaults, nil
+}
+
+// dynamicToolResolver resolves one configured tool name to the provider-facing
+// snapshot of a user's dynamic REST tool. found=false means the name is not a
+// dynamic REST tool (it may be static or MCP-configured).
+type dynamicToolResolver func(name string) (snapshot map[string]interface{}, found bool, err error)
+
+// attachDynamicToolSnapshots fills `dynamic_tools` for every name in `tools`
+// that resolves to a registered dynamic REST tool. Explicit snapshots already
+// present in the config always win.
+func attachDynamicToolSnapshots(config map[string]interface{}, resolve dynamicToolResolver) error {
+	if config == nil || resolve == nil {
+		return nil
+	}
+	names, ok := configuredToolNames(config["tools"])
+	if !ok || len(names) == 0 {
+		return nil
+	}
+	snapshots, _ := config["dynamic_tools"].(map[string]interface{})
+	if snapshots == nil {
+		snapshots = map[string]interface{}{}
+	}
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if _, exists := snapshots[name]; exists {
+			continue
+		}
+		snapshot, found, err := resolve(name)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		snapshots[name] = snapshot
+	}
+	if len(snapshots) > 0 {
+		config["dynamic_tools"] = snapshots
+	}
+	return nil
+}
+
+func configuredToolNames(value interface{}) ([]string, bool) {
+	switch typed := value.(type) {
+	case []string:
+		return typed, true
+	case []interface{}:
+		names := make([]string, 0, len(typed))
+		for _, entry := range typed {
+			if name, ok := entry.(string); ok {
+				names = append(names, name)
+			}
+		}
+		return names, true
+	default:
+		return nil, false
+	}
+}
+
+func dynamicRESTToolResolver(DB *gorm.DB, ownerUserID uint) dynamicToolResolver {
+	return func(name string) (map[string]interface{}, bool, error) {
+		row, err := restapitoolintegration.ResolveUserDynamicRESTToolByName(DB, ownerUserID, name)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) || dynamicToolTableMissing(err) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		return restapitoolintegration.BuildDynamicRESTToolSnapshot(*row), true, nil
+	}
+}
+
+// dynamicToolTableMissing reports the integration table not being migrated in
+// this deployment (or this package's SQLite test schema). No dynamic REST tool
+// can exist without the table, so the name is simply not a dynamic tool.
+func dynamicToolTableMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	if !strings.Contains(message, "dynamic_rest_tools") {
+		return false
+	}
+	return strings.Contains(message, "no such table") ||
+		strings.Contains(message, "does not exist") ||
+		strings.Contains(message, "undefined table")
 }
 
 // Create a chat
@@ -244,6 +449,46 @@ func (h *ChatsHandler) Create(w http.ResponseWriter, r *http.Request) {
 	DB.Create(&chat)
 	DB.Preload("User1").Preload("User2").Preload("LatestMessage").First(&chat, chat.ID)
 
+	// Resolve the shared config before the first message is persisted so the
+	// interaction_start pipeline declaration is known when deciding whether the
+	// message must be held pending until the startup rows exist.
+	resolvedSharedConfig, resolveSharedErr := resolveSharedConfigForChat(DB, otherUser, data.SharedConfig)
+	if resolveSharedErr != nil {
+		http.Error(w, "Failed to resolve shared_config", http.StatusInternalServerError)
+		return
+	}
+	// ci#756: the chat-create path must apply the same native-coder dev setup as
+	// the bot-dispatch path. Without this, a chat started directly against a repo
+	// reached the first LLM turn with no submodules and no build tooling. The
+	// repository comes from the interaction's repo:<...> tag (or the selected
+	// workspace's git_repo); an explicit coder_sandbox_setup_commands script wins.
+	if resolvedSharedConfig != nil {
+		// ci#756: apply the coder integration's chat-create dev set-up (a
+		// non-coder config is returned unchanged by the integration).
+		var toolInit map[string]interface{}
+		if data.SharedConfig != nil {
+			toolInit, _ = data.SharedConfig["tool_init"].(map[string]interface{})
+		}
+		resolvedSharedConfig, _ = agentdefaults.ApplyAgentChatSetup(resolvedSharedConfig, data.Tags, toolInit)
+	}
+	if resolvedSharedConfig != nil {
+		configData, err := json.Marshal(resolvedSharedConfig)
+		if err != nil {
+			http.Error(w, "Invalid shared_config JSON", http.StatusBadRequest)
+			return
+		}
+		sharedConfig := database.SharedChatConfig{
+			ChatId:     chat.ID,
+			ConfigData: configData,
+		}
+		DB.Create(&sharedConfig)
+		chat.SharedConfigId = &sharedConfig.ID
+		chat.SharedConfig = &sharedConfig
+		DB.Save(&chat)
+	}
+
+	deferForInteractionStart := ShouldDeferMessageForInteractionStart(DB, chat.ID, resolvedSharedConfig, user.IsAutomated, otherUser.IsAutomated)
+
 	var createdMessage *database.Message
 
 	if data.FirstMessage != "" || len(data.Attachments) > 0 {
@@ -284,45 +529,25 @@ func (h *ChatsHandler) Create(w http.ResponseWriter, r *http.Request) {
 			Text:       &data.FirstMessage,
 			MetaData:   database.JSONRaw(metaData),
 		}
+		if deferForInteractionStart {
+			if err := MarkMessageInteractionStartPending(&message); err != nil {
+				http.Error(w, "Failed to prepare message metadata", http.StatusInternalServerError)
+				return
+			}
+		}
 		DB.Create(&message)
+		if deferForInteractionStart {
+			// Hide the message from the transcript until interaction_start has
+			// completed; the worker un-deletes it after the startup rows.
+			if err := DB.Delete(&message).Error; err != nil {
+				http.Error(w, "Failed to hold message pending startup", http.StatusInternalServerError)
+				return
+			}
+		} else {
+			chat.LatestMessageId = &message.ID
+			DB.Save(&chat)
+		}
 		createdMessage = &message
-		chat.LatestMessageId = &message.ID
-		DB.Save(&chat)
-	}
-
-	resolvedSharedConfig, resolveSharedErr := resolveSharedConfigForChat(DB, otherUser, data.SharedConfig)
-	if resolveSharedErr != nil {
-		http.Error(w, "Failed to resolve shared_config", http.StatusInternalServerError)
-		return
-	}
-	// ci#756: the chat-create path must apply the same native-coder dev setup as
-	// the bot-dispatch path. Without this, a chat started directly against a repo
-	// reached the first LLM turn with no submodules and no build tooling. The
-	// repository comes from the interaction's repo:<...> tag (or the selected
-	// workspace's git_repo); an explicit coder_sandbox_setup_commands script wins.
-	if resolvedSharedConfig != nil {
-		// ci#756: apply the coder integration's chat-create dev set-up (a
-		// non-coder config is returned unchanged by the integration).
-		var toolInit map[string]interface{}
-		if data.SharedConfig != nil {
-			toolInit, _ = data.SharedConfig["tool_init"].(map[string]interface{})
-		}
-		resolvedSharedConfig, _ = agentdefaults.ApplyAgentChatSetup(resolvedSharedConfig, data.Tags, toolInit)
-	}
-	if resolvedSharedConfig != nil {
-		configData, err := json.Marshal(resolvedSharedConfig)
-		if err != nil {
-			http.Error(w, "Invalid shared_config JSON", http.StatusBadRequest)
-			return
-		}
-		sharedConfig := database.SharedChatConfig{
-			ChatId:     chat.ID,
-			ConfigData: configData,
-		}
-		DB.Create(&sharedConfig)
-		chat.SharedConfigId = &sharedConfig.ID
-		chat.SharedConfig = &sharedConfig
-		DB.Save(&chat)
 	}
 
 	if data.FirstMessage != "" || len(data.Attachments) > 0 {
@@ -332,11 +557,18 @@ func (h *ChatsHandler) Create(w http.ResponseWriter, r *http.Request) {
 			if clientErr != nil || inspectorErr != nil {
 				logging.Errorf("Failed to access async queue for initial bot reply: clientErr=%v inspectorErr=%v", clientErr, inspectorErr)
 			} else {
-				if _, enqueueErr := workqueue.EnqueueBotReply(queueClient, queueInspector, workqueue.BotReplyPayload{
+				payload := workqueue.BotReplyPayload{
 					ChatUUID:    chat.UUID,
 					MessageUUID: createdMessage.UUID,
 					BotUserID:   otherUser.ID,
-				}); enqueueErr != nil {
+				}
+				var enqueueErr error
+				if deferForInteractionStart {
+					_, enqueueErr = workqueue.EnqueueBotReplyForPendingStartup(queueClient, queueInspector, payload)
+				} else {
+					_, enqueueErr = workqueue.EnqueueBotReply(queueClient, queueInspector, payload)
+				}
+				if enqueueErr != nil {
 					logging.Errorf("Failed to enqueue initial bot reply for chat %s: %v", chat.UUID, enqueueErr)
 				}
 			}

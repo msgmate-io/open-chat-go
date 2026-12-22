@@ -48,7 +48,12 @@ jobs:
 
       - name: Dispatch full build and release workflow
         env:
-          CI_DISPATCH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
+          # forgejo-api.sh reads CI_FORGEJO_TOKEN; binding the dispatch token
+          # only under an unrecognised name made the helper fall back to the
+          # runner's own FORGEJO_TOKEN, which cannot see the private CI repo
+          # and turned every dispatch into HTTP 404 "The target couldn't be
+          # found." (ci#1812)
+          CI_FORGEJO_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
           TARGET_REF: ${{ github.ref_name }}
           SOURCE_SHA: ${{ github.sha }}
         run: |

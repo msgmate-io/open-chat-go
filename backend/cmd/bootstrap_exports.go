@@ -9,6 +9,15 @@ func ApplyBotBootstrapConfigFiles(DB *gorm.DB, paths []string, validateStrength 
 	return applyBotBootstrapConfigFiles(DB, paths, validateStrength)
 }
 
+// ApplyBotBootstrapConfigFilesWithInheritableBots is ApplyBotBootstrapConfigFiles
+// plus the integration-provided bootstrap bots a declared bot may inherit from
+// through `implement_from_bot`. Embedders that know their integration bot
+// declarations should call this one so a bot can be defined from an integration
+// default bot in the same startup pass.
+func ApplyBotBootstrapConfigFilesWithInheritableBots(DB *gorm.DB, paths []string, validateStrength bool, integrationBots []InheritableBotConfig) error {
+	return applyBotBootstrapConfigFilesWithInheritance(DB, paths, validateStrength, integrationBots)
+}
+
 func ApplyIntegrationBotBootstrapConfigs(DB *gorm.DB, sourcePrefix string, configs []extiface.BotBootstrapConfig, validateStrength bool) error {
 	return applyIntegrationBotBootstrapConfigs(DB, sourcePrefix, configs, validateStrength)
 }

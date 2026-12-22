@@ -1,6 +1,7 @@
 package msgmate
 
 import (
+	tooldefs "backend/api/msgmate/tools"
 	"backend/logging"
 	"backend/providerregistry"
 	"backend/suspend"
@@ -299,6 +300,30 @@ func printToolDefinition(tool Tool) {
 }
 
 func buildConfirmationSuggestion(toolName string, toolInput interface{}, continueAfterExecute bool) string {
+	return buildConfirmationSuggestionWithContract(
+		toolName,
+		toolInput,
+		tooldefs.NewConfirmationContract(true, false, "", continueAfterExecute),
+		"",
+	)
+}
+
+// buildConfirmationSuggestionWithContract builds the stored tool result of a
+// call that paused for user confirmation (ci#1116, ci#1688).
+//
+// It carries both halves of the pause in one payload:
+//
+//   - the legacy confirm-action keys (type/tool_name/tool_input/status/...), so
+//     existing clients and the confirm/reject API keep working unchanged;
+//   - the unified confirmation contract under `confirmation_contract`, so a
+//     consumer can render *why* the call is paused and whether the approval
+//     request belongs in its own message;
+//   - the model-facing pause result under `pause_result`, which is the same
+//     text the model is handed for the interrupted call. Keeping it on the row
+//     means the replay path (confirmationResultForModel) can return exactly what
+//     the model already saw instead of re-deriving it, so the replayed prompt
+//     prefix stays byte-identical and the provider prompt cache still hits.
+func buildConfirmationSuggestionWithContract(toolName string, toolInput interface{}, contract tooldefs.ConfirmationContract, pauseModelResult string) string {
 	payload := map[string]interface{}{
 		"type":                  "confirm-action",
 		"requires_confirmation": true,
@@ -307,12 +332,21 @@ func buildConfirmationSuggestion(toolName string, toolInput interface{}, continu
 		"tool_input":            toolInput,
 		"status":                "pending_confirmation",
 	}
-	if continueAfterExecute {
+	if contract.ContinueAfterExecute {
 		payload["continue_after_execute"] = true
+	}
+	if encoded, err := json.Marshal(contract); err == nil {
+		var contractPayload map[string]interface{}
+		if err := json.Unmarshal(encoded, &contractPayload); err == nil && len(contractPayload) > 0 {
+			payload["confirmation_contract"] = contractPayload
+		}
+	}
+	if trimmed := strings.TrimSpace(pauseModelResult); trimmed != "" {
+		payload["pause_result"] = trimmed
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
-		if continueAfterExecute {
+		if contract.ContinueAfterExecute {
 			return "{\"type\":\"confirm-action\",\"requires_confirmation\":true,\"status\":\"pending_confirmation\",\"continue_after_execute\":true}"
 		}
 		return "{\"type\":\"confirm-action\",\"requires_confirmation\":true,\"status\":\"pending_confirmation\"}"
@@ -360,10 +394,65 @@ func buildConfirmationPauseModelResult(toolName, blockMessage string) string {
 // The substitution is deterministic, so the replayed prompt prefix stays
 // byte-identical between turns and the provider prompt cache still hits.
 func confirmationResultForModel(toolName, stored string) string {
-	if isConfirmActionPayload(stored) {
-		return buildConfirmationPauseModelResult(toolName, "")
+	if !isConfirmActionPayload(stored) {
+		return stored
 	}
-	return stored
+	// ci#1688: the pause result is folded into the payload, so the replay hands
+	// the model the exact text it saw when the call paused. That is what keeps
+	// the replayed prefix byte-identical when the tool supplied its own block
+	// message (the pre-contract path re-derived the generic guidance instead).
+	if pause, ok := confirmationPauseResultFromPayload(stored); ok {
+		return pause
+	}
+	return buildConfirmationPauseModelResult(toolName, "")
+}
+
+// confirmationPauseResultFromPayload reads the model-facing pause result stored
+// inside a confirm-action payload (ci#1688). It returns false for any other
+// payload shape, so a payload written before the contract existed still falls
+// back to the derived guidance.
+func confirmationPauseResultFromPayload(raw string) (string, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return "", false
+	}
+	var payload map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return "", false
+	}
+	if typeValue, _ := payload["type"].(string); typeValue != "confirm-action" {
+		return "", false
+	}
+	pause, _ := payload["pause_result"].(string)
+	pause = strings.TrimSpace(pause)
+	if pause == "" {
+		return "", false
+	}
+	return pause, true
+}
+
+// confirmationContractFromPayload reads the unified contract a paused call
+// folded into its confirm-action payload (ci#1688). A payload written before the
+// contract existed yields the zero contract, which parses as not_required.
+func confirmationContractFromPayload(raw string) tooldefs.ConfirmationContract {
+	if strings.TrimSpace(raw) == "" {
+		return tooldefs.ConfirmationContract{Outcome: tooldefs.ConfirmationNotRequired}
+	}
+	var payload map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return tooldefs.ConfirmationContract{Outcome: tooldefs.ConfirmationNotRequired}
+	}
+	if typeValue, _ := payload["type"].(string); typeValue != "confirm-action" {
+		return tooldefs.ConfirmationContract{Outcome: tooldefs.ConfirmationNotRequired}
+	}
+	contractValue, ok := payload["confirmation_contract"]
+	if !ok {
+		return tooldefs.ConfirmationContract{Outcome: tooldefs.ConfirmationNotRequired}
+	}
+	encoded, err := json.Marshal(contractValue)
+	if err != nil {
+		return tooldefs.ConfirmationContract{Outcome: tooldefs.ConfirmationNotRequired}
+	}
+	return tooldefs.ParseConfirmationContract(string(encoded))
 }
 
 func buildToolErrorPlaceholder(toolName string, runErr error) string {
@@ -657,6 +746,7 @@ func streamChatCompletion(
 		aiResponseComplete := false
 		emptyContinuationRetried := false
 		malformedInlineToolCallRetried := false
+		inlineImageFallbackRetried := false
 		// ci#1065: a turn must never settle on an empty final message. A round
 		// that would settle the turn while the turn already ran tool calls and
 		// its assistant content is empty (provider reasoning does not count as
@@ -768,6 +858,17 @@ func streamChatCompletion(
 				// re-run the generation after a stop).
 				if ctx.Err() != nil {
 					break
+				}
+				// A provider/model that rejects multimodal image tool content
+				// must not fail the whole turn: retry once with the images
+				// stripped back to their text summaries plus an explicit note.
+				if !inlineImageFallbackRetried && isInlineImageRejectedError(err) {
+					if stripped, changed := stripInlineImagesForProviderRetry(currentMessages, err.Error()); changed {
+						inlineImageFallbackRetried = true
+						currentMessages = stripped
+						logging.Warnf("Provider rejected inline image tool content; retrying once with text summaries: %v", err)
+						continue
+					}
 				}
 				// Never retry mid-stream failures (they may have already
 				// emitted partial output) or context-window errors (they have
@@ -1285,33 +1386,56 @@ func appendExecutedToolCalls(
 			call.result = rewritten
 		}
 
-		modelToolResult, cut := truncateToolResultForTool(call.result, call.name, limits)
-		// ci#739: a failed `coder_*` call whose output shows the sandbox
-		// toolchain was not on PATH or the private integration modules were
-		// never materialized is a workspace-provisioning problem, not a code
-		// defect. Append the readiness guidance *after* truncation so the
-		// budget can never cut it off, and only for failed calls so a
-		// successful run whose output happens to mention a module is untouched.
-		if call.status == ToolCallStatusFailed {
-			// The readiness guidance is owned by the integration-owned agent
-			// turn (HostVersion 5) via its ToolFailureGuidance hook.
-			if framed, ok := agentToolFailureGuidance(ctx, call.name, modelToolResult); ok {
-				modelToolResult = framed
+		// An inline-image tool result becomes a multimodal `tool` message
+		// (text summary + image_url part) and is governed by the separate
+		// inline-image budget, never by the text per-tool cap. A plain result
+		// keeps the existing string + truncation path unchanged.
+		modelContent, imageAttached := InlineImageToolResultContent(call.result, inlineImageBudgetForLimits(limits))
+		cut := false
+		if imageAttached {
+			if call.status == ToolCallStatusFailed {
+				if parts, ok := modelContent.([]map[string]interface{}); ok && len(parts) > 0 {
+					if summary, ok := parts[0]["text"].(string); ok {
+						if framed, ok := agentToolFailureGuidance(ctx, call.name, summary); ok {
+							parts[0]["text"] = framed
+						}
+					}
+				}
 			}
+		} else {
+			modelToolResult, wasCut := modelContent.(string)
+			if !wasCut {
+				modelToolResult = call.result
+			}
+			modelToolResult, cut = truncateToolResultForTool(modelToolResult, call.name, limits)
+			// ci#739: a failed `coder_*` call whose output shows the sandbox
+			// toolchain was not on PATH or the private integration modules were
+			// never materialized is a workspace-provisioning problem, not a code
+			// defect. Append the readiness guidance *after* truncation so the
+			// budget can never cut it off, and only for failed calls so a
+			// successful run whose output happens to mention a module is untouched.
+			if call.status == ToolCallStatusFailed {
+				// The readiness guidance is owned by the integration-owned agent
+				// turn (HostVersion 5) via its ToolFailureGuidance hook.
+				if framed, ok := agentToolFailureGuidance(ctx, call.name, modelToolResult); ok {
+					modelToolResult = framed
+				}
+			}
+			modelContent = modelToolResult
 		}
 		if cut {
 			truncatedResults++
 			logging.Debugf(
 				"Truncated tool result for model context (%d -> %d chars): %s (ci#680 per-tool output budget)",
 				len(call.result),
-				len(modelToolResult),
+				len(modelContent.(string)),
 				call.name,
 			)
 		}
 		messages = append(messages, map[string]interface{}{
 			"role":         "tool",
 			"tool_call_id": call.id,
-			"content":      modelToolResult,
+			"content":      modelContent,
 		})
 		appended = append(appended, call)
 	}
@@ -2158,8 +2282,12 @@ func processParsedToolCall(
 	logging.Debugf("Tool ID: %s", id)
 	logging.Debugf("Arguments: %s", arguments)
 
+	// Observation/input tools (computer_use_screenshot, computer_use_key, ...)
+	// declare Repeatable: every call must run, because its result reflects new
+	// state or its side effect (a repeated Enter press) must happen again.
+	repeatable := tool.GetRepeatable()
 	contentSignature := fmt.Sprintf("%s:%s", name, strings.TrimSpace(arguments))
-	if cachedResult, alreadyExecuted := executedToolResults[contentSignature]; alreadyExecuted {
+	if cachedResult, alreadyExecuted := executedToolResults[contentSignature]; alreadyExecuted && !repeatable {
 		// Only successful calls are cached, so a cache hit is a repeat of a call
 		// that already succeeded. Failures are deliberately not cached: the state
 		// may change between two identical calls (e.g. a coding workspace becomes
@@ -2245,18 +2373,23 @@ func processParsedToolCall(
 	// the sandbox (node capacity), which is reported to the model with its own
 	// guidance and starts the process-wide provisioning cooldown.
 	toolSandboxCapacity := false
-	requiresConfirmation, resolvedResult := tool.ResolveConfirmation(toolInput)
+	// ci#1688: resolve the confirmation state through the shared contract so
+	// core tools and integration-provided tools are handled uniformly.
+	confirmation, resolvedResult := ResolveToolConfirmation(tool, toolInput)
+	requiresConfirmation := confirmation.BlocksExecution()
 	switch {
 	case requiresConfirmation:
-		continueAfterExecute := tool.GetStopOnFirstConfirmableToolCall()
-		toolResult = buildConfirmationSuggestion(tool.GetToolName(), toolInput, continueAfterExecute)
-		status = ToolCallStatusPendingConfirmation
-
 		// ci#1116: the model-facing result is the shared pending-confirmation
 		// guidance (or the tool's own block message), not the bare
 		// confirm-action payload, so the agent knows a human is in the loop
 		// instead of re-issuing the call.
-		result.result = buildConfirmationPauseModelResult(tool.GetToolName(), tool.GetConfirmationBlockMessage())
+		pauseModelResult := buildConfirmationPauseModelResult(tool.GetToolName(), tool.GetConfirmationBlockMessage())
+		// ci#1688: the stored row carries the unified contract and the pause
+		// result alongside the legacy confirm-action keys, so the pause is one
+		// payload for every consumer instead of three parallel representations.
+		toolResult = buildConfirmationSuggestionWithContract(tool.GetToolName(), toolInput, confirmation, pauseModelResult)
+		status = ToolCallStatusPendingConfirmation
+		result.result = pauseModelResult
 		if tool.GetStopOnFirstConfirmableToolCall() {
 			result.stopAfterTool = true
 		}
@@ -2382,8 +2515,9 @@ func processParsedToolCall(
 	})
 	// Cache only successful results. Caching failures would make an identical
 	// retry (after the underlying state changed) replay the stale error instead
-	// of re-executing the tool.
-	if status == ToolCallStatusSucceeded {
+	// of re-executing the tool. Repeatable tools are never cached: their next
+	// identical call must execute again.
+	if status == ToolCallStatusSucceeded && !repeatable {
 		executedToolResults[contentSignature] = toolResult
 	}
 }

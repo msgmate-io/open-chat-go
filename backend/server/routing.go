@@ -487,6 +487,22 @@ func tryServeFrontendHTMLRoute(routes []string, w http.ResponseWriter, r *http.R
 	return serveFrontendRouteFile(best.route, "/index.html", best.pathValues, w, r)
 }
 
+// coreOwnsPublicRoute reports whether a route documented by an integration's
+// APIRouteDocs is actually registered by the core server on the root mux. An
+// integration may document a core endpoint it calls (for example the TUI lists
+// the CLI-auth routes it uses), but that entry is documentation only: mounting
+// it on the integration root mux would collide with the core registration and
+// panic at startup. Keep this list in sync with the unauthenticated core
+// routes registered in BackendRouting.
+func coreOwnsPublicRoute(routePattern string) bool {
+	switch strings.TrimSpace(routePattern) {
+	case "GET /api/version", "/api/version",
+		"GET /api/user/cli-auth", "GET /api/user/cli-auth/poll":
+		return true
+	}
+	return false
+}
+
 func BackendRouting(
 	DB *gorm.DB,
 	queueClient *asynq.Client,
@@ -526,6 +542,10 @@ func BackendRouting(
 	// asserted against this file by server latency_route_test.go.
 	v1PrivateApis.HandleFunc(obs.RouteMessagesList, obs.HotRoute(obs.RouteMessagesList, chatsHandler.ListMessages))
 	v1PrivateApis.HandleFunc(obs.RouteStreamingMessage, obs.HotRoute(obs.RouteStreamingMessage, chatsHandler.GetStreamingMessage))
+	// ci#1283: tool-call arguments/results live in message_tool_call_details, so
+	// the transcript list only carries the compact summary and an expanded
+	// widget fetches its full payload on demand.
+	v1PrivateApis.HandleFunc("GET /chats/{chat_uuid}/messages/{message_uuid}/tool-calls", chatsHandler.GetMessageToolCalls)
 	v1PrivateApis.HandleFunc("GET /chats/{chat_uuid}", chatsHandler.GetChat)
 	v1PrivateApis.HandleFunc("DELETE /chats/{chat_uuid}", chatsHandler.Delete)
 	v1PrivateApis.HandleFunc("PUT /chats/{chat_uuid}/settings", chatsHandler.UpdateSettings)
@@ -696,6 +716,9 @@ func BackendRouting(
 	// ServerExtension seam are mounted on the unauthenticated root mux. Core
 	// names no integration here: a build without one simply has no patterns.
 	for _, routePattern := range integrations.PublicRoutes() {
+		if coreOwnsPublicRoute(routePattern) {
+			continue
+		}
 		if _, exists := registeredPublicIntegrationRoutes[routePattern]; exists {
 			continue
 		}
@@ -709,6 +732,9 @@ func BackendRouting(
 			}
 			routePattern := strings.TrimSpace(routeDoc.Route)
 			if routePattern == "" {
+				continue
+			}
+			if coreOwnsPublicRoute(routePattern) {
 				continue
 			}
 			if mobileProxyCfg.Enabled && isAPIOrWSPath(pathFromRoutePattern(routePattern)) {

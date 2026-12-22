@@ -22,7 +22,7 @@ jobs:
     name: Cleanup PR Deployment
     runs-on: ubuntu-latest
     env:
-      CI_DISPATCH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
+      CI_FORGEJO_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       COMMENT_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
       DISPATCH_RUN_ID: cleanup-${{ github.run_id }}-${{ github.run_attempt }}
     steps:

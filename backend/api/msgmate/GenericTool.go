@@ -52,13 +52,18 @@ func (t *GenericTool) RunToolContext(ctx context.Context, input interface{}) (st
 
 // ResolveConfirmation delegates to the definition's code-defined resolver when
 // present, passing the tool init context. Without a resolver it falls back to
-// the static RequiresConfirmation flag.
+// the static RequiresConfirmation flag, except that a confirmable integration
+// tool in an autonomous/trusted chat honours the chat's approval policy instead
+// of parking the turn on a confirmation nobody will approve.
 func (t *GenericTool) ResolveConfirmation(input interface{}) (bool, string) {
-	if t.Definition.ResolveConfirmation == nil {
-		return t.RequiresConfirmation, ""
-	}
 	initData, _ := t.ToolInit.(map[string]interface{})
-	return t.Definition.ResolveConfirmation(input, initData)
+	if t.Definition.ResolveConfirmation != nil {
+		return t.Definition.ResolveConfirmation(input, initData)
+	}
+	if t.RequiresConfirmation && integrationToolAllowsTrust(initData) {
+		return false, ""
+	}
+	return t.RequiresConfirmation, ""
 }
 
 func (t *GenericTool) ParseArguments(input string) (interface{}, error) {
@@ -109,8 +114,10 @@ func NewToolFromDefinition(def ToolDefinition) Tool {
 		AdminOnly:                      def.AdminOnly,
 		RequiresInit:                   def.RequiresInit,
 		RequiresConfirmation:           def.RequiresConfirmation,
+		Repeatable:                     def.Repeatable,
 		StopOnFirstConfirmableToolCall: def.StopOnFirstConfirmableToolCall,
 		ConfirmationBlockMessage:       def.ConfirmationBlockMessage,
+		ConfirmationPolicy:             def.ConfirmationPolicy,
 		ToolName:                       def.Name,
 		ToolFunctionName:               def.FunctionName,
 		ToolType:                       "function",

@@ -1322,17 +1322,21 @@ func runServer(ctx context.Context, c *cli.Command) error {
 		return err
 	}
 
-	botSpecs := append([]string{}, c.StringSlice("add-bot-from-config")...)
-	botSpecs = append(botSpecs, openChatBootstrap.BotSpecs...)
-	if err := runStartupBootstrapSeedOnce(ctx, DB, "add-bot-from-config", botSpecs, func() error {
-		return applyBotBootstrapConfigFiles(DB, botSpecs, !c.Bool("debug"))
-	}); err != nil {
-		return err
-	}
+	// Integration-provided bootstrap bots are materialised before the declared
+	// bot configs: a declared bot may define itself from one of them via
+	// implement_from_bot, so the referenced bot has to exist in the same startup
+	// pass. The in-memory declarations are also handed to the bot-config seed,
+	// which resolves the reference without re-reading integration state.
 	integrationBotDecls := integrations.BotBootstrapDeclarations()
 	integrationBotConfigs := make([]botBootstrapConfig, 0, len(integrationBotDecls))
+	inheritableBotConfigs := make([]InheritableBotConfig, 0, len(integrationBotDecls))
 	for _, decl := range integrationBotDecls {
 		integrationBotConfigs = append(integrationBotConfigs, decl.Config)
+		inheritableBotConfigs = append(inheritableBotConfigs, InheritableBotConfig{
+			IntegrationName: decl.IntegrationName,
+			Index:           decl.Index,
+			Config:          decl.Config,
+		})
 	}
 	if err := runStartupBootstrapDBStep(ctx, "integration-bot-bootstrap", func() error {
 		for _, decl := range integrationBotDecls {
@@ -1342,6 +1346,14 @@ func runServer(ctx context.Context, c *cli.Command) error {
 			}
 		}
 		return nil
+	}); err != nil {
+		return err
+	}
+
+	botSpecs := append([]string{}, c.StringSlice("add-bot-from-config")...)
+	botSpecs = append(botSpecs, openChatBootstrap.BotSpecs...)
+	if err := runStartupBootstrapSeedOnce(ctx, DB, "add-bot-from-config", botSpecs, func() error {
+		return applyBotBootstrapConfigFilesWithInheritance(DB, botSpecs, !c.Bool("debug"), inheritableBotConfigs)
 	}); err != nil {
 		return err
 	}

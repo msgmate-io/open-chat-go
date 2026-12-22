@@ -119,7 +119,11 @@ var toolResultMaxCharsDefaults = map[string]int{
 type ToolResultLimits struct {
 	Default int            `json:"default"`
 	PerTool map[string]int `json:"per_tool,omitempty"`
-	Source  string         `json:"source"`
+	// MaxInlineImageBytes is the separate byte budget for an inline image
+	// data URL attached to a tool message. It never limits the text summary and
+	// the text caps never apply to the image part.
+	MaxInlineImageBytes int    `json:"max_inline_image_bytes,omitempty"`
+	Source              string `json:"source"`
 }
 
 // Metadata renders the limits as JSON-friendly state, so a consumer sees the
@@ -130,9 +134,10 @@ func (l ToolResultLimits) Metadata() map[string]interface{} {
 		perTool[name] = limit
 	}
 	return map[string]interface{}{
-		"default":  l.ForTool(""),
-		"per_tool": perTool,
-		"source":   l.Source,
+		"default":                l.ForTool(""),
+		"per_tool":               perTool,
+		"max_inline_image_bytes": l.InlineImageLimit(),
+		"source":                 l.Source,
 	}
 }
 
@@ -140,6 +145,11 @@ func (l ToolResultLimits) Metadata() map[string]interface{} {
 // back to the compiled-in defaults.
 func (l ToolResultLimits) IsZero() bool {
 	return l.Default <= 0 && len(l.PerTool) == 0
+}
+
+// InlineImageLimit returns the resolved inline-image byte budget.
+func (l ToolResultLimits) InlineImageLimit() int {
+	return inlineImageBudgetForLimits(l)
 }
 
 // ForTool returns the output budget of one tool: its own limit when the config
@@ -160,15 +170,19 @@ func (l ToolResultLimits) ForTool(toolName string) int {
 // per-tool limit, so a deployment-wide reduction applies everywhere.
 func ResolveToolResultLimits(config map[string]interface{}) ToolResultLimits {
 	limits := ToolResultLimits{
-		Default: DefaultToolResultMaxCharsForModel,
-		PerTool: map[string]int{},
-		Source:  ToolResultLimitSourceDefault,
+		Default:             DefaultToolResultMaxCharsForModel,
+		PerTool:             map[string]int{},
+		MaxInlineImageBytes: ResolveToolResultImageMaxBytes(config),
+		Source:              ToolResultLimitSourceDefault,
 	}
 	for name, limit := range toolResultMaxCharsDefaults {
 		limits.PerTool[name] = limit
 	}
 
 	if config != nil {
+		if _, exists := config[ToolResultImageMaxBytesConfigKey]; exists {
+			limits.Source = ToolResultLimitSourceConfig
+		}
 		if raw, exists := config[ToolResultMaxCharsConfigKey]; exists && raw != nil {
 			switch typed := raw.(type) {
 			case map[string]interface{}:

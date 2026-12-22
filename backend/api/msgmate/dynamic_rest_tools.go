@@ -86,6 +86,7 @@ func toolDefinitionFromIntegration(def toolinterface.Definition) tooldefs.ToolDe
 		RequiresInit:                   def.RequiresInit,
 		InitSchema:                     def.InitSchema,
 		RequiresConfirmation:           def.RequiresConfirmation,
+		Repeatable:                     def.Repeatable,
 		StopOnFirstConfirmableToolCall: def.StopOnFirstConfirmableToolCall,
 		ConfirmationBlockMessage:       def.ConfirmationBlockMessage,
 		InputType:                      def.InputType,
@@ -94,6 +95,10 @@ func toolDefinitionFromIntegration(def toolinterface.Definition) tooldefs.ToolDe
 		Parameters:                     def.Parameters,
 		RunFunction:                    def.Run,
 		ResolveConfirmation:            def.ResolveConfirmation,
+		// ci#1688: the integration's declared confirmation policy rides along
+		// so ResolveToolConfirmation treats an integration tool exactly like a
+		// core one.
+		ConfirmationPolicy: def.ConfirmationPolicy,
 	}
 }
 

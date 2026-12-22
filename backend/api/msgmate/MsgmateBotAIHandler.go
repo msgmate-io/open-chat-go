@@ -119,6 +119,20 @@ func buildConfirmableActionFromToolCall(toolCall map[string]interface{}) map[str
 	if dangerLevel, ok := confirmation["danger_level"].(string); ok && dangerLevel != "" {
 		action["danger_level"] = dangerLevel
 	}
+	// ci#1688: the paused call folds the unified confirmation contract into the
+	// payload. Surface its reason and its separate-message opt-in on the action
+	// so the widget can say *why* it asks, and a consumer that renders the
+	// approval request as its own message can tell it was asked for. Both keys
+	// are absent for a payload written before the contract existed, which keeps
+	// the previous action shape byte-identical.
+	if contract, ok := confirmation["confirmation_contract"].(map[string]interface{}); ok {
+		if reason, ok := contract["reason"].(string); ok && strings.TrimSpace(reason) != "" {
+			action["reason"] = strings.TrimSpace(reason)
+		}
+		if separate, ok := contract["separate_message"].(bool); ok && separate {
+			action["separate_message"] = true
+		}
+	}
 
 	return action
 }
@@ -657,6 +671,14 @@ func (aih *AIHandlerImpl) GenerateResponse(ctx context.Context, message wsapi.Ne
 	// going empty, and reports the updated value back through the turn outcome.
 	emptyFinalStreak := int(mapInt64OrDefault(configMap, emptyFinalStreakConfigKey, 0))
 
+	// ci#1760: run the config-declared interaction_start pipeline once per chat,
+	// before the model is invoked, so an agent starts with a prepared sandbox
+	// and a checked-out repository. Its tool calls/results are persisted as
+	// context-excluded audit rows and never reach the provider transcript.
+	if err := aih.runConfiguredInteractionStart(ctx, message, configMap, toolInit, hasAgentSpec); err != nil {
+		return err
+	}
+
 	endpoint, err = resolveChatProviderEndpoint(backend, endpoint)
 	if err != nil {
 		return err
@@ -800,6 +822,11 @@ func (aih *AIHandlerImpl) ProcessCommand(ctx context.Context, command string, me
 // rows a confirmable-action approval creates). Such rows must not count against
 // the context window.
 func isNonConversationalMessage(msg client.ListedMessage) bool {
+	if isContextExcludedMessage(msg) {
+		// ci#1760: interaction_start startup rows are shown in the chat UI but
+		// are not part of the model context.
+		return true
+	}
 	if msg.DataType == "event" {
 		return true
 	}
@@ -824,6 +851,30 @@ const confirmationPauseMetadataKey = "confirmation_pause"
 // context say that it was waiting and split the transcript at the
 // confirmation boundary.
 const confirmationPausePromptMetadataKey = "confirmation_pause_prompt"
+
+// confirmationSeparateMessageMetadataKey marks a pause row whose tool opted into
+// rendering the approval request as its own message (ci#1688). The uniform
+// default is the opposite: the request travels inside the confirm-action payload
+// and the confirm widget renders it. This flag is a signal for consumers, not a
+// second chat message written by the core - the confirm/reject lifecycle rows
+// exist either way, and the chat UI's `inlineConfirmableActions` extension
+// capability decides whether they are drawn.
+const confirmationSeparateMessageMetadataKey = "confirmation_separate_message"
+
+// confirmableActionsRequestSeparateMessage reports whether any pending action
+// asked for its approval request to be rendered as its own message (ci#1688).
+func confirmableActionsRequestSeparateMessage(actions []interface{}) bool {
+	for _, rawAction := range actions {
+		action, ok := rawAction.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if separate, ok := action["separate_message"].(bool); ok && separate {
+			return true
+		}
+	}
+	return false
+}
 
 // isConfirmationPauseMessage reports whether a stored message row is a
 // confirmation pause marker. Such a row still carries the paused tool calls and
@@ -954,6 +1005,12 @@ func (aih *AIHandlerImpl) buildOpenAIMessages(paginatedMessages *client.Paginate
 	for i := len(paginatedMessages.Rows) - 1; i >= 0; i-- {
 		msg := paginatedMessages.Rows[i]
 
+		// ci#1760: a context-excluded row (the interaction_start startup tool
+		// calls and their results) never reaches the model transcript.
+		if isContextExcludedMessage(msg) {
+			continue
+		}
+
 		if msg.DataType == "event" {
 			continue
 		}
@@ -1052,16 +1109,25 @@ func (aih *AIHandlerImpl) buildOpenAIMessages(paginatedMessages *client.Paginate
 						// again and queued yet another continuation).
 						resultText = confirmationResultForModel(toolCallName, resultText)
 
-						// ci#630: cap a stored result on the way back into the
-						// context. Rows written before the persistence cap existed
-						// (or by an older backend) can still carry megabytes, and
-						// every follow-up turn used to replay them verbatim.
-						resultText = truncatePersistedToolResult(resultText)
+						// Replay an inline-image tool result as multimodal
+						// content parts (short summary + image_url) so the
+						// model sees the image instead of a truncated data URL.
+						var modelContent interface{}
+						if _, hasImage := ExtractToolResultImage(resultText); hasImage {
+							modelContent, _ = InlineImageToolResultContent(resultText, ResolveToolResultImageMaxBytes(nil))
+						} else {
+							// ci#630: cap a stored result on the way back into the
+							// context. Rows written before the persistence cap existed
+							// (or by an older backend) can still carry megabytes, and
+							// every follow-up turn used to replay them verbatim.
+							resultText = truncatePersistedToolResult(resultText)
+							modelContent = resultText
+						}
 
 						openAiMessages = append(openAiMessages, map[string]interface{}{
 							"role":         "tool",
 							"tool_call_id": toolCallID,
-							"content":      resultText,
+							"content":      modelContent,
 						})
 					}
 				}
@@ -1816,6 +1882,14 @@ func (aih *AIHandlerImpl) processStreamingResponse(ctx context.Context, message 
 			if strings.TrimSpace(text) == "" {
 				metadata[confirmationPauseMetadataKey] = true
 				metadata[confirmationPausePromptMetadataKey] = confirmableTurnPrompt(confirmableActions)
+			}
+			// ci#1688: the separate-message opt-in is a presentation policy the
+			// paused tool declared. Record it on the pause row so a consumer that
+			// cannot render the confirm widget knows the approval request was
+			// meant to appear as its own message. It never changes which rows the
+			// core writes: the confirm/reject lifecycle events are unaffected.
+			if confirmableActionsRequestSeparateMessage(confirmableActions) {
+				metadata[confirmationSeparateMessageMetadataKey] = true
 			}
 		}
 		// ci#753: a pending coder ask call is promoted into an open_question the

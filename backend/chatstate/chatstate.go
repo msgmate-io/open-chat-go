@@ -219,3 +219,34 @@ func ClearChatSuperseded(chatUUID string) {
 	}
 	supersededChats.Delete(chatUUID)
 }
+
+// ContextExcludedMetadataKey is the message-metadata key a persisted chat row
+// carries to stay out of the model context. An interaction's startup pipeline
+// (the `interaction_start` config) persists its tool calls and results as
+// `{"context": {"exclude": true}}` rows: they belong to the interaction's audit
+// trail but not to the provider transcript (ci#1760). The predicate lives here
+// so the generation handler (which drops the rows from the context) and the
+// chat-send path (which must not treat them as a finished turn) agree on one
+// definition without importing each other.
+const ContextExcludedMetadataKey = "context"
+
+// IsContextExcludedMetadata reports whether message metadata marks the row as
+// excluded from the model context (`{"context": {"exclude": true}}`).
+func IsContextExcludedMetadata(meta *map[string]interface{}) bool {
+	if meta == nil || *meta == nil {
+		return false
+	}
+	raw, exists := (*meta)[ContextExcludedMetadataKey]
+	if !exists {
+		return false
+	}
+	switch typed := raw.(type) {
+	case map[string]interface{}:
+		excluded, _ := typed["exclude"].(bool)
+		return excluded
+	case bool:
+		return typed
+	default:
+		return false
+	}
+}

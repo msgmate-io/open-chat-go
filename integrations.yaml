@@ -47,6 +47,18 @@ profiles:
     # the community coder module. core-only is public, so selecting it here is
     # safe in a public build.
     - community_coder
+    # The public coding stack: `community_sandboxes` provisions the workspace and
+    # `community_ssh` is the transport it (and the reverse relay) use. They are
+    # selected together; the private profiles replace them with the private
+    # `docker_sandbox` / `ssh` integrations via `!community_sandboxes` /
+    # `!community_ssh`.
+    - community_sandboxes
+    - community_ssh
+    # The paid-harness path: run a user's Claude Code / OpenCode subscription
+    # inside a sandbox. It is provider-neutral (the compiled sandbox integration
+    # registers the provider), so it is selected here and in every private profile
+    # as well.
+    - harness_in_harness
   # The public coding profile: the thin Community Coder integration plus the
   # base integrations the core itself imports. It shares the coder turn
   # hooks/policy with the private `msgmate_coder` integration through the public
@@ -58,6 +70,9 @@ profiles:
     - rest_api_tool
     - go_client
     - community_coder
+    - community_sandboxes
+    - community_ssh
+    - harness_in_harness
     # NOTE: `tui` must not be listed here. The TUI is a *private* integration;
     # its profile membership is contributed by the private manifest fragment
     # (`development/ci/openchat/integrations.private.yaml`), which adds it to
@@ -77,6 +92,60 @@ integrations:
     private: false
     frontend:
       name: community_coder
+
+  # The public coding stack. `community_sandboxes` owns the containers and ships
+  # the `coder_*` tool surface; `community_ssh` owns key/server records, the SSH
+  # transport and the reverse relay. They are the public counterparts of the
+  # private `docker_sandbox` / `ssh` integrations and are never built together
+  # with them (see the `!community_sandboxes` / `!community_ssh` exclusions in the
+  # private profiles and the exclusion test in backend/integrations).
+  community_sandboxes:
+    module: github.com/msgmate-io/open-chat-go-community-sandboxes
+    import: github.com/msgmate-io/open-chat-go-community-sandboxes
+    source: git
+    repo: https://git.msgmate.io/open-chat/open-chat-go-community-sandboxes
+    ref: main
+    path: clients/integrations/community_sandboxes_integration
+    private: false
+    depends_on:
+      - community_ssh
+      # It registers the public harness sandbox provider, so the harness
+      # integration must be materialized whenever this one is.
+      - harness_in_harness
+
+  # Runs a paid coding harness (Claude Code, OpenCode) inside a sandbox and lets it
+  # answer coding chats. The sandbox is the outer harness, the CLI the inner one. It
+  # is provider-neutral: whoever provisions sandboxes registers the provider
+  # (`community_sandboxes` on the public stack, the private `docker_sandbox` on a
+  # private deployment), so it is selected in every profile family. See
+  # open-chat-go-ci#1826.
+  harness_in_harness:
+    module: github.com/msgmate-io/harness-in-harness-integration
+    import: github.com/msgmate-io/harness-in-harness-integration
+    source: git
+    repo: https://git.msgmate.io/open-chat/open-chat-go-harness-in-harness-integration
+    ref: main
+    path: clients/integrations/harness_in_harness_integration
+    private: false
+    # The harness owns no container and speaks no SSH: it resolves a *provider*
+    # registered by whichever sandbox integration is compiled in
+    # (`community_sandboxes` on the public stack, the private `docker_sandbox` on
+    # a private deployment). It therefore depends only on the client library it
+    # persists replies with, and is selectable in both profile families.
+    depends_on:
+      - go_client
+    # No `frontend` contribution: its management page is a single embedded HTML
+    # document (`frontend_assets/bindings/index.html`) served by the backend, like
+    # the community sandboxes/SSH pages, so there is no Vike page set to link.
+
+  community_ssh:
+    module: github.com/msgmate-io/open-chat-go-community-ssh-integration
+    import: github.com/msgmate-io/open-chat-go-community-ssh-integration
+    source: git
+    repo: https://git.msgmate.io/open-chat/open-chat-go-community-ssh-integration
+    ref: main
+    path: clients/integrations/community_ssh_integration
+    private: false
 
   mcp:
     module: github.com/msgmate-io/mcp-integration

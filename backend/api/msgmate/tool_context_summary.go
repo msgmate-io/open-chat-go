@@ -64,6 +64,12 @@ const (
 	// ToolContextNewestResultsFullEnvKey overrides ToolContextNewestResultsFull.
 	ToolContextNewestResultsFullEnvKey = "OCI_MSGMATE_CODER_TOOL_CONTEXT_NEWEST_FULL"
 
+	// ToolContextImageCapBytes is the default per-image inline data URL budget
+	// for replayed tool messages. It is separate from MaxResultBytes: the text
+	// cap never truncates an image part, and an image is either replayed whole
+	// or replaced by an explicit omission note.
+	ToolContextImageCapBytes = DefaultToolResultImageMaxBytes
+
 	// toolContextSummaryPrefix marks a replayed summary row so both the model
 	// and a transcript reader can tell it apart from a live result.
 	toolContextSummaryPrefix = "[tool-result summary]"
@@ -81,11 +87,14 @@ type ToolContextLimits struct {
 	MaxResultBytes int `json:"max_result_bytes"`
 	// NewestFullResults is how many of the most recent results stay verbatim.
 	NewestFullResults int `json:"newest_full_results"`
+	// MaxImageBytes is the separate inline-image data URL budget (0 disables
+	// the cap).
+	MaxImageBytes int `json:"max_image_bytes"`
 }
 
 // IsZero reports whether the limits are unset.
 func (l ToolContextLimits) IsZero() bool {
-	return l.MaxResultBytes == 0 && l.NewestFullResults == 0
+	return l.MaxResultBytes == 0 && l.NewestFullResults == 0 && l.MaxImageBytes == 0
 }
 
 // Metadata renders the limits for the coder_context report.
@@ -93,6 +102,7 @@ func (l ToolContextLimits) Metadata() map[string]interface{} {
 	return map[string]interface{}{
 		"max_result_bytes":    l.MaxResultBytes,
 		"newest_full_results": l.NewestFullResults,
+		"max_image_bytes":     l.MaxImageBytes,
 		"truncation_marker":   ToolContextTruncationMarker,
 	}
 }
@@ -102,6 +112,7 @@ func defaultToolContextLimits() ToolContextLimits {
 	return ToolContextLimits{
 		MaxResultBytes:    ToolContextResultCapBytes,
 		NewestFullResults: ToolContextNewestResultsFull,
+		MaxImageBytes:     ToolContextImageCapBytes,
 	}
 }
 
@@ -123,6 +134,7 @@ func ResolveToolContextLimits(getenv func(string) string) ToolContextLimits {
 			limits.NewestFullResults = parsed
 		}
 	}
+	limits.MaxImageBytes = resolveToolResultImageMaxBytes(nil, getenv)
 	return limits
 }
 
@@ -157,12 +169,53 @@ func compactToolResultsForContext(messages []map[string]interface{}, limits Tool
 		if roleOf(out[i]) != "tool" {
 			continue
 		}
-		content, _ := out[i]["content"].(string)
 		callID, _ := out[i]["tool_call_id"].(string)
 		info := infos[callID]
 
+		content, isStringContent := out[i]["content"].(string)
+		var parts []map[string]interface{}
+		hasImage := false
+		if !isStringContent || strings.TrimSpace(content) == "" {
+			parts = contentPartsOf(out[i])
+			if len(parts) > 0 {
+				hasImage = contentPartsHaveImage(parts)
+				content = contentPartsText(parts)
+				if strings.TrimSpace(content) == "" && hasImage {
+					content = summarizeInlineImageDataURL(firstContentPartsImageURL(parts))
+				}
+			}
+		}
+
 		var replayed string
-		if strings.HasPrefix(strings.TrimSpace(content), toolContextSummaryPrefix) {
+		if hasImage {
+			if strings.HasPrefix(strings.TrimSpace(content), toolContextSummaryPrefix) {
+				replayed = capToolResultForContext(content, limits)
+			} else if seen < limits.NewestFullResults {
+				// The newest inline images stay as multimodal content parts.
+				// The text byte cap is deliberately never applied to them; only
+				// the separate inline-image budget can turn an oversized image
+				// into an explicit text fallback.
+				sanitized, changed := sanitizeImageContentParts(parts, limits.MaxImageBytes)
+				if !changed {
+					seen++
+					continue
+				}
+				fallback, ok := sanitized.(string)
+				if !ok {
+					seen++
+					continue
+				}
+				replayed = capToolResultForContext(fallback, limits)
+			} else {
+				// Older image results are replayed as a compact text summary;
+				// the base64 blob is never carried into the summary.
+				summaryInput := content
+				if !strings.Contains(strings.ToLower(summaryInput), "image") {
+					summaryInput += " [inline image attached; omitted from the replayed summary]"
+				}
+				replayed = summarizeToolResultForContext(info.name, info.target, summaryInput, limits)
+			}
+		} else if strings.HasPrefix(strings.TrimSpace(content), toolContextSummaryPrefix) {
 			// Already summarised in an earlier round: keep it as a summary
 			// instead of summarising the summary, so a long transcript does not
 			// accrete one nested prefix per turn.
@@ -173,7 +226,7 @@ func compactToolResultsForContext(messages []map[string]interface{}, limits Tool
 			replayed = summarizeToolResultForContext(info.name, info.target, content, limits)
 		}
 		seen++
-		if replayed == content {
+		if isStringContent && replayed == content {
 			continue
 		}
 		replacement := make(map[string]interface{}, len(out[i]))
