@@ -1016,6 +1016,15 @@ func resolveEnvSecretValue(value interface{}, secretValues map[string]string) (s
 	if ref, ok := extractSecretRef(value); ok {
 		return lookupSecretValue(ref, secretValues)
 	}
+	resolved, changed, err := replaceSecretRefsInValue(value, func(ref string) (string, error) {
+		return lookupSecretValue(ref, secretValues)
+	})
+	if err != nil {
+		return "", err
+	}
+	if changed {
+		return stringifyConfigValue(resolved), nil
+	}
 	return fmt.Sprintf("%v", value), nil
 }
 
@@ -1044,6 +1053,18 @@ func resolveIntegrationSecretValueFor(integrationName, key string, value interfa
 			return secretstore.BlockRefString(ref), nil
 		}
 		return lookupSecretValue(ref, secretValues)
+	}
+	// Structured integration values (for example bootstrap cluster lists) can
+	// contain nested $tvault markers; resolve them recursively before the
+	// value is rendered as JSON.
+	resolved, changed, err := replaceSecretRefsInValue(value, func(ref string) (string, error) {
+		return lookupSecretValue(ref, secretValues)
+	})
+	if err != nil {
+		return "", err
+	}
+	if changed {
+		return stringifyConfigValue(resolved), nil
 	}
 	return stringifyConfigValue(value), nil
 }
@@ -1097,32 +1118,30 @@ func resolveConfigSecretValuesWithPassword(cfg openChatConfig, bootPassword func
 // blocks in `secrets:` are never included, so dynamic blocks stay sealed.
 func collectNeededConfigSecretRefs(cfg openChatConfig) []string {
 	needed := map[string]struct{}{}
-	add := func(value interface{}) {
-		if ref, ok := extractSecretRef(value); ok {
-			needed[ref] = struct{}{}
+	add := func(ref string) {
+		if trimmed := strings.TrimSpace(ref); trimmed != "" {
+			needed[trimmed] = struct{}{}
 		}
 	}
 	for _, value := range cfg.Env {
-		add(value)
+		collectSecretRefsFromValue(value, add)
 	}
 	for integrationName, values := range cfg.Integrations {
 		for key, value := range values {
 			if integrationboot.IntegrationSupportsEncryptedConfigKey(integrationName, key) {
-				continue
+				if _, direct := extractSecretRef(value); direct {
+					continue
+				}
 			}
-			add(value)
+			collectSecretRefsFromValue(value, add)
 		}
 	}
 	if cfg.Bootstrap != nil {
-		collectSecretRefsFromBootstrap(cfg.Bootstrap, func(ref string) {
-			needed[strings.TrimSpace(ref)] = struct{}{}
-		})
+		collectSecretRefsFromBootstrap(cfg.Bootstrap, add)
 	}
 	out := make([]string, 0, len(needed))
 	for ref := range needed {
-		if strings.TrimSpace(ref) != "" {
-			out = append(out, ref)
-		}
+		out = append(out, ref)
 	}
 	sort.Strings(out)
 	return out

@@ -215,3 +215,34 @@ func TestConfigBlocksRegistryExposesMetadataWithoutCiphertext(t *testing.T) {
 		t.Fatalf("lookup did not return the ciphertext block: %#v ok=%v", block, ok)
 	}
 }
+
+func TestNestedIntegrationSecretRefsResolve(t *testing.T) {
+	blocks := map[string]secretstore.Block{
+		"ref-nested": {Ref: "ref-nested", Algorithm: secretstore.AlgoTVaultV3, Data: []byte("x")},
+	}
+	value := []interface{}{
+		map[string]interface{}{
+			"name":       "cluster",
+			"kubeconfig": map[string]interface{}{tvaultRefKey: "ref-nested"},
+		},
+	}
+	secrets := map[string]string{"ref-nested": "apiVersion: v1\nkind: Config\n"}
+	refs := collectNeededConfigSecretRefs(openChatConfig{
+		Integrations: map[string]map[string]interface{}{
+			"kubernetes": {"bootstrap_clusters": value},
+		},
+	})
+	if len(refs) != 1 || refs[0] != "ref-nested" {
+		t.Fatalf("expected nested ref to be collected, got %v", refs)
+	}
+	got, err := resolveIntegrationSecretValueFor("kubernetes", "bootstrap_clusters", value, blocks, secrets)
+	if err != nil {
+		t.Fatalf("resolve nested integration value: %v", err)
+	}
+	if bytes.Contains([]byte(got), []byte("$tvault")) || bytes.Contains([]byte(got), []byte("tvault://")) {
+		t.Fatalf("nested marker remained in integration value: %s", got)
+	}
+	if !bytes.Contains([]byte(got), []byte("apiVersion: v1")) {
+		t.Fatalf("nested kubeconfig was not resolved: %s", got)
+	}
+}
