@@ -36,6 +36,9 @@ var browserTokenRoutes = []browserTokenRoute{
 	{Method: http.MethodGet, Pattern: "/chats/list", Scope: database.ScopeInteractionsList},
 	{Method: http.MethodGet, Pattern: "/chats/{chat_uuid}", Scope: database.ScopeInteractionsRead},
 	{Method: http.MethodGet, Pattern: "/chats/{chat_uuid}/messages/list", Scope: database.ScopeInteractionsRead},
+	// ci#1283: expanded tool widgets fetch their full arguments/results on
+	// demand; the list route only carries the compact summary.
+	{Method: http.MethodGet, Pattern: "/chats/{chat_uuid}/messages/{message_uuid}/tool-calls", Scope: database.ScopeInteractionsRead},
 	{Method: http.MethodGet, Pattern: "/chats/{chat_uuid}/status", Scope: database.ScopeInteractionsRead},
 
 	// Read-only interaction history MCP server. Restricted to the dedicated
@@ -58,6 +61,9 @@ var coderTUITokenRoutes = []browserTokenRoute{
 	{Method: http.MethodGet, Pattern: "/chats/list", Scope: ""},
 	{Method: http.MethodGet, Pattern: "/chats/{chat_uuid}", Scope: ""},
 	{Method: http.MethodGet, Pattern: "/chats/{chat_uuid}/messages/list", Scope: ""},
+	// ci#1283: the TUI renders the same tool widgets as the web client, so it
+	// also lazy-loads the full call payload when a widget is expanded.
+	{Method: http.MethodGet, Pattern: "/chats/{chat_uuid}/messages/{message_uuid}/tool-calls", Scope: ""},
 	{Method: http.MethodPost, Pattern: "/chats/{chat_uuid}/messages/send", Scope: ""},
 	// Live turn state (ci#521 usability overhaul): the TUI renders a status
 	// footer from the interaction status route, hydrates the in-flight
