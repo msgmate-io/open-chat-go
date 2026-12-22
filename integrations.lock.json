@@ -10,7 +10,7 @@
     "community_sandboxes": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-community-sandboxes",
       "ref": "main",
-      "commit": "b6936bc421b9063da6d91a7405c5e46361a6b0ea",
+      "commit": "350b94988906d0dfb51b4230d08157f0b0f08b2d",
       "source": "git"
     },
     "community_ssh": {
@@ -28,7 +28,7 @@
     "harness_in_harness": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-harness-in-harness-integration",
       "ref": "main",
-      "commit": "ce3eb9dfa3ce7f109a657a54d9bd50ec8adb30b0",
+      "commit": "cad999ddff6853c533093803a924dd4111394fbb",
       "source": "git"
     },
     "mcp": {
