@@ -202,6 +202,20 @@ retry 3 run_with_timeout "$NETWORK_TIMEOUT" "$BUILD_TOOLS" --repo-root "$REPO_RO
 log "resolve --profile $PROFILE (backend/go.work, imports, build tags)"
 "$BUILD_TOOLS" --repo-root "$REPO_ROOT" resolve --profile "$PROFILE" --no-setup
 
+# --- 6b. public / community integration module checkouts ---------------------
+# Private profiles exclude the public community modules from the build (they
+# share tool names with their private counterparts), but a coding agent still
+# needs their source checkouts under clients/integrations to work on tickets in
+# the sibling module repositories. Sync the public core-only profile from its
+# frozen lock and then restore the requested profile's Go workspace.
+log "sync --profile core-only --frozen (public/community integration modules)"
+retry 3 run_with_timeout "$NETWORK_TIMEOUT" "$BUILD_TOOLS" --repo-root "$REPO_ROOT" sync --profile core-only --frozen --no-setup
+"$BUILD_TOOLS" --repo-root "$REPO_ROOT" resolve --profile "$PROFILE" --no-setup
+for required_module in community_ssh_integration community_sandboxes_integration; do
+  [ -f "$REPO_ROOT/clients/integrations/$required_module/go.mod" ] \
+    || die "public/community integration module $required_module was not materialized"
+done
+
 # --- 7. verify the private lock ---------------------------------------------
 "$BUILD_TOOLS_PY" - "$REPO_ROOT" "$PROFILE" <<'PY'
 import json
