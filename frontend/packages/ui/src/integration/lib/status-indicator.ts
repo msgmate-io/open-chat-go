@@ -42,6 +42,16 @@ export function isInteractionStartPendingMessage(message: {
   return value === true || value === "pending";
 }
 
+// isInteractionStartPartialMessage recognises the live progress bubble the
+// server streams while interaction_start runs. The same steps are already
+// persisted as audit rows (which the transcript folds into one tool-call
+// group), so rendering the partial as well would duplicate every startup call.
+export function isInteractionStartPartialMessage(partial: {
+  meta_data?: any;
+} | null | undefined): boolean {
+  return partial?.meta_data?.partial_phase === "interaction_start";
+}
+
 export function interactionStartPendingHintLabel(isPending: boolean): string | null {
   return isPending ? INTERACTION_START_PENDING_HINT : null;
 }

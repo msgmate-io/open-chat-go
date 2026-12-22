@@ -33,6 +33,7 @@ import {
     type InteractionStatusLike,
 } from "./interactionStatusPolling";
 import {
+    isInteractionStartPartialMessage,
     isInteractionStartPendingMessage,
     resolveChatTurnStatus,
 } from "../../lib/status-indicator";
@@ -298,6 +299,13 @@ export function MessagesScroll({
     const visiblePendingStartupMessages = pendingStartupMessages.filter(
         (msg) => !visibleRowUUIDs.has(msg.uuid),
     );
+    // The server streams interaction_start progress through the same partial
+    // channel as a model reply, but every startup step is also persisted as an
+    // audit row (folded into one tool-call group by the transcript). Hide the
+    // partial startup bubble so the calls are never rendered twice; the
+    // persisted rows update over new_message as each step starts/finishes.
+    const isInteractionStartPartial = isInteractionStartPartialMessage(partialMessage);
+    const renderedPartialMessage = isInteractionStartPartial ? null : partialMessage;
 
     // One rAF-coalesced pin for the whole transcript. A streamed reply produces
     // dozens of state updates per second; a scroll write per update forces a
@@ -427,18 +435,23 @@ export function MessagesScroll({
     // bubble can never be rendered side by side. Once the turn produces content
     // the placeholder resolves to null and the row disappears.
     const partialQueuePending =
-        (partialMessage as any)?.meta_data?.queue_state === "queued" ||
-        String((partialMessage as any)?.uuid ?? "").startsWith("queued_");
+        (renderedPartialMessage as any)?.meta_data?.queue_state === "queued" ||
+        String((renderedPartialMessage as any)?.uuid ?? "").startsWith("queued_");
+    // While interaction_start is running (pending user bubble and/or the hidden
+    // startup partial), the persisted startup tool group is the only status
+    // surface: do not stack a second "booting"/"queued" placeholder below it.
+    const suppressTurnStatus =
+        isInteractionStartPartial || visiblePendingStartupMessages.length > 0;
     const turnStatus =
-        chatUUID && chat && user
+        chatUUID && chat && user && !suppressTurnStatus
             ? resolveChatTurnStatus({
                   isActive: Boolean((chat as any)?.status?.is_active),
                   source: (chat as any)?.status?.source ?? null,
                   state: (chat as any)?.status?.state ?? null,
                   queuePendingMessage: Boolean(partialQueuePending),
-                  hasText: (partialMessage?.text?.length ?? 0) > 0,
-                  hasThoughts: (partialMessage?.thoughts?.length ?? 0) > 0,
-                  toolCallCount: partialMessage?.tool_calls?.length ?? 0,
+                  hasText: (renderedPartialMessage?.text?.length ?? 0) > 0,
+                  hasThoughts: (renderedPartialMessage?.thoughts?.length ?? 0) > 0,
+                  toolCallCount: renderedPartialMessage?.tool_calls?.length ?? 0,
               })
             : null;
     const statusPlaceholder = turnStatus
@@ -458,13 +471,14 @@ export function MessagesScroll({
           }
         : null;
     const hasPartialMessage = chatUUID ? (
-        (partialMessage?.text?.length ?? 0) > 0 ||
-        (partialMessage?.thoughts?.length ?? 0) > 0 ||
-        (partialMessage?.tool_calls?.length ?? 0) > 0
+        (renderedPartialMessage?.text?.length ?? 0) > 0 ||
+        (renderedPartialMessage?.thoughts?.length ?? 0) > 0 ||
+        (renderedPartialMessage?.tool_calls?.length ?? 0) > 0
     ) : false;
 
     const isBotResponding =
         hasPartialMessage ||
+        isInteractionStartPartial ||
         Boolean((chat as any)?.status?.is_active) ||
         visiblePendingStartupMessages.length > 0;
 
@@ -562,39 +576,6 @@ export function MessagesScroll({
                 }}
             >
                 {renderMessages()}
-                {chatUUID && chat && user && statusPlaceholder && (
-                    <MessageItem
-                        key={`status_${chatUUID}`}
-                        message={statusPlaceholder.message}
-                        chat={chat}
-                        chatUUID={chatUUID || undefined}
-                        selfIsSender={false}
-                        isBotChat={true}
-                        interactionState={(chat as any)?.status?.state}
-                    />
-                )}
-                {chatUUID && chat && user && !statusPlaceholder && partialMessage && (
-                    <MessageItem 
-                        key={`msg_${chatUUID}`} 
-                        message={{
-                            uuid: `partial_${chatUUID}`,
-                            text: partialMessage.text || '',
-                            thoughts: partialMessage.thoughts || [],
-                            meta_data: partialMessage.meta_data,
-                            tool_calls: partialMessage.tool_calls,
-                            is_generating: partialMessage.meta_data?.finished !== true
-                        }} 
-                        chat={chat} 
-                        chatUUID={chatUUID || undefined}
-                        selfIsSender={
-                            partialMessage.meta_data?.partial_sender === "user"
-                                ? true
-                                : Boolean((chat as any)?.sender_uuid && user?.uuid === (chat as any).sender_uuid)
-                        } 
-                        isBotChat={true} 
-                        interactionState={(chat as any)?.status?.state}
-                    />
-                )}
                 {chatUUID && chat && user && visiblePendingStartupMessages.map((pendingMsg) => (
                     <MessageItem
                         key={`pending_startup_${pendingMsg.uuid}`}
@@ -612,6 +593,39 @@ export function MessagesScroll({
                         interactionState={(chat as any)?.status?.state}
                     />
                 ))}
+                {chatUUID && chat && user && statusPlaceholder && (
+                    <MessageItem
+                        key={`status_${chatUUID}`}
+                        message={statusPlaceholder.message}
+                        chat={chat}
+                        chatUUID={chatUUID || undefined}
+                        selfIsSender={false}
+                        isBotChat={true}
+                        interactionState={(chat as any)?.status?.state}
+                    />
+                )}
+                {chatUUID && chat && user && !statusPlaceholder && renderedPartialMessage && (
+                    <MessageItem 
+                        key={`msg_${chatUUID}`} 
+                        message={{
+                            uuid: `partial_${chatUUID}`,
+                            text: renderedPartialMessage.text || '',
+                            thoughts: renderedPartialMessage.thoughts || [],
+                            meta_data: renderedPartialMessage.meta_data,
+                            tool_calls: renderedPartialMessage.tool_calls,
+                            is_generating: renderedPartialMessage.meta_data?.finished !== true
+                        }} 
+                        chat={chat} 
+                        chatUUID={chatUUID || undefined}
+                        selfIsSender={
+                            renderedPartialMessage.meta_data?.partial_sender === "user"
+                                ? true
+                                : Boolean((chat as any)?.sender_uuid && user?.uuid === (chat as any).sender_uuid)
+                        } 
+                        isBotChat={true} 
+                        interactionState={(chat as any)?.status?.state}
+                    />
+                )}
             </PullToRefresh>
             <ScrollButton scrollRef={scrollRef} />
             {!hideInput &&
