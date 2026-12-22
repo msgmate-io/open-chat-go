@@ -27,6 +27,7 @@ func TestMatchBrowserTokenRoute(t *testing.T) {
 		{http.MethodGet, "/chats/list", database.ScopeInteractionsList, true},
 		{http.MethodGet, "/chats/chat-uuid", database.ScopeInteractionsRead, true},
 		{http.MethodGet, "/chats/chat-uuid/messages/list", database.ScopeInteractionsRead, true},
+		{http.MethodGet, "/chats/chat-uuid/messages/msg-uuid/tool-calls", database.ScopeInteractionsRead, true},
 		{http.MethodGet, "/chats/chat-uuid/status", database.ScopeInteractionsRead, true},
 		{http.MethodGet, "/api/v1/chats/chat-uuid/status", database.ScopeInteractionsRead, true},
 		{http.MethodPost, "/mcp", database.ScopeInteractionsMCP, true},
@@ -87,6 +88,7 @@ func TestMatchRestrictedTokenRoute(t *testing.T) {
 		{database.AudienceCoderTUI, http.MethodGet, "/chats/chat-uuid", true},
 		{database.AudienceCoderTUI, http.MethodGet, "/chats/chat-uuid/messages/list", true},
 		{database.AudienceCoderTUI, http.MethodGet, "/api/v1/chats/chat-uuid/messages/list", true},
+		{database.AudienceCoderTUI, http.MethodGet, "/chats/chat-uuid/messages/msg-uuid/tool-calls", true},
 		{database.AudienceCoderTUI, http.MethodPost, "/chats/chat-uuid/messages/send", true},
 		{database.AudienceCoderTUI, http.MethodGet, "/contacts/default-bot", true},
 
