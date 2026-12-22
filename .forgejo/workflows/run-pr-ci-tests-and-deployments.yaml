@@ -694,6 +694,23 @@ jobs:
               SHOULD_SANDBOX_TAGS=""
               SHOULD_SANDBOX_RECORD=""
             fi
+            # Consolidation PRs also carry the mandatory private full-profile
+            # gate (see `dispatch-private-sandbox-tests` and the PR merge gate)
+            # but by label policy they carry `test`/`e2e`, not `sandbox-test`.
+            # Without the sandbox flag the image job skipped the full-profile
+            # PR-head image and the dispatch posted `sandbox_enabled=false` with
+            # no image, so the private suite either skipped or fell back to each
+            # test's committed old image instead of testing this PR. Force the
+            # private-suite flag here; the public reusable sandbox benchmark
+            # still reads the live labels and stays disabled without the label.
+            case "${{ github.event.pull_request.head.ref }}" in
+              chore/consolidate*)
+                echo "Consolidation PR: forcing the private full-profile sandbox flags."
+                SHOULD_SANDBOX_TEST="sandbox-test"
+                SHOULD_SANDBOX_TAGS=""
+                SHOULD_SANDBOX_RECORD=""
+                ;;
+            esac
             # ci#833: `dev` is the non-deploying hop by design - only the
             # `dev` -> `main` promotion PR (base `main`) dispatches the CI
             # environment deploy - so a PR based on `dev` must never deploy even

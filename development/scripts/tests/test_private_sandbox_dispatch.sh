@@ -176,6 +176,27 @@ assert_eq "sandbox-test" "$(sed -n 's/^ *SHOULD_SANDBOX_TEST="\(.*\)"$/\1/p' <<<
 assert_eq "" "$(sed -n 's/^ *SHOULD_SANDBOX_TAGS="\(.*\)"$/\1/p' <<< "$promotion_block")" \
   "the promotion PR's plain label carries no explicit tag set"
 
+# Consolidation PRs carry the mandatory private gate but not the sandbox-test
+# label, so the context step must force the sandbox flag too; otherwise the
+# image job skips the full PR-head image and the suite falls back to old
+# committed defaults.
+consolidation_block="$(
+  awk '
+    /Consolidation PRs also carry the mandatory private full-profile/ { found = 1; next }
+    found && /# ci#833:/ { exit }
+    found { print }
+  ' "$workflow"
+)"
+if [ -n "$consolidation_block" ]; then
+  pass "consolidation label block extracted from the workflow"
+else
+  fail "consolidation label block extracted from the workflow (anchor moved?)"
+fi
+assert_eq "sandbox-test" "$(sed -n 's/^ *SHOULD_SANDBOX_TEST="\(.*\)"$/\1/p' <<< "$consolidation_block")" \
+  "the consolidation PR requests the private suite with the plain 'sandbox-test' label"
+assert_eq "" "$(sed -n 's/^ *SHOULD_SANDBOX_TAGS="\(.*\)"$/\1/p' <<< "$consolidation_block")" \
+  "the consolidation PR's plain label carries no explicit tag set"
+
 # The `ci-private-*` handshake label events only re-evaluate the merge gate:
 # they reset the outputs so the suites are not dispatched a second time. If that
 # reset kept `should_sandbox_test` populated, every private status label change
