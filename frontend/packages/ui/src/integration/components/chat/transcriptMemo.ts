@@ -1,4 +1,5 @@
 import { buildMessageGroups } from "../../lib/message-groups";
+import { foldInteractionStartRows } from "../../lib/interaction-start-rows";
 
 /**
  * ci#1271: transcript memoisation helpers.
@@ -101,11 +102,16 @@ export function prepareHistoryNodes(input: TranscriptHistoryInput): TranscriptHi
     // The store keeps messages newest-first; the transcript renders oldest-first.
     const reversedMessages = [...rows].reverse();
 
+    // Fold interaction_start call/result audit rows into one synthetic tool-call
+    // message before grouping, so raw result JSON never renders as a chat
+    // bubble and the startup reads as a normal collapsible tool group.
+    const orderedMessages = foldInteractionStartRows(reversedMessages);
+
     // Integrations whose bot emits many short turns (the msgmate coder pauses
     // after each confirmed tool call) opt into merging consecutive turns into
     // one bubble. Confirmable-action lifecycle events are transparent for
     // grouping when the extension renders them inline.
-    const grouped = buildMessageGroups(reversedMessages, {
+    const grouped = buildMessageGroups(orderedMessages, {
         groupConsecutive: input.groupConsecutive,
         suppressConfirmableEvents: input.suppressConfirmableEvents,
     });

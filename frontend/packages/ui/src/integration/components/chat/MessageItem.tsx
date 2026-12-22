@@ -74,6 +74,10 @@ import {
   isQueuePendingMessage,
   resolveStatusIndicator,
 } from "../../lib/status-indicator";
+import {
+  isInteractionStartGroupMessage,
+  isInteractionStartRow,
+} from "../../lib/interaction-start-rows";
 import { queuedReplyHintLabel } from "../../../lib/delivery-mode";
 import { MoreHorizontal } from "lucide-react";
 
@@ -1465,10 +1469,14 @@ export function BotMessageItem({
   const canCopyMessage = normalizedMessageText.trim().length > 0;
   const canRegenerate = Boolean(chatUUID && rerunSourceMessageUUID);
   const showMessageActions = showToolbar && (canCopyMessage || canRegenerate) && !hideMessageActions;
-  // Once a turn has started producing content but is not finished yet, show a
-  // small animated "working" footer at the bottom of the bubble so the running
-  // state is visible without scrolling back to the top placeholder.
-  const showWorkingFooter = !metaFinished && !isQueuePending && statusIndicator === null;
+  // interaction_start audit rows (and their folded tool-call group) are
+  // background pre-setup progress, not the assistant's live reply. A running
+  // startup call must not paint an extra "Working…" footer under every row:
+  // the tool-call group already carries the running/done status.
+  const isInteractionStartMessage =
+    isInteractionStartGroupMessage(message as any) || isInteractionStartRow(message as any);
+  const showWorkingFooter =
+    !metaFinished && !isQueuePending && statusIndicator === null && !isInteractionStartMessage;
 
   // A finished turn with nothing to show must never leave an empty bubble
   // behind. A chat UI extension renders the message body itself, so an event
