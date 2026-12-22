@@ -716,6 +716,9 @@ func BackendRouting(
 	// ServerExtension seam are mounted on the unauthenticated root mux. Core
 	// names no integration here: a build without one simply has no patterns.
 	for _, routePattern := range integrations.PublicRoutes() {
+		if coreOwnsPublicRoute(routePattern) {
+			continue
+		}
 		if _, exists := registeredPublicIntegrationRoutes[routePattern]; exists {
 			continue
 		}
