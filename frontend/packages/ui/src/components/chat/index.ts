@@ -1,6 +1,7 @@
 export { AccountCardButton } from "./AccountCardButton"
 export { BotSelector, BotDisplay } from "./BotSelector"
 export { ChatItem, ChatItemCompact } from "./ChatItem"
+export { TypewriterLabel } from "./TypewriterLabel"
 export { ChatSettings } from "./ChatSettings"
 export { ShareChatModal } from "./ShareChatModal"
 export { ChatsList, ExploreChatsIcon } from "./ChatsList"

@@ -3,6 +3,7 @@ import { Pin } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { OnlineIndicator } from "./OnlineIndicator";
 import { ChatSettings } from "./ChatSettings";
+import { TypewriterLabel } from "./TypewriterLabel";
 import { Card } from "../card";
 import { Button } from "../button";
 import { Text, TextTypes } from "../text";
@@ -67,7 +68,7 @@ export function ChatItem({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <Text type={TextTypes.Body6} tag="span" bold className="truncate">
-                    {title}
+                    <TypewriterLabel text={title} />
                   </Text>
                   {!chat?.partner?.is_bot ? (
                     <OnlineIndicator isOnline={chat?.partner?.is_online ?? false} />
@@ -208,18 +209,19 @@ export const ChatItemCompact = memo(function ChatItemCompact({
           <div className="relative flex items-center gap-2 px-2 py-1.5">
             <ChatStateDot state={state} tracked={stateTracked} loading={stateLoading} />
             <div className="min-w-0 flex-1 pr-8">
+              {/* Keep the label component mounted while the chat is unlabeled so
+                  a label that arrives later (e.g. from the internal-automations
+                  chat-labeling bot) animates in instead of mounting settled. */}
+              <div className={cn("flex items-center gap-1", !title && "hidden")}>
+                {chat?.pinned ? <Pin className="size-3 shrink-0 text-primary" aria-hidden="true" /> : null}
+                <Text type={TextTypes.Body6} tag="span" bold className="block min-w-0 truncate">
+                  <TypewriterLabel text={title ?? ""} />
+                </Text>
+              </div>
               {title ? (
-                <>
-                  <div className="flex items-center gap-1">
-                    {chat?.pinned ? <Pin className="size-3 shrink-0 text-primary" aria-hidden="true" /> : null}
-                    <Text type={TextTypes.Body6} tag="span" bold className="block min-w-0 truncate">
-                      {title}
-                    </Text>
-                  </div>
-                  <Text type={TextTypes.Body7} color="muted" className="block truncate">
-                    {content}
-                  </Text>
-                </>
+                <Text type={TextTypes.Body7} color="muted" className="block truncate">
+                  {content}
+                </Text>
               ) : (
                 <Text type={TextTypes.Body6} tag="span" className="block min-w-0 truncate">
                   {content}
