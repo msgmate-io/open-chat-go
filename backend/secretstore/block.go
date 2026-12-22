@@ -28,9 +28,13 @@ const (
 	// AlgoLocalV1 is the per-integration AES-256-GCM scheme historically
 	// copy-pasted into the git/kubernetes/matrix/signal integrations.
 	AlgoLocalV1 = "local-aes256gcm-v1"
-	// AlgoTVaultV2 is the recommended default for new blocks: Argon2id KDF +
-	// AES-256-GCM.
+	// AlgoTVaultV2 is the previous default: Argon2id KDF + AES-256-GCM with
+	// no associated data.
 	AlgoTVaultV2 = "tvault-argon2id-aes256gcm-v1"
+	// AlgoTVaultV3 is the current default: Argon2id KDF + AES-256-GCM with
+	// the block's ref/owner/scope/label/key_ref/location bound as associated
+	// data, so sealed blocks cannot be swapped between config locations.
+	AlgoTVaultV3 = "tvault-argon2id-aes256gcm-aad-v1"
 )
 
 var (
@@ -47,6 +51,9 @@ var (
 	// ErrBlockDataRequired is returned when an unseal is attempted on a block
 	// that carries no ciphertext.
 	ErrBlockDataRequired = errors.New("secretstore: block data is required")
+	// ErrBlockKeyRequired is returned when a block is bound to a named key
+	// (Block.KeyRef) and the caller only has the boot/master authorization.
+	ErrBlockKeyRequired = errors.New("secretstore: block requires a named key")
 )
 
 // Block is the opaque unit of sealed data. Ref is the public handle; Data is the
@@ -56,6 +63,14 @@ type Block struct {
 	OwnerUUID string `json:"owner,omitempty"`
 	Scope     string `json:"scope,omitempty"`
 	Label     string `json:"label,omitempty"`
+	// Location is the logical config location the sealed value belongs to
+	// (for example "config:integrations.docker_sandbox.kubeconfig"). It is
+	// bound into the v3 associated data and surfaced in the tvault overview.
+	Location string `json:"location,omitempty"`
+	// KeyRef optionally binds the block to a named encryption key. Blocks
+	// with a KeyRef are never decrypted at boot; they are unlocked/revealed
+	// on demand by a session with that key.
+	KeyRef    string `json:"key_ref,omitempty"`
 	Algorithm string `json:"algorithm,omitempty"`
 	// Data holds the ciphertext. It is base64 encoded in JSON/YAML.
 	Data      []byte `json:"data,omitempty"`

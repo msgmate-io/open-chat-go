@@ -114,6 +114,9 @@ func TestTaskRepoFromBareTrackerName(t *testing.T) {
 		if got != CodeRepoSlug {
 			t.Fatalf("ResolveTaskRepoFromTags(%q) = %q, want %q", tag, got, CodeRepoSlug)
 		}
+		if got != "open-chat/open-chat-go" {
+			t.Fatalf("ResolveTaskRepoFromTags(%q) = %q, want canonical owner open-chat/open-chat-go", tag, got)
+		}
 		if reason == "" {
 			t.Fatalf("ResolveTaskRepoFromTags(%q) returned no reason", tag)
 		}
