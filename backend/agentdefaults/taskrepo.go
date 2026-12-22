@@ -73,7 +73,7 @@ var WorkspaceIdentityConfigKeys = []string{
 const (
 	// CodeRepoSlug is the canonical `owner/name` of the repository a coder
 	// dispatch must check out when the tag named a tracker.
-	CodeRepoSlug = "msgmate-io/open-chat-go"
+	CodeRepoSlug = "open-chat/open-chat-go"
 	// codeRepoName is the repository *name* half of CodeRepoSlug, so a tracker
 	// tag keeps its own owner (`open-chat/open-chat-go-ci` ->
 	// `open-chat/open-chat-go`).
