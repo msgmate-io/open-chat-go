@@ -1,9 +1,11 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"testing"
 
+	"backend/integrationboot"
 	"backend/secretstore"
 )
 
@@ -86,5 +88,130 @@ func TestExtractSecretRef(t *testing.T) {
 	}
 	if _, ok := extractSecretRef("plain"); ok {
 		t.Fatalf("expected plain string to be ignored")
+	}
+}
+
+func TestConfigSecretResolutionOnlyDecryptsReferencedBlocks(t *testing.T) {
+	t.Setenv("OPEN_CHAT_SEAL_KEY", "test-master-key")
+	provider := secretstore.Active()
+	if provider == nil {
+		t.Skip("no secret provider is active in this build")
+	}
+	ctx := context.Background()
+	password := "test-secret-password"
+	if secretstore.ProviderRequiresPassword(provider) {
+		if _, err := provider.Authorize(ctx, secretstore.AuthParams{SessionKey: secretstore.BootSessionKey, Password: password}); err != nil {
+			t.Fatalf("authorize: %v", err)
+		}
+	} else {
+		password = ""
+	}
+	referenced, err := provider.Seal(ctx, secretstore.SealParams{Scope: "config", Plaintext: []byte("needed-value")})
+	if err != nil {
+		t.Fatalf("seal referenced: %v", err)
+	}
+	unreferenced, err := provider.Seal(ctx, secretstore.SealParams{Scope: "config", Plaintext: []byte("dynamic-value")})
+	if err != nil {
+		t.Fatalf("seal unreferenced: %v", err)
+	}
+	// Corrupt the unreferenced block: it must never be touched at boot.
+	unreferenced.Data = []byte("not-a-valid-ciphertext")
+
+	cfg := openChatConfig{
+		Env: map[string]interface{}{
+			"NEEDED": map[string]interface{}{tvaultRefKey: referenced.Ref},
+		},
+		Secrets: map[string]secretstore.Block{
+			referenced.Ref:   referenced,
+			unreferenced.Ref: unreferenced,
+		},
+	}
+	values, err := resolveConfigSecretValuesWithPassword(cfg, func() (string, error) {
+		return password, nil
+	})
+	if err != nil {
+		t.Fatalf("resolve referenced block: %v", err)
+	}
+	if len(values) != 1 || values[referenced.Ref] != "needed-value" {
+		t.Fatalf("expected only the referenced block to be decrypted, got %#v", values)
+	}
+	if _, ok := values[unreferenced.Ref]; ok {
+		t.Fatalf("unreferenced block was decrypted eagerly")
+	}
+}
+
+func TestDeclaredIntegrationKeyReceivesDeferredRef(t *testing.T) {
+	integrationboot.ClearEncryptedConfigSupportForTests()
+	t.Cleanup(integrationboot.ClearEncryptedConfigSupportForTests)
+	integrationboot.RegisterEncryptedConfigSupport("example", "kubeconfig")
+
+	block := secretstore.Block{Ref: "ref-dynamic", KeyRef: "archive-key", Scope: "config", Algorithm: secretstore.AlgoTVaultV3, Data: []byte("ciphertext")}
+	blocks := map[string]secretstore.Block{block.Ref: block}
+	value := map[string]interface{}{tvaultRefKey: block.Ref}
+
+	got, err := resolveIntegrationSecretValueFor("example", "kubeconfig", value, blocks, nil)
+	if err != nil {
+		t.Fatalf("declared integration key should not need eager decrypt: %v", err)
+	}
+	if got != "tvault://ref-dynamic" {
+		t.Fatalf("expected deferred tvault:// reference, got %q", got)
+	}
+	// Undeclared integration key still resolves eagerly and fails closed when
+	// the ref is missing from secretValues.
+	if _, err := resolveIntegrationSecretValueFor("example", "other_key", value, blocks, nil); err == nil {
+		t.Fatalf("expected undeclared key with missing eager secret to fail")
+	}
+	// A declared key still refuses a dangling reference.
+	if _, err := resolveIntegrationSecretValueFor("example", "kubeconfig", map[string]interface{}{tvaultRefKey: "missing"}, blocks, nil); err == nil {
+		t.Fatalf("expected dangling $tvault ref to fail")
+	}
+}
+
+func TestBootstrapSecretRefsResolveAndCollect(t *testing.T) {
+	rawUsers := []byte(`{"username":"admin","password":"x"}`)
+	rawKeys := []byte(`[{"name":"k1","private_key":{"$tvault":"ref-key"}}]`)
+	cfg := openChatConfig{
+		Secrets: map[string]secretstore.Block{
+			"ref-key": {Ref: "ref-key", Algorithm: secretstore.AlgoTVaultV3, Data: []byte("x")},
+		},
+		Bootstrap: &openChatBootstrapConfig{
+			Users: rawUsers,
+			SSH:   &openChatSSHBootstrapConfig{Keys: rawKeys},
+		},
+	}
+	refs := collectNeededConfigSecretRefs(cfg)
+	if len(refs) != 1 || refs[0] != "ref-key" {
+		t.Fatalf("expected bootstrap ref collection, got %v", refs)
+	}
+	if err := resolveBootstrapSecretRefs(cfg.Bootstrap, map[string]string{"ref-key": "PRIVATE-KEY-PLAINTEXT"}); err != nil {
+		t.Fatalf("resolve bootstrap refs: %v", err)
+	}
+	if !bytes.Contains(cfg.Bootstrap.SSH.Keys, []byte("PRIVATE-KEY-PLAINTEXT")) {
+		t.Fatalf("bootstrap ssh key spec was not resolved: %s", cfg.Bootstrap.SSH.Keys)
+	}
+	if bytes.Contains(cfg.Bootstrap.SSH.Keys, []byte("$tvault")) {
+		t.Fatalf("bootstrap spec still carries a $tvault marker: %s", cfg.Bootstrap.SSH.Keys)
+	}
+}
+
+func TestConfigBlocksRegistryExposesMetadataWithoutCiphertext(t *testing.T) {
+	secretstore.SetConfigBlocks(map[string]secretstore.Block{
+		"ref-a": {
+			Ref:       "ref-a",
+			Scope:     "config",
+			Label:     "kubeconfig",
+			Location:  "config:kubeconfigs/docker_sandbox.yaml",
+			KeyRef:    "archive-key",
+			Algorithm: secretstore.AlgoTVaultV3,
+			Data:      []byte("ciphertext"),
+		},
+	})
+	t.Cleanup(func() { secretstore.SetConfigBlocks(nil) })
+	meta := secretstore.ConfigBlockMetadata()
+	if len(meta) != 1 || meta["ref-a"].KeyRef != "archive-key" || len(meta["ref-a"].Data) != 0 {
+		t.Fatalf("unexpected metadata: %#v", meta)
+	}
+	if block, ok := secretstore.LookupConfigBlock("ref-a"); !ok || string(block.Data) != "ciphertext" {
+		t.Fatalf("lookup did not return the ciphertext block: %#v ok=%v", block, ok)
 	}
 }
