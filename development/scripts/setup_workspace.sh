@@ -62,7 +62,7 @@ run_with_timeout() {
   local seconds="$1"
   shift
   if command -v timeout >/dev/null 2>&1; then
-    timeout --kill-after=10 "$seconds" "$@"
+    timeout -k 10 "$seconds" "$@"
   else
     "$@"
   fi
