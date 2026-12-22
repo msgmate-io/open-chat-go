@@ -93,6 +93,48 @@ func ConfigBlockMetadata() map[string]Block {
 	return out
 }
 
+// BootConfigValue is a config block value that was decrypted at startup because
+// it is required before the database/runtime exists (an env value, a bootstrap
+// value, or a non-deferred integration value). Source names where it was
+// referenced ("env", "bootstrap", "integration").
+type BootConfigValue struct {
+	Value  string
+	Source string
+}
+
+var (
+	bootConfigMu     sync.RWMutex
+	bootConfigValues = map[string]BootConfigValue{}
+)
+
+// SetBootDecryptedConfigValues records the blocks that were decrypted at boot
+// so an integration's secret overview can show startup-required values as
+// plaintext with a "decrypted at boot" label while leaving dynamic blocks
+// encrypted. It replaces the previous snapshot (and clears it when nil).
+func SetBootDecryptedConfigValues(values map[string]BootConfigValue) {
+	copied := make(map[string]BootConfigValue, len(values))
+	for ref, value := range values {
+		trimmed := strings.TrimSpace(ref)
+		if trimmed == "" {
+			continue
+		}
+		value.Source = strings.TrimSpace(value.Source)
+		copied[trimmed] = value
+	}
+	bootConfigMu.Lock()
+	bootConfigValues = copied
+	bootConfigMu.Unlock()
+}
+
+// BootDecryptedConfigValue returns the plaintext recorded for a config block
+// that was decrypted at boot, and where it was referenced.
+func BootDecryptedConfigValue(ref string) (BootConfigValue, bool) {
+	bootConfigMu.RLock()
+	value, ok := bootConfigValues[strings.TrimSpace(ref)]
+	bootConfigMu.RUnlock()
+	return value, ok
+}
+
 // ResolveConfigValue resolves a deferred tvault://<ref> string against the
 // loaded config blocks. Plain values pass through unchanged. It is the
 // on-demand counterpart of boot-time resolution for integrations that declared
