@@ -246,3 +246,71 @@ func TestNestedIntegrationSecretRefsResolve(t *testing.T) {
 		t.Fatalf("nested kubeconfig was not resolved: %s", got)
 	}
 }
+
+func TestConfigSecretRefSourcesTagStartupReferences(t *testing.T) {
+	integrationboot.ClearEncryptedConfigSupportForTests()
+	t.Cleanup(integrationboot.ClearEncryptedConfigSupportForTests)
+	integrationboot.RegisterEncryptedConfigSupport("docker", "kubeconfig")
+
+	cfg := openChatConfig{
+		Env: map[string]interface{}{
+			"STARTUP_ENV": map[string]interface{}{tvaultRefKey: "ref-env"},
+		},
+		Integrations: map[string]map[string]interface{}{
+			"docker":     {"kubeconfig": map[string]interface{}{tvaultRefKey: "ref-dynamic"}},
+			"kubernetes": {"bootstrap_clusters": []interface{}{map[string]interface{}{"kubeconfig": map[string]interface{}{tvaultRefKey: "ref-integration"}}}},
+		},
+		Bootstrap: &openChatBootstrapConfig{
+			SSH: &openChatSSHBootstrapConfig{Keys: []byte(`[{"name":"k1","private_key":{"$tvault":"ref-bootstrap"}}]`)},
+		},
+	}
+	refs, sources := collectNeededConfigSecretRefsWithSources(cfg)
+	want := map[string]string{
+		"ref-env":         "env",
+		"ref-bootstrap":   "bootstrap",
+		"ref-integration": "integration",
+	}
+	if len(refs) != len(want) {
+		t.Fatalf("refs = %v, want %v", refs, want)
+	}
+	for ref, source := range want {
+		if sources[ref] != source {
+			t.Fatalf("source[%s] = %q, want %q (all=%v)", ref, sources[ref], source, sources)
+		}
+	}
+	if _, ok := sources["ref-dynamic"]; ok {
+		t.Fatalf("declared integration block must be deferred, not boot-decrypted: %v", sources)
+	}
+}
+
+func TestResolveConfigSecretValuesRecordsBootPlaintext(t *testing.T) {
+	t.Setenv("OPEN_CHAT_SEAL_KEY", "test-master-key")
+	provider := secretstore.Active()
+	if provider == nil {
+		t.Skip("no secret provider is active in this build")
+	}
+	password := ""
+	if secretstore.ProviderRequiresPassword(provider) {
+		password = "test-secret-password"
+	}
+	ctx := context.Background()
+	if _, err := provider.Authorize(ctx, secretstore.AuthParams{SessionKey: secretstore.BootSessionKey, Password: password}); err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	block, err := provider.Seal(ctx, secretstore.SealParams{Scope: "config", Label: "STARTUP_ENV", Plaintext: []byte("boot-plaintext")})
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	cfg := openChatConfig{
+		Env:     map[string]interface{}{"STARTUP_ENV": map[string]interface{}{tvaultRefKey: block.Ref}},
+		Secrets: map[string]secretstore.Block{block.Ref: block},
+	}
+	if _, err := resolveConfigSecretValuesWithPassword(cfg, func() (string, error) { return password, nil }); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	value, ok := secretstore.BootDecryptedConfigValue(block.Ref)
+	if !ok || value.Value != "boot-plaintext" || value.Source != "env" {
+		t.Fatalf("unexpected boot value %+v ok=%v", value, ok)
+	}
+	secretstore.SetBootDecryptedConfigValues(nil)
+}

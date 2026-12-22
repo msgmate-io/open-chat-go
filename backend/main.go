@@ -1079,9 +1079,10 @@ func resolveConfigSecretValues(cfg openChatConfig, args []string) (map[string]st
 
 func resolveConfigSecretValuesWithPassword(cfg openChatConfig, bootPassword func() (string, error)) (map[string]string, error) {
 	if len(cfg.Secrets) == 0 {
+		secretstore.SetBootDecryptedConfigValues(nil)
 		return nil, nil
 	}
-	refs := collectNeededConfigSecretRefs(cfg)
+	refs, refSources := collectNeededConfigSecretRefsWithSources(cfg)
 
 	provider := secretstore.Active()
 	needBootAuth := len(refs) > 0
@@ -1108,6 +1109,11 @@ func resolveConfigSecretValuesWithPassword(cfg openChatConfig, bootPassword func
 	if err != nil {
 		return nil, err
 	}
+	bootValues := make(map[string]secretstore.BootConfigValue, len(values))
+	for ref, plaintext := range values {
+		bootValues[ref] = secretstore.BootConfigValue{Value: plaintext, Source: refSources[ref]}
+	}
+	secretstore.SetBootDecryptedConfigValues(bootValues)
 	return values, nil
 }
 
@@ -1117,14 +1123,29 @@ func resolveConfigSecretValuesWithPassword(cfg openChatConfig, bootPassword func
 // support for that key (those receive a deferred tvault:// ref). Unreferenced
 // blocks in `secrets:` are never included, so dynamic blocks stay sealed.
 func collectNeededConfigSecretRefs(cfg openChatConfig) []string {
-	needed := map[string]struct{}{}
-	add := func(ref string) {
-		if trimmed := strings.TrimSpace(ref); trimmed != "" {
-			needed[trimmed] = struct{}{}
+	refs, _ := collectNeededConfigSecretRefsWithSources(cfg)
+	return refs
+}
+
+// collectNeededConfigSecretRefsWithSources is collectNeededConfigSecretRefs
+// plus the startup source that referenced each block, so the tvault overview
+// can label a plaintext-at-boot value (env/bootstrap/integration).
+func collectNeededConfigSecretRefsWithSources(cfg openChatConfig) ([]string, map[string]string) {
+	needed := map[string]string{}
+	add := func(ref, source string) {
+		trimmed := strings.TrimSpace(ref)
+		if trimmed == "" {
+			return
+		}
+		if existing, ok := needed[trimmed]; !ok || existing == "" || existing == "integration" || (source == "env" && existing != "env") {
+			needed[trimmed] = source
 		}
 	}
+	addValue := func(value interface{}, source string) {
+		collectSecretRefsFromValue(value, func(ref string) { add(ref, source) })
+	}
 	for _, value := range cfg.Env {
-		collectSecretRefsFromValue(value, add)
+		addValue(value, "env")
 	}
 	for integrationName, values := range cfg.Integrations {
 		for key, value := range values {
@@ -1133,18 +1154,22 @@ func collectNeededConfigSecretRefs(cfg openChatConfig) []string {
 					continue
 				}
 			}
-			collectSecretRefsFromValue(value, add)
+			addValue(value, "integration")
 		}
 	}
 	if cfg.Bootstrap != nil {
-		collectSecretRefsFromBootstrap(cfg.Bootstrap, add)
+		collectSecretRefsFromBootstrap(cfg.Bootstrap, func(ref string) { add(ref, "bootstrap") })
 	}
-	out := make([]string, 0, len(needed))
+	refs := make([]string, 0, len(needed))
 	for ref := range needed {
-		out = append(out, ref)
+		refs = append(refs, ref)
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(refs)
+	sources := make(map[string]string, len(needed))
+	for ref, source := range needed {
+		sources[ref] = source
+	}
+	return refs, sources
 }
 
 func collectSecretRefsFromBootstrap(bootstrap *openChatBootstrapConfig, add func(string)) {
