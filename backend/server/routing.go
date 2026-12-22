@@ -487,6 +487,22 @@ func tryServeFrontendHTMLRoute(routes []string, w http.ResponseWriter, r *http.R
 	return serveFrontendRouteFile(best.route, "/index.html", best.pathValues, w, r)
 }
 
+// coreOwnsPublicRoute reports whether a route documented by an integration's
+// APIRouteDocs is actually registered by the core server on the root mux. An
+// integration may document a core endpoint it calls (for example the TUI lists
+// the CLI-auth routes it uses), but that entry is documentation only: mounting
+// it on the integration root mux would collide with the core registration and
+// panic at startup. Keep this list in sync with the unauthenticated core
+// routes registered in BackendRouting.
+func coreOwnsPublicRoute(routePattern string) bool {
+	switch strings.TrimSpace(routePattern) {
+	case "GET /api/version", "/api/version",
+		"GET /api/user/cli-auth", "GET /api/user/cli-auth/poll":
+		return true
+	}
+	return false
+}
+
 func BackendRouting(
 	DB *gorm.DB,
 	queueClient *asynq.Client,
@@ -713,6 +729,9 @@ func BackendRouting(
 			}
 			routePattern := strings.TrimSpace(routeDoc.Route)
 			if routePattern == "" {
+				continue
+			}
+			if coreOwnsPublicRoute(routePattern) {
 				continue
 			}
 			if mobileProxyCfg.Enabled && isAPIOrWSPath(pathFromRoutePattern(routePattern)) {

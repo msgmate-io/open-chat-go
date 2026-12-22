@@ -14,6 +14,7 @@ import (
 	"time"
 
 	extiface "github.com/msgmate-io/go-integration-interface/integrationinterface"
+	toolinterface "github.com/msgmate-io/go-tool-interface/toolinterface"
 	restapitoolintegration "github.com/msgmate-io/rest-api-tool-integration"
 	"gorm.io/gorm"
 
@@ -43,10 +44,112 @@ func applySharedConfigDefaults(config map[string]interface{}) map[string]interfa
 	// The coder integration owns the agent defaults (auto-consolidation ci#653,
 	// dev-agent hive-mind ci#757, autonomous confirmation ci#506).
 	withAgent, _ := agentdefaults.ApplyAgentDefaults(withDefaults)
+	// A tool_init entry for a compiled-in integration tool implicitly enables
+	// that tool on the bot-interaction path (ci#819). This direct chat-creation
+	// path must apply the same rule, otherwise a bot configured with a
+	// per-tool default such as tool_init.git_repo_index_read.repository_name
+	// silently drops the tool from the model's tool list when the chat is
+	// started from the composer instead of through /bots/{id}/interactions.
+	withAgent = enableStaticToolsReferencedByToolInit(withAgent)
 	// ci#709: record the per-chat tool-call budget snapshot so the budget a chat
 	// was started with survives a re-attach and a re-provision and stays
 	// inspectable as structured state.
 	return toolbudget.WithToolCallBudgetSnapshot(withAgent, time.Now())
+}
+
+// enableStaticToolsReferencedByToolInit appends tools named by
+// default_shared_config.tool_init keys to the configured tool list when they
+// resolve to a compiled-in integration tool. Unknown keys are left alone here;
+// bot validation still reports them on the interaction path. The input map is
+// mutated in place and returned for convenience.
+func enableStaticToolsReferencedByToolInit(config map[string]interface{}) map[string]interface{} {
+	if config == nil {
+		return nil
+	}
+	knownExternal := map[string]struct{}{}
+	for _, def := range toolinterface.List() {
+		if name := strings.TrimSpace(def.Name); name != "" {
+			knownExternal[name] = struct{}{}
+		}
+	}
+	return enableToolsReferencedByToolInit(config, func(name string) bool {
+		_, ok := knownExternal[name]
+		return ok
+	})
+}
+
+// enableToolsReferencedByToolInit is the resolver-parameterised helper shared
+// by the chat-creation path and its unit tests.
+func enableToolsReferencedByToolInit(config map[string]interface{}, available func(string) bool) map[string]interface{} {
+	if config == nil || available == nil {
+		return config
+	}
+	toolInit, ok := config["tool_init"].(map[string]interface{})
+	if !ok || len(toolInit) == 0 {
+		return config
+	}
+	configured := configuredToolNameSet(config["tools"])
+	for key := range toolInit {
+		trimmed := strings.TrimSpace(key)
+		if trimmed == "" {
+			continue
+		}
+		actual := normalizeToolInitKey(trimmed)
+		if actual == "" || configured[trimmed] || configured[actual] {
+			continue
+		}
+		if !available(actual) {
+			continue
+		}
+		config["tools"] = appendConfiguredTool(config["tools"], trimmed)
+		configured[trimmed] = true
+		configured[actual] = true
+	}
+	return config
+}
+
+func normalizeToolInitKey(key string) string {
+	trimmed := strings.TrimSpace(key)
+	if strings.HasPrefix(trimmed, "interaction_start:") || strings.HasPrefix(trimmed, "interaction_complete:") {
+		if parts := strings.SplitN(trimmed, ":", 2); len(parts) == 2 {
+			return strings.TrimSpace(parts[1])
+		}
+	}
+	return trimmed
+}
+
+func configuredToolNameSet(toolsRaw interface{}) map[string]bool {
+	out := map[string]bool{}
+	switch typed := toolsRaw.(type) {
+	case []string:
+		for _, name := range typed {
+			if trimmed := strings.TrimSpace(name); trimmed != "" {
+				out[trimmed] = true
+			}
+		}
+	case []interface{}:
+		for _, raw := range typed {
+			if name, ok := raw.(string); ok {
+				if trimmed := strings.TrimSpace(name); trimmed != "" {
+					out[trimmed] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+func appendConfiguredTool(toolsRaw interface{}, name string) interface{} {
+	switch typed := toolsRaw.(type) {
+	case nil:
+		return []interface{}{name}
+	case []string:
+		return append(append([]string(nil), typed...), name)
+	case []interface{}:
+		return append(append([]interface{}(nil), typed...), name)
+	default:
+		return toolsRaw
+	}
 }
 
 // TODO: should also supply user Id
