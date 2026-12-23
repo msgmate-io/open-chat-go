@@ -81,6 +81,16 @@ else
 fi
 rm -rf "$fixture"
 
+# 6. Dropping the community coding sandbox build must trip the guard (ci#1803).
+fixture="$(make_fixture)"
+sed -i 's#community_sandboxes_integration/sandboxes/coding#missing/community-dir#g' "$fixture/$workflow_rel"
+if bash "$guard" --root "$fixture" >/dev/null 2>&1; then
+  failed "guard accepts a workflow without the community coding sandbox source"
+else
+  pass "guard rejects a workflow without the community coding sandbox source"
+fi
+rm -rf "$fixture"
+
 if [ "$failures" -ne 0 ]; then
   echo "FAILED: ${failures} assertion(s)" >&2
   exit 1

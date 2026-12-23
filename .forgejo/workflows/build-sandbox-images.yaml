@@ -8,6 +8,12 @@ name: Build Sandbox Images
 # movable git.msgmate.io/<repo>:sandbox-<variant>-latest tag. The full palette of
 # variants is authoritative in backend/nativecoder/sandboxpalette.go (ci#807).
 #
+# The public community sandbox image (`community-coding-sandbox`, ci#1803) is
+# built from clients/integrations/community_sandboxes_integration/sandboxes/coding
+# and published as git.msgmate.io/<repo>:community-coding-sandbox-<hash> plus the
+# movable community-coding-sandbox-latest tag; deployments consume it through
+# OCI_COMMUNITY_SANDBOXES_IMAGE.
+#
 # The Odoo template image that `integrations.docker_sandbox.odoo_sandbox_image`
 # points at (git.msgmate.io/<repo>:sandbox-odoo-latest) and the OpenCode-free `minimal`
 # template image the native msgmate coder auto_sandbox uses
@@ -69,25 +75,32 @@ jobs:
           set -euo pipefail
           # Authoritative palette published by the native coder (ci#807).
           ALL="minimal coding frontend nix k8s odoo android vnc"
+          COMMUNITY="community-coding"
           REQUESTED="$(echo "${REQUESTED:-all}" | tr ',' ' ' | tr -s ' ')"
           if [ -z "${REQUESTED}" ] || [ "${REQUESTED}" = "all" ]; then
-            REQUESTED="${ALL}"
+            REQUESTED="${ALL} ${COMMUNITY}"
           fi
-          MATRIX="["
-          FIRST=1
+          MATRIX_ENTRIES=""
           for VARIANT in ${REQUESTED}; do
-            SANDBOX_DIR="clients/integrations/docker_sandbox_integration/sandboxes/${VARIANT}"
-            if [ ! -f "${SANDBOX_DIR}/Dockerfile" ]; then
-              echo "::error::no Dockerfile for sandbox variant ${VARIANT} (${SANDBOX_DIR})"
-              exit 1
+            if [ "${VARIANT}" = "${COMMUNITY}" ]; then
+              SANDBOX_DIR="clients/integrations/community_sandboxes_integration/sandboxes/coding"
+              IMAGE_NAME="community-coding-sandbox"
+            else
+              case " ${ALL} " in
+                *" ${VARIANT} "*) ;;
+                *) echo "::error::unknown sandbox variant ${VARIANT} (expected one of: ${ALL} ${COMMUNITY})"; exit 1 ;;
+              esac
+              SANDBOX_DIR="clients/integrations/docker_sandbox_integration/sandboxes/${VARIANT}"
+              IMAGE_NAME="sandbox-${VARIANT}"
             fi
-            if [ "${FIRST}" -eq 0 ]; then
-              MATRIX="${MATRIX},"
+            ENTRY="$(printf '{"variant":"%s","dir":"%s","name":"%s"}' "${VARIANT}" "${SANDBOX_DIR}" "${IMAGE_NAME}")"
+            if [ -n "${MATRIX_ENTRIES}" ]; then
+              MATRIX_ENTRIES="${MATRIX_ENTRIES},${ENTRY}"
+            else
+              MATRIX_ENTRIES="${ENTRY}"
             fi
-            MATRIX="${MATRIX}\"${VARIANT}\""
-            FIRST=0
           done
-          MATRIX="${MATRIX}]"
+          MATRIX="{\"include\":[${MATRIX_ENTRIES}]}"
           echo "building sandbox variants: ${REQUESTED}"
           echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
 
@@ -97,8 +110,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix:
-        variant: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -120,15 +132,16 @@ jobs:
         id: image
         env:
           TEMPLATE: ${{ matrix.variant }}
+          SANDBOX_DIR: ${{ matrix.dir }}
+          IMAGE_NAME: ${{ matrix.name }}
         run: |
           set -euo pipefail
-          SANDBOX_DIR="clients/integrations/docker_sandbox_integration/sandboxes/${TEMPLATE}"
-          test -f "${SANDBOX_DIR}/Dockerfile" || { echo "::error::no Dockerfile for template ${TEMPLATE}"; exit 1; }
+          test -f "${SANDBOX_DIR}/Dockerfile" || { echo "::error::no Dockerfile for template ${TEMPLATE} (${SANDBOX_DIR})"; exit 1; }
           HASH="$(find "${SANDBOX_DIR}" -type f -print0 \
             | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)"
           IMAGE_REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
-          echo "image_url=git.msgmate.io/${IMAGE_REPO}:sandbox-${TEMPLATE}-${HASH}" >> "$GITHUB_OUTPUT"
-          echo "latest_url=git.msgmate.io/${IMAGE_REPO}:sandbox-${TEMPLATE}-latest" >> "$GITHUB_OUTPUT"
+          echo "image_url=git.msgmate.io/${IMAGE_REPO}:${IMAGE_NAME}-${HASH}" >> "$GITHUB_OUTPUT"
+          echo "latest_url=git.msgmate.io/${IMAGE_REPO}:${IMAGE_NAME}-latest" >> "$GITHUB_OUTPUT"
           echo "sandbox ${TEMPLATE} image content hash: ${HASH}"
 
       - name: Login to Forgejo package registry (git.msgmate.io)
@@ -146,10 +159,12 @@ jobs:
           IMAGE_URL: ${{ steps.image.outputs.image_url }}
           LATEST_URL: ${{ steps.image.outputs.latest_url }}
           TEMPLATE: ${{ matrix.variant }}
+          SANDBOX_DIR: ${{ matrix.dir }}
+          IMAGE_NAME: ${{ matrix.name }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          SANDBOX_DIR="clients/integrations/docker_sandbox_integration/sandboxes/${TEMPLATE}"
+          test -f "${SANDBOX_DIR}/Dockerfile" || { echo "::error::no Dockerfile for template ${TEMPLATE} (${SANDBOX_DIR})"; exit 1; }
           if [ "${DRY_RUN}" = "true" ]; then
             echo "DRY_RUN: would build ${SANDBOX_DIR} -> ${IMAGE_URL} (+ ${LATEST_URL})"
             exit 0
