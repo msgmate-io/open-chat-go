@@ -109,6 +109,7 @@ integrations:
     private: false
     depends_on:
       - community_ssh
+      - community_coder
       # It registers the public harness sandbox provider, so the harness
       # integration must be materialized whenever this one is.
       - harness_in_harness
