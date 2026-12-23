@@ -206,7 +206,17 @@ function InteractionConfirmationControls({
         );
         return;
       }
+      const payload = await response
+        .json()
+        .catch(() => null as { interaction_chat_uuid?: string } | null);
       onResolved(task);
+      // Approving an interaction confirmation starts a NEW, separate interaction
+      // chat (which is what actually runs the confirmed interaction / re-review).
+      // Open it instead of leaving the user on the resolved confirmation gate.
+      const interactionChatUUID = payload?.interaction_chat_uuid;
+      if (interactionChatUUID && interactionChatUUID !== task.chat_uuid) {
+        window.location.href = `/chat/${interactionChatUUID}`;
+      }
     } catch (error) {
       onError(error instanceof Error ? error.message : "Failed to resolve confirmation.");
     } finally {
