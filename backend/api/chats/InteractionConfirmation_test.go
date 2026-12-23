@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/hibiken/asynq"
 	"gorm.io/gorm"
 )
@@ -21,7 +22,25 @@ func setupConfirmationAsynqTest(t *testing.T) (*asynq.Client, *asynq.Inspector, 
 
 	redisAddr := strings.TrimSpace(os.Getenv("ASYNQ_REDIS_ADDR"))
 	if redisAddr == "" {
-		redisAddr = "redis:6379"
+		// Hermetic: an in-process redis keeps these tests runnable without the
+		// docker redis service, so a missing service cannot turn a handler test
+		// into a spurious 500.
+		mr, err := miniredis.Run()
+		if err != nil {
+			t.Skipf("miniredis unavailable: %v", err)
+		}
+
+		redisOpt := asynq.RedisClientOpt{Addr: mr.Addr()}
+		client := asynq.NewClient(redisOpt)
+		inspector := asynq.NewInspector(redisOpt)
+
+		cleanup := func() {
+			_ = client.Close()
+			_ = inspector.Close()
+			mr.Close()
+		}
+
+		return client, inspector, cleanup
 	}
 
 	redisOpt := asynq.RedisClientOpt{Addr: redisAddr}
@@ -184,6 +203,22 @@ func TestApproveInteractionConfirmationQueuesBotReply(t *testing.T) {
 	if !response.Success || response.Status != InteractionConfirmationApproved || !response.Queued {
 		t.Fatalf("unexpected approve response: %#v", response)
 	}
+	// ci#1796: approving starts a NEW separate interaction chat; the source chat
+	// is never resumed.
+	if response.InteractionChatUUID == "" || response.InteractionChatUUID == chat.UUID {
+		t.Fatalf("expected a new interaction chat uuid in the response, got %q", response.InteractionChatUUID)
+	}
+
+	var interactionChat database.Chat
+	if err := DB.Where("uuid = ?", response.InteractionChatUUID).First(&interactionChat).Error; err != nil {
+		t.Fatalf("expected a new interaction chat row: %v", err)
+	}
+	if interactionChat.ID == chat.ID {
+		t.Fatalf("expected the interaction chat to differ from the source chat")
+	}
+	if interactionChat.ChatType != "interaction" {
+		t.Fatalf("expected interaction chat type, got %q", interactionChat.ChatType)
+	}
 
 	var stored database.Message
 	if err := DB.Where("id = ?", confirmation.ID).First(&stored).Error; err != nil {
@@ -199,10 +234,16 @@ func TestApproveInteractionConfirmationQueuesBotReply(t *testing.T) {
 	if meta.SourceMessageUUID != source.UUID {
 		t.Fatalf("expected source uuid to be preserved, got %q", meta.SourceMessageUUID)
 	}
+	if meta.InteractionChatUUID != interactionChat.UUID {
+		t.Fatalf("expected meta to record the new interaction chat, got %q", meta.InteractionChatUUID)
+	}
 
-	task, err := inspector.GetTaskInfo(workqueue.QueueDefault, workqueue.BotReplyTaskID(chat.UUID))
+	task, err := inspector.GetTaskInfo(workqueue.QueueDefault, workqueue.BotReplyTaskID(interactionChat.UUID))
 	if err != nil || task == nil {
-		t.Fatalf("expected bot reply task to be queued after approve: %v", err)
+		t.Fatalf("expected bot reply task to be queued for the new interaction chat after approve: %v", err)
+	}
+	if _, err := inspector.GetTaskInfo(workqueue.QueueDefault, workqueue.BotReplyTaskID(chat.UUID)); err == nil {
+		t.Fatalf("expected no bot reply task to be queued for the source chat after approve")
 	}
 }
 

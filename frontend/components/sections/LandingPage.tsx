@@ -22,6 +22,9 @@ import {
   AUTH_PANEL_CLASSES,
   AUTH_CONTENT_CLASSES,
   AUTH_THEME_TOGGLE_CLASSES,
+  IntegrationFrontendAttribution,
+  formatIntegrationVersionLine,
+  useIntegrationFrontendConfig,
 } from "@open-chat-go/ui"
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
@@ -34,16 +37,6 @@ import useSWR from "swr";
 import { fetcher } from "@/lib/utils";
 import { MobileServerSelector } from "@/components/mobile/MobileServerSelector";
 import { isMobileAppRuntime } from "@open-chat-go/ui";
-import { useWhitelabel } from "@/hooks/useWhitelabel";
-import {
-    formatWhitelabelVersionLine,
-    shouldShowWhitelabelAttribution,
-    whitelabelBrandName,
-    whitelabelHomeLinkHidden,
-    whitelabelHomeLinkLabel,
-    whitelabelHomeLinkURL,
-    whitelabelLogoURL,
-} from "@/lib/whitelabel";
 import {
     SIGNUP_UNAVAILABLE_INTEGRATION_ABSENT_MESSAGE,
     landingTabForPathname,
@@ -375,23 +368,18 @@ export function LandingHero({
     const integrationPresent = accountManagement.integrationPresent
     const signupGateResolved = accountManagement.status !== "loading"
     const { data: versionData } = useSWR(`/api/version`, fetcher)
-    // Optional whitelabel overrides from the private `whitelabel` integration.
-    // The hook resolves to NO_WHITELABEL_OVERRIDES when the integration is
-    // absent (404) or disabled, so every value below falls back to the stock
-    // copy and logo.
-    const whitelabel = useWhitelabel()
-    const brandName = whitelabelBrandName(whitelabel, "Open-Chat")
-    const logoUrl = whitelabelLogoURL(whitelabel)
-    // Corner quick link ("What can <brand> do?"). The integration may hide it
-    // outright or repoint/relabel it; absent/disabled overrides keep the stock
-    // /overview button, so every value above still falls back to the copy.
-    const homeLinkHidden = whitelabelHomeLinkHidden(whitelabel)
-    const homeLinkURL = whitelabelHomeLinkURL(whitelabel)
-    const homeLinkLabel = whitelabelHomeLinkLabel(whitelabel)
-    // The globally rendered attribution footer sits in the shell's bottom
-    // strip; lift the fixed landing action bar above it so the two never
-    // overlap while a logo override is effective.
-    const actionBarLift = shouldShowWhitelabelAttribution(whitelabel) ? "1.5rem" : "0px"
+    // Generic integration frontend-extension chrome. A build/profile without a
+    // contributing extension resolves to the empty config and every value below
+    // falls back to the stock copy, logo and animation.
+    const frontendChrome = useIntegrationFrontendConfig()
+    const brandName = "Open-Chat"
+    const logoUrl = frontendChrome.logoUrl
+    // Corner quick link ("What can <brand> do?"). A contributing extension may
+    // hide it outright or repoint/relabel it; absent values keep the stock
+    // /overview button.
+    const homeLinkHidden = frontendChrome.homeLink?.hidden === true
+    const homeLinkURL = frontendChrome.homeLink?.url
+    const homeLinkLabel = frontendChrome.homeLink?.label
     const [isVideoOpen, setIsVideoOpen] = useState(false)
     const demoEmbedUrl = toYouTubeEmbedUrl(LANDING_DEMO_VIDEO_URL)
 
@@ -433,8 +421,8 @@ export function LandingHero({
                         {brandName}
                     </Text>
                     <Text type={TextTypes.Body6} color="muted" className="mt-1 ml-0 md:mt-3 md:ml-1">
-                        {whitelabel.versionLine
-                            ? formatWhitelabelVersionLine(whitelabel.versionLine, versionData?.version)
+                        {frontendChrome.versionLine
+                            ? formatIntegrationVersionLine(frontendChrome.versionLine, versionData?.version)
                             : <>and Service Msgmate.io by TBS (beta-{versionData?.version || 'loading...'})</>}
                     </Text>
                 </div>
@@ -445,7 +433,7 @@ export function LandingHero({
                         fullHeight
                         typingSpeed={10}
                         persistKey="landing-typewriter"
-                        texts={whitelabel.typewriter ?? ((isLoading || error) ? TEXTS : GenerateTextForLoggedInUser(user))}
+                        texts={frontendChrome.typewriter ?? ((isLoading || error) ? TEXTS : GenerateTextForLoggedInUser(user))}
                     />
                 </div>
                 <div className={AUTH_PANEL_CLASSES}>
@@ -472,13 +460,17 @@ export function LandingHero({
                         {tab === "email-verification" && <EmailVerificationSection navigateTo={navigateTo} />}
                     </div>
                     <DefaultFooter navigateTo={navigateTo} />
+                    <IntegrationFrontendAttribution
+                        attribution={frontendChrome.attribution}
+                        className="absolute bottom-[calc(4.25rem+var(--openchat-safe-bottom,0px))] right-3 z-30 md:bottom-2 md:right-3"
+                    />
                 </div>
             </div>
         </div>
         <div
             data-testid="landing-action-bar"
             className="pointer-events-none fixed bottom-0 left-0 right-0 z-50 flex items-center justify-between gap-2 px-3 md:right-1/3"
-            style={{ paddingBottom: `calc(0.75rem + var(--openchat-safe-bottom, 0px) + ${actionBarLift})` }}
+            style={{ paddingBottom: `calc(0.75rem + var(--openchat-safe-bottom, 0px))` }}
         >
             <Button
                 variant="ghost"
@@ -514,7 +506,7 @@ export function LandingHero({
                     >
                         <Sparkles className="size-3.5" aria-hidden="true" />
                         {homeLinkLabel ? (
-                            <span data-whitelabel-skip="" className="max-w-[12rem] truncate">{homeLinkLabel}</span>
+                            <span data-integration-frontend-skip="" className="max-w-[12rem] truncate">{homeLinkLabel}</span>
                         ) : (
                             <>
                                 <span className="hidden sm:inline">What can {brandName} do?</span>
