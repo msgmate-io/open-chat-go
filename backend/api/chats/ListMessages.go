@@ -217,6 +217,16 @@ func (h *ChatsHandler) ListMessages(w http.ResponseWriter, r *http.Request) {
 	// tool-call arguments are capped so the first paint of a heavy chat transfers
 	// the visible transcript instead of every payload it contains (ci#1273).
 	compactFields := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("fields")), CompactFieldsQuery)
+	// `?hydrate_tool_calls=1` asks for the full arguments/results of every tool
+	// call in the page. The default transcript list stays on the compact summary
+	// (arguments/results live in message_tool_call_details, ci#1283), while the
+	// bot model-context builder needs the full call payloads to replay valid
+	// assistant tool_calls + tool results to the provider.
+	hydrateToolCalls := false
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("hydrate_tool_calls"))) {
+	case "1", "true", "yes":
+		hydrateToolCalls = true
+	}
 
 	// `?before=` (or a request without `page`) is the cursor path: newest window
 	// otherwise, older window relative to the cursor, and never a COUNT. `page=`
@@ -270,7 +280,7 @@ func (h *ChatsHandler) ListMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		response.Rows = listedMessagesFromRows(cursorRows, compactFields)
+		response.Rows = listedMessagesFromRows(DB, cursorRows, compactFields, hydrateToolCalls)
 		response.NextBefore = nextBefore
 		response.HasMore = nextBefore != ""
 
@@ -302,7 +312,7 @@ func (h *ChatsHandler) ListMessages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.TotalPages = pagination.TotalPages
-	response.Rows = listedMessagesFromRows(messages, compactFields)
+	response.Rows = listedMessagesFromRows(DB, messages, compactFields, hydrateToolCalls)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
@@ -313,10 +323,26 @@ func (h *ChatsHandler) ListMessages(w http.ResponseWriter, r *http.Request) {
 // projection only trims the optional, potentially huge payload fields; identity,
 // order and rendering metadata stay identical so the transcript can paint the
 // page without a second request per row (ci#1273).
-func listedMessagesFromRows(messages []database.Message, compact bool) []ListedMessage {
+func listedMessagesFromRows(DB *gorm.DB, messages []database.Message, compact bool, hydrateToolCalls bool) []ListedMessage {
 	listedMessages := make([]ListedMessage, len(messages))
 	for i, message := range messages {
 		listed := convertMessageToListedMessage(message)
+		if hydrateToolCalls && message.ToolCalls != nil && len(*message.ToolCalls) > 0 {
+			hydrated, err := database.HydrateMessageToolCalls(DB, &messages[i])
+			if err != nil {
+				logging.Errorf("Failed to hydrate tool calls of message %s: %v", message.UUID, err)
+			} else if len(hydrated) > 0 {
+				calls := make([]interface{}, 0, len(hydrated))
+				for _, raw := range hydrated {
+					var call map[string]interface{}
+					if err := json.Unmarshal(raw, &call); err != nil || call == nil {
+						continue
+					}
+					calls = append(calls, call)
+				}
+				listed.ToolCalls = &calls
+			}
+		}
 		if compact {
 			listed = compactListedMessage(listed)
 		}
