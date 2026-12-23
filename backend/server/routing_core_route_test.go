@@ -27,3 +27,24 @@ func TestCoreOwnedPublicRouteSkipsIntegrationDocumentation(t *testing.T) {
 		}
 	}
 }
+
+func TestIntegrationRouteAllowsRootMount(t *testing.T) {
+	cases := []struct {
+		name string
+		auth []string
+		want bool
+	}{
+		{name: "public route", auth: nil, want: true},
+		{name: "capability route", auth: []string{"capability"}, want: true},
+		{name: "admin route", auth: []string{"admin"}, want: false},
+		{name: "session route", auth: []string{"SessionAuth"}, want: false},
+		{name: "admin and capability", auth: []string{"admin", "capability"}, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := integrationRouteAllowsRootMount(tc.auth); got != tc.want {
+				t.Fatalf("integrationRouteAllowsRootMount(%v) = %v, want %v", tc.auth, got, tc.want)
+			}
+		})
+	}
+}
