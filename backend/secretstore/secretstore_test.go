@@ -188,6 +188,41 @@ func TestAuthCacheTTLAndRevoke(t *testing.T) {
 	}
 }
 
+func TestAuthCacheBootSessionNeverExpires(t *testing.T) {
+	cache := NewAuthCache()
+	key := []byte("boot-derived-key-material")
+
+	// Even an already-expired deadline is ignored for the boot session: the
+	// server-global boot authorization lives for the process lifetime.
+	expiresAt := cache.Put(BootSessionKey, key, "", time.Now().UTC().Add(-time.Hour))
+	if !expiresAt.IsZero() {
+		t.Fatalf("expected boot authorization to have no expiry, got %v", expiresAt)
+	}
+	if status, ok := cache.Status(BootSessionKey); !ok || !status.IsZero() {
+		t.Fatalf("expected boot authorization to stay active with no expiry, got %v ok=%v", status, ok)
+	}
+	if got, _, ok := cache.Get(BootSessionKey); !ok || !bytes.Equal(got, key) {
+		t.Fatalf("expected boot key to remain cached")
+	}
+
+	// A stale non-boot entry is still rejected, and the boot entry is not
+	// affected by a different session expiring.
+	cache.mu.Lock()
+	cache.entries["session-expired"] = authEntry{key: []byte("stale"), owner: "owner", expiresAt: time.Now().UTC().Add(-time.Second)}
+	cache.mu.Unlock()
+	if _, _, ok := cache.Get("session-expired"); ok {
+		t.Fatalf("expected non-boot expired entry to be reported as missing")
+	}
+	if _, _, ok := cache.Get(BootSessionKey); !ok {
+		t.Fatalf("expected boot authorization to survive other sessions expiring")
+	}
+
+	cache.Delete(BootSessionKey)
+	if _, _, ok := cache.Get(BootSessionKey); ok {
+		t.Fatalf("expected boot authorization to be revocable")
+	}
+}
+
 func TestAuthCacheWipeZeroesKeys(t *testing.T) {
 	cache := NewAuthCache()
 	key := []byte("wipe-me-please")
