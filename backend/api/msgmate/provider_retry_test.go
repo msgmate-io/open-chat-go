@@ -167,6 +167,15 @@ func TestClassifyGenerationFailure(t *testing.T) {
 			wantSummary: true,
 		},
 		{
+			// OpenRouter's low-credit 402 asks for fewer max_tokens / more
+			// credits; it is not admission back-pressure and must be reported
+			// as a provider error rather than "lower concurrency".
+			name:       "provider credit exhaustion 402 is a provider error",
+			err:        &ProviderRequestError{StatusCode: 402, Body: `{"error":{"message":"This request requires more credits, or fewer max_tokens. You requested up to 131072 tokens, but can only afford 10346.","code":402,"metadata":{"limit_source":"openrouter_credits"}}}`, Attempts: 3},
+			wantReason: FailureReasonProviderError,
+			wantSummary: true,
+		},
+		{
 			name:       "legacy provider status string",
 			err:        fmt.Errorf("non-200 response: 503 gateway down"),
 			wantReason: FailureReasonProviderError,

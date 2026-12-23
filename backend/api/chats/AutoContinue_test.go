@@ -159,6 +159,34 @@ func TestDecideAutoContinueSchedulesCleanCompletion(t *testing.T) {
 	}
 }
 
+func TestDecideAutoContinueRefusesCapacityStopFailures(t *testing.T) {
+	// ci#1179: provider admission back-pressure is exempt from the error flag
+	// so the interaction stays a capacity stop, but it must never schedule the
+	// generic continuation prompt on top of its own recovery lane.
+	backpressure := finishedMessage(`{"finished":true,"failure_reason":"provider_backpressure","turn_ended":"provider_error"}`)
+	decision := decideAutoContinue(enabledConfig(), autoContinueState{Turns: 1}, backpressure, decodeOrFail(t, backpressure.MetaData), false)
+	if decision.Continue {
+		t.Fatalf("provider back-pressure must not auto-continue, got %+v", decision)
+	}
+	if decision.StopReason != "not_a_clean_completion" {
+		t.Fatalf("StopReason = %q, want not_a_clean_completion", decision.StopReason)
+	}
+	for _, reason := range []string{"provider_error", "provider_budget_exhausted", "turn_timeout", "internal_error"} {
+		msg := finishedMessage(`{"finished":true,"failure_reason":"` + reason + `"}`)
+		if d := decideAutoContinue(enabledConfig(), autoContinueState{}, msg, decodeOrFail(t, msg.MetaData), false); d.Continue {
+			t.Fatalf("failure_reason=%s must not auto-continue: %+v", reason, d)
+		}
+	}
+	// A tool-call cap stop keeps its bounded incomplete-turn retry path.
+	capMsg := finishedMessage(`{"finished":true,"failure_reason":"tool_call_budget_exhausted","turn_ended":"tool_call_cap_reached"}`)
+	capConfig := enabledConfig()
+	capConfig.MaxIncompleteRetries = 1
+	capDecision := decideAutoContinue(capConfig, autoContinueState{}, capMsg, decodeOrFail(t, capMsg.MetaData), false)
+	if !capDecision.Continue || capDecision.Reason != autoContinueIncompleteRetryReason {
+		t.Fatalf("tool-call cap stop must keep the bounded incomplete retry, got %+v", capDecision)
+	}
+}
+
 func TestDecideAutoContinueRefusesFailedOrPendingTurns(t *testing.T) {
 	failed := finishedMessage(`{"finished":true,"error":true}`)
 	if decision := decideAutoContinue(enabledConfig(), autoContinueState{}, failed, decodeOrFail(t, failed.MetaData), false); decision.Continue {
