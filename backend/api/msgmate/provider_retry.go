@@ -61,8 +61,43 @@ func isRetryableBackpressureError(err error) bool {
 	if errors.As(err, &providerSaturationErrorType) {
 		return true
 	}
-	code, _, _, isProviderStatus := providerErrorInfo(err)
-	return isProviderStatus && isProviderBackpressureStatus(code)
+	code, body, _, isProviderStatus := providerErrorInfo(err)
+	if !isProviderStatus {
+		return false
+	}
+	if isProviderCreditExhaustionStatus(code, body) {
+		return false
+	}
+	return isProviderBackpressureStatus(code)
+}
+
+// providerCreditExhaustionMarkers are the OpenRouter/OpenAI-style 402 body
+// phrasings that mean the *request* asks for more credits than the account/key
+// currently owns (max_tokens reservation or low balance), not the provider's
+// in-flight concurrency cap. Retrying the same oversized request cannot fix it
+// and reporting it as admission back-pressure told the user to lower
+// concurrency while the actual fix is a smaller max_tokens or more credits.
+var providerCreditExhaustionMarkers = []string{
+	"openrouter_credits",
+	"requires more credits",
+	"can only afford",
+	"add more credits",
+	"fewer max_tokens",
+}
+
+// isProviderCreditExhaustionStatus reports whether an HTTP 402 body is a
+// credit/max_tokens affordability failure rather than in-flight saturation.
+func isProviderCreditExhaustionStatus(code int, body string) bool {
+	if code != http.StatusPaymentRequired {
+		return false
+	}
+	lower := strings.ToLower(body)
+	for _, marker := range providerCreditExhaustionMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 // isProviderBackpressureStatus reports whether a provider HTTP status means

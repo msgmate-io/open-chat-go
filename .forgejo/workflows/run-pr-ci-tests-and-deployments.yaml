@@ -82,6 +82,11 @@ on:
       - reopened
       - synchronize
       - closed
+      # The automatic [Dev promotion] PR refresh PATCHes its title and body
+      # when dev moves; without `edited` that update starts no PR run, so the
+      # promotion PR's required suite stayed on the previous head. Ordinary PR
+      # edits are filtered out by the context job condition below.
+      - edited
     # ci#1267: label events must not start a run. Forgejo emits them as
     # `label_updated`/`label_cleared`, and each one cancelled the in-flight run
     # through the `pr-ci-<n>` concurrency group - including the run whose merge
@@ -435,7 +440,7 @@ jobs:
     # still needs this context job to publish `should_*` outputs, otherwise
     # every job that `needs` this one is cancelled by Forgejo ("context
     # canceled") and the promotion/deploy jobs never get a chance to run.
-    if: (github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '' && github.event.inputs.DRY_RUN != 'true') || (github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.state == 'open') || (github.event_name == 'push' && (github.ref_name == 'dev' || github.ref_name == 'main'))
+    if: (github.event_name == 'workflow_dispatch' && github.event.inputs.callback_action == '' && github.event.inputs.DRY_RUN != 'true') || (github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.action != 'edited' && github.event.pull_request.state == 'open') || (github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.pull_request.state == 'open' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'dev') || (github.event_name == 'push' && (github.ref_name == 'dev' || github.ref_name == 'main'))
 
     outputs:
       ci_repository: ${{ steps.context.outputs.ci_repository }}
@@ -6215,16 +6220,21 @@ jobs:
           # `main`, so title AND body are re-rendered from live API data on every
           # run.
           dev_head=""
+          # Forgejo exposes a branch ref at /git/refs/heads/<name> (plural,
+          # returning an array); /git/ref/heads/<name> is 404 on this instance.
+          # GitHub returns a single object, so accept both shapes.
           if head_json="$(curl -fsSL \
               -H "Authorization: Bearer ${PR_TOKEN}" \
               -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
-              "${api}/repos/${REPOSITORY}/git/ref/heads/dev" 2>/dev/null)"; then
-            dev_head="$(jq -r '.object.sha // empty' <<< "$head_json" 2>/dev/null || true)"
+              "${api}/repos/${REPOSITORY}/git/refs/heads/dev" 2>/dev/null)"; then
+            dev_head="$(jq -r 'if type == "array" then (.[0].object.sha // empty) else (.object.sha // empty) end' <<< "$head_json" 2>/dev/null || true)"
           fi
           if [ -z "$dev_head" ]; then
-            # Fallback: the newest commit of the comparison fetched above.
-            dev_head="$(jq -r '[.commits[]? | .sha] | last // empty' <<< "$compare_json" 2>/dev/null || true)"
+            # Forgejo's compare endpoint returns commits newest-first, so the
+            # newest commit of the promotion is .commits[0] (not the last one,
+            # which is the oldest commit in the range).
+            dev_head="$(jq -r '[.commits[]? | .sha] | first // empty' <<< "$compare_json" 2>/dev/null || true)"
           fi
           if [ -z "$dev_head" ]; then
             # ci#1080: last resort - the commit whose push triggered this run.
@@ -6244,10 +6254,10 @@ jobs:
           fi
 
           # Newest 10 commits of the promotion, so the PR body is never stale.
+          # Forgejo's compare response already lists commits newest-first.
           commit_lines="$(jq -r '
             [ .commits[]? | { sha: (.sha // ""), title: ((.commit.message // "") | split("\n")[0]) } ]
-            | .[-10:]
-            | reverse
+            | .[0:10]
             | .[]
             | "- " + .sha[0:7] + " " + (.title | gsub("\\|"; "/"))' <<< "$compare_json" 2>/dev/null || true)"
           if [ -z "$commit_lines" ]; then
@@ -6356,6 +6366,11 @@ jobs:
                 -d "$(jq -n --arg labels "$missing_labels" '{labels: ($labels | split(","))}')" >/dev/null
             fi
             echo "Promotion PR: ${GITHUB_SERVER_URL}/${REPOSITORY}/pull/${existing_pr_number}"
+            # The refresh PATCH above updates the promotion PR title/body on
+            # every dev advance; the workflow listens for `pull_request: edited`
+            # (scoped to the dev -> main promotion PR) so that edit starts a
+            # fresh PR CI run on the new dev head even when Forgejo did not
+            # emit a synchronize event for an API merge into dev.
             # ci#1066: the promotion hop is deliberately NOT armed unattended.
             # Arming `--auto` here is unsound in *both* protection states: with
             # the `main` ruleset `active` the armed merge can never land (the
@@ -6620,7 +6635,9 @@ jobs:
 
           compare_json="$(curl -fsSL "${auth[@]}" "${api}/repos/${REPOSITORY}/compare/main...dev")"
           ahead_by="$(jq -r '(.ahead_by // .total_commits // 0)' <<< "$compare_json")"
-          dev_head="$(jq -r '.commits[-1].sha // ""' <<< "$compare_json")"
+          # Forgejo returns compare commits newest-first: the live dev head is
+          # the first entry, not the last (which is the oldest commit in range).
+          dev_head="$(jq -r '.commits[0].sha // ""' <<< "$compare_json")"
 
           if [ "$ahead_by" = "0" ]; then
             echo "dev is not ahead of main; there is no hop to promote."
