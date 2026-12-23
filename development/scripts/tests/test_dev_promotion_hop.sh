@@ -278,7 +278,7 @@ fixture="${CI1367_FIXTURE:?}"
 target="${url%%\?*}"
 case "$target" in
   */compare/main...dev) cat "$fixture/compare.json" ;;
-  */git/ref/heads/dev) cat "$fixture/ref.json" ;;
+  */git/refs/heads/dev) cat "$fixture/ref.json" ;;
   */pulls)
     # Accept both fixture shapes: a list of open PRs, or the single PR written
     # by `promotion_pr`. Forgejo answers with a list; normalise here so a case
@@ -326,7 +326,7 @@ fixture_compare() { # <ahead_by>
       commits: [{sha: "1111111111111111111111111111111111111111",
                  commit: {message: "chore: consolidate ci#1367"}}]}' \
     >"$CI1367_FIXTURE/compare.json"
-  jq -n '{object: {sha: "1111111111111111111111111111111111111111"}}' \
+  jq -n '[{ref: "refs/heads/dev", object: {sha: "1111111111111111111111111111111111111111"}}]' \
     >"$CI1367_FIXTURE/ref.json"
 }
 promotion_pr() { # <number> [label...]
@@ -523,6 +523,46 @@ pipe_into_awk="$(
 )"
 assert_eq 0 "$pipe_into_awk" \
   "block extraction never pipes into an early-exiting awk (ci#1611)"
+
+# 16. newest-first compare order: fallback dev head + body use the newest commit,
+#     never the oldest one in the range (Forgejo returns newest-first).
+jq -n '{ahead_by: 2, total_commits: 2, commits: [
+  {sha: "2222222222222222222222222222222222222222", commit: {message: "feat: newest change (ci#2)"}},
+  {sha: "1111111111111111111111111111111111111111", commit: {message: "feat: oldest change (ci#1)"}}
+]}' >"$CI1367_FIXTURE/compare.json"
+printf '{}' >"$CI1367_FIXTURE/ref.json"
+promotion_pr 7 test e2e deploy sandbox-test >"$CI1367_FIXTURE/pulls.json"
+MERGE_TARGET="dev" DEV_HEAD_SHA="2222222222222222222222222222222222222222" \
+  TRIGGER_SHA="2222222222222222222222222222222222222222" \
+  run_step "$work/open.sh"
+assert_eq 0 "$rc" "hop refreshes with newest-first compare data"
+log="$(cat "$CI1367_CURL_LOG")"
+assert_contains "$log" "PATCH https://ci.invalid/api/v1/repos/open-chat/open-chat-go/pulls/7" \
+  "hop refreshes the existing promotion PR with newest-first compare data"
+if [ -f "$CI1367_FIXTURE/pulls.json" ]; then
+  # The PATCH body is on the stub's argv; capture it via a post-run check of the
+  # compare-derived output is not available here, so assert the shell source
+  # uses first/0=10 instead of last/reverse (the offline checks below pin it).
+  :
+fi
+
+# 17. compare endpoints must use the plural refs path and newest-first slices.
+assert_contains "$open_raw" "git/refs/heads/dev" \
+  "promotion refresh reads the Forgejo plural refs endpoint"
+assert_missing "$open_raw" "git/ref/heads/dev" \
+  "promotion refresh no longer calls the 404 single-ref path"
+assert_contains "$open_raw" "| first // empty" \
+  "promotion refresh falls back to the newest (first) compare commit"
+assert_missing "$open_raw" "| last // empty" \
+  "promotion refresh never falls back to the oldest compare commit"
+assert_contains "$open_raw" ".[0:10]" \
+  "promotion body lists the newest 10 commits in Forgejo newest-first order"
+assert_missing "$open_raw" "reverse" \
+  "promotion body no longer reverses the compare commit list"
+assert_contains "$guard_raw" ".commits[0].sha" \
+  "divergence guard reads the newest compare commit"
+assert_contains "$(cat "$workflow")" "      - edited" \
+  "pull_request trigger includes edited so the promotion refresh starts a PR run"
 
 # --- verdict ----------------------------------------------------------------
 if [ "$failures" -gt 0 ]; then

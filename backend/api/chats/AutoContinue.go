@@ -405,6 +405,20 @@ func decideAutoContinue(config AutoContinueConfig, state autoContinueState, mess
 		decision.StopReason = "not_a_clean_completion"
 		return decision
 	}
+	// A terminal failure must never be followed by the generic continuation
+	// prompt. Provider admission back-pressure is a capacity stop exempt from
+	// the `error` flag (ci#909) and therefore still looks like a "finished"
+	// completion to isInteractionCompletionMetadata; continuing it here
+	// doubled the turn alongside its own bounded recovery lane (ci#1179) and
+	// produced an endless "Continue with the task now" loop while the provider
+	// key was saturated. Tool-call budget stops keep their own bounded
+	// incomplete-turn retry path below; every other failure reason stops the
+	// generic loop and stays non-latching so a successful recovery turn can
+	// resume the work.
+	if autoContinueFailureReasonBlocks(meta) {
+		decision.StopReason = "not_a_clean_completion"
+		return decision
+	}
 	if len(pendingActionsForMessage(message)) > 0 {
 		decision.StopReason = "pending_action"
 		return decision
@@ -459,6 +473,25 @@ func decideAutoContinue(config AutoContinueConfig, state autoContinueState, mess
 	// long run that hit one bad turn does not carry the debt forever.
 	decision.IncompleteRetries = 0
 	return decision
+}
+
+// autoContinueFailureReasonBlocks reports whether a terminal failure recorded
+// in message metadata must stop the generic auto-continue loop. A tool-call
+// budget stop is retried through the bounded incomplete-turn path; anything
+// else (provider admission back-pressure, provider errors, budget/timeout or
+// internal failures) is terminal for this loop. Provider back-pressure already
+// schedules its own single bounded recovery continuation in the handler, so
+// continuing it here would multiply the turn and amplify provider saturation.
+func autoContinueFailureReasonBlocks(meta map[string]interface{}) bool {
+	if meta == nil {
+		return false
+	}
+	reason, _ := meta["failure_reason"].(string)
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return false
+	}
+	return reason != "tool_call_budget_exhausted"
 }
 
 // turnEndedIncompleteRetryable reports whether a finished turn stopped
