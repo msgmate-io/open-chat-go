@@ -10,6 +10,8 @@ services:
         # be verified against the intended source revision, not VERSION alone.
         OPEN_CHAT_SOURCE_SHA: ${OPEN_CHAT_SOURCE_SHA:-}
         OPEN_CHAT_SOURCE_TREE: ${OPEN_CHAT_SOURCE_TREE:-}
+        # ci#1771: deployment-only builds keep the committed VERSION.
+        OPEN_CHAT_SKIP_VERSION_BUMP: ${OPEN_CHAT_SKIP_VERSION_BUMP:-0}
     ports:
       - 1984:1984
     environment:

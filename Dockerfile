@@ -162,6 +162,9 @@ ARG MVPAPP_VERSION=dockerbuild
 # against the intended source revision instead of the bumped VERSION alone.
 ARG OPEN_CHAT_SOURCE_SHA=
 ARG OPEN_CHAT_SOURCE_TREE=
+# ci#1771: deployment-only image builds set this to 1 so the VERSION committed
+# to the source tree is preserved instead of inventing an unpublished release.
+ARG OPEN_CHAT_SKIP_VERSION_BUMP=0
 RUN ls -alt
 # Cache the compiler's content-addressed build cache and the repo-local tool bin
 # (swag) so incremental builds only recompile the packages that actually changed
