@@ -73,6 +73,50 @@ func TestResolveRunChatConfigSources(t *testing.T) {
 	})
 }
 
+func TestResolveRunChatConfigAutoSandboxFlag(t *testing.T) {
+	t.Run("injects selector init", func(t *testing.T) {
+		config, err := resolveRunChatConfig(`{"coder_auto_sandbox":true}`, nil)
+		if err != nil {
+			t.Fatalf("resolveRunChatConfig returned error: %v", err)
+		}
+		if !config.ToolInitProvided {
+			t.Fatalf("expected tool_init to be provided")
+		}
+		selector, ok := config.ToolInit[runConfigSelectWorkspaceTool].(map[string]interface{})
+		if !ok || selector["auto_sandbox"] != true {
+			t.Fatalf("expected coder_select_workspace.auto_sandbox=true, got %#v", config.ToolInit)
+		}
+		if _, exists := config.ConfigOverrides[runConfigAutoSandboxKey]; exists {
+			t.Fatalf("coder_auto_sandbox must not leak into config overrides")
+		}
+		if _, exists := config.SharedConfig[runConfigAutoSandboxKey]; exists {
+			t.Fatalf("coder_auto_sandbox must be consumed by the run config")
+		}
+	})
+
+	t.Run("merges into existing selector init", func(t *testing.T) {
+		raw := `{"coder_auto_sandbox":true,"tool_init":{"coder_select_workspace":{"git_repo":"https://example.test/x.git"}}}`
+		config, err := resolveRunChatConfig(raw, nil)
+		if err != nil {
+			t.Fatalf("resolveRunChatConfig returned error: %v", err)
+		}
+		selector, ok := config.ToolInit[runConfigSelectWorkspaceTool].(map[string]interface{})
+		if !ok || selector["auto_sandbox"] != true || selector["git_repo"] != "https://example.test/x.git" {
+			t.Fatalf("unexpected selector init: %#v", config.ToolInit)
+		}
+	})
+
+	t.Run("disabled flag is a no-op", func(t *testing.T) {
+		config, err := resolveRunChatConfig(`{"coder_auto_sandbox":false}`, nil)
+		if err != nil {
+			t.Fatalf("resolveRunChatConfig returned error: %v", err)
+		}
+		if config.ToolInitProvided || config.ToolInit != nil {
+			t.Fatalf("expected no tool_init, got %#v", config.ToolInit)
+		}
+	})
+}
+
 func TestResolveRunChatConfigRejectsInvalidShapes(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -84,6 +128,9 @@ func TestResolveRunChatConfigRejectsInvalidShapes(t *testing.T) {
 		{name: "null", spec: "-", stdin: `null`, want: "expected one object"},
 		{name: "trailing", spec: `{} {}`, want: "unexpected trailing JSON"},
 		{name: "invalid tool init", spec: `{"tool_init":"project-123"}`, want: "tool_init must be an object"},
+		{name: "non boolean auto sandbox", spec: `{"coder_auto_sandbox":"yes"}`, want: "coder_auto_sandbox must be a boolean"},
+		{name: "conflicting auto sandbox", spec: `{"coder_auto_sandbox":true,"tool_init":{"coder_select_workspace":{"auto_sandbox":false}}}`, want: "conflicts with tool_init.coder_select_workspace.auto_sandbox=false"},
+		{name: "invalid selector init", spec: `{"coder_auto_sandbox":true,"tool_init":{"coder_select_workspace":"yes"}}`, want: "tool_init.coder_select_workspace must be an object"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
