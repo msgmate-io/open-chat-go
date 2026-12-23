@@ -503,6 +503,19 @@ func coreOwnsPublicRoute(routePattern string) bool {
 	return false
 }
 
+// integrationRouteAllowsRootMount reports whether an integration's documented
+// API route should be mounted on the unauthenticated root mux. Empty
+// RequiredAuth means a public route; a route whose only declared auth is
+// "capability" is also mounted there because its handler validates a single-use
+// capability token itself (for example a sandbox fetching its edit wrapper),
+// so requiring a browser session cookie would make the capability unreachable.
+func integrationRouteAllowsRootMount(requiredAuth []string) bool {
+	if len(requiredAuth) == 0 {
+		return true
+	}
+	return len(requiredAuth) == 1 && strings.EqualFold(strings.TrimSpace(requiredAuth[0]), "capability")
+}
+
 func BackendRouting(
 	DB *gorm.DB,
 	queueClient *asynq.Client,
@@ -727,7 +740,7 @@ func BackendRouting(
 	}
 	for _, def := range integrations.List() {
 		for _, routeDoc := range def.APIRouteDocs {
-			if len(routeDoc.RequiredAuth) > 0 {
+			if !integrationRouteAllowsRootMount(routeDoc.RequiredAuth) {
 				continue
 			}
 			routePattern := strings.TrimSpace(routeDoc.Route)
