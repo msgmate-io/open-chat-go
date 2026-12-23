@@ -1148,6 +1148,16 @@ jobs:
           IMAGE_REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
           echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "cache_ref=git.msgmate.io/${IMAGE_REPO}:buildcache-full" >> "$GITHUB_OUTPUT"
+          # ci#1870: resolve the source revision this build comes from so both
+          # images can be stamped with it (OPEN_CHAT_SOURCE_SHA /
+          # OPEN_CHAT_SOURCE_TREE) and /api/version can report source_sha.
+          SOURCE_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
+          if [ -z "$SOURCE_SHA" ]; then
+            SOURCE_SHA="${{ github.sha }}"
+          fi
+          SOURCE_TREE="$(git rev-parse 'HEAD^{tree}' 2>/dev/null || true)"
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          echo "source_tree=$SOURCE_TREE" >> "$GITHUB_OUTPUT"
 
       - name: Login to Forgejo package registry (git.msgmate.io)
         if: steps.guard.outputs.should_run == 'true'
@@ -1219,6 +1229,8 @@ jobs:
           tags: ${{ steps.image.outputs.image_url }}
           build-args: |
             INTEGRATION_PROFILE=core-only
+            OPEN_CHAT_SOURCE_SHA=${{ steps.image.outputs.source_sha }}
+            OPEN_CHAT_SOURCE_TREE=${{ steps.image.outputs.source_tree }}
           build-contexts: |
             gobuildcache=${{ runner.temp }}/open-chat-go-build-cache
           cache-from: type=registry,ref=${{ steps.image.outputs.cache_ref }}
@@ -1264,6 +1276,8 @@ jobs:
           tags: ${{ steps.full_image.outputs.image_url }}
           build-args: |
             INTEGRATION_PROFILE=full
+            OPEN_CHAT_SOURCE_SHA=${{ steps.image.outputs.source_sha }}
+            OPEN_CHAT_SOURCE_TREE=${{ steps.image.outputs.source_tree }}
           build-contexts: |
             gobuildcache=${{ runner.temp }}/open-chat-go-build-cache
           cache-from: type=registry,ref=${{ steps.image.outputs.cache_ref }}
@@ -1370,6 +1384,15 @@ jobs:
           IMAGE_URL="git.msgmate.io/${IMAGE_REPO}:${IMAGE_TAG}"
           echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "cache_ref=git.msgmate.io/${IMAGE_REPO}:buildcache-core-only" >> "$GITHUB_OUTPUT"
+          # ci#1870: stamp the source revision into the core-only smoke-test
+          # image as well, so /api/version reports source_sha there too.
+          SOURCE_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
+          if [ -z "$SOURCE_SHA" ]; then
+            SOURCE_SHA="${{ github.sha }}"
+          fi
+          SOURCE_TREE="$(git rev-parse 'HEAD^{tree}' 2>/dev/null || true)"
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          echo "source_tree=$SOURCE_TREE" >> "$GITHUB_OUTPUT"
 
       - name: Login to Forgejo package registry (git.msgmate.io)
         if: steps.guard.outputs.should_run == 'true'
@@ -1388,6 +1411,8 @@ jobs:
             --target prod-alpine \
             --build-arg INTEGRATION_PROFILE=core-only \
             --build-arg FRONTEND_STAGE=frontend_empty \
+            --build-arg OPEN_CHAT_SOURCE_SHA="${{ steps.image.outputs.source_sha }}" \
+            --build-arg OPEN_CHAT_SOURCE_TREE="${{ steps.image.outputs.source_tree }}" \
             -t "$IMAGE_URL" \
             -f Dockerfile .
           docker push "$IMAGE_URL"
