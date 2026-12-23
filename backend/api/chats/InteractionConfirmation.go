@@ -51,6 +51,9 @@ type interactionConfirmationMeta struct {
 	RerunCount   int    `json:"rerun_count,omitempty"`
 	RerunBy      string `json:"rerun_by,omitempty"`
 	RerunAt      string `json:"rerun_at,omitempty"`
+	// ci#1796: approving a confirmation starts a NEW separate interaction chat
+	// that runs the follow-up interaction; the source chat is never resumed.
+	InteractionChatUUID string `json:"interaction_chat_uuid,omitempty"`
 }
 
 // approveInteractionConfirmationRequest is the optional body accepted by the
@@ -210,6 +213,9 @@ type InteractionConfirmationResponse struct {
 	MessageUUID string `json:"message_uuid,omitempty"`
 	RerunOf     string `json:"rerun_of,omitempty"`
 	RerunCount  int    `json:"rerun_count,omitempty"`
+	// ci#1796: the separate interaction chat created by an approval, so the
+	// widget can navigate to the chat that actually runs the interaction.
+	InteractionChatUUID string `json:"interaction_chat_uuid,omitempty"`
 }
 
 // ApproveInteractionConfirmation approves a pending interaction confirmation
@@ -273,17 +279,37 @@ func (h *ChatsHandler) ApproveInteractionConfirmation(w http.ResponseWriter, r *
 		return
 	}
 
+	var sourceMessage database.Message
+	if err := DB.Where("uuid = ? AND chat_id = ?", sourceMessageUUID, chat.ID).First(&sourceMessage).Error; err != nil {
+		http.Error(w, "Confirmation has no source message", http.StatusConflict)
+		return
+	}
+
+	// ci#1796: an approval starts a NEW separate interaction chat that runs the
+	// follow-up interaction; the source chat is never resumed.
+	var interactionChat database.Chat
+	var interactionMessage database.Message
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		var createErr error
+		interactionChat, interactionMessage, createErr = createApprovedInteractionChat(tx, chat, *user, botUser, sourceMessage)
+		return createErr
+	}); err != nil {
+		http.Error(w, "Failed to create interaction chat", http.StatusInternalServerError)
+		return
+	}
+
 	meta.Status = InteractionConfirmationApproved
 	meta.DecidedBy = user.UUID
 	meta.DecidedAt = time.Now().UTC().Format(time.RFC3339)
+	meta.InteractionChatUUID = interactionChat.UUID
 	if err := persistInteractionConfirmationMeta(DB, message, meta); err != nil {
 		http.Error(w, "Failed to update confirmation", http.StatusInternalServerError)
 		return
 	}
 
 	if _, enqueueErr := workqueue.EnqueueBotReply(queueClient, queueInspector, workqueue.BotReplyPayload{
-		ChatUUID:    chat.UUID,
-		MessageUUID: sourceMessageUUID,
+		ChatUUID:    interactionChat.UUID,
+		MessageUUID: interactionMessage.UUID,
 		BotUserID:   botUser.ID,
 	}); enqueueErr != nil {
 		http.Error(w, "Failed to enqueue bot reply", http.StatusInternalServerError)
@@ -296,11 +322,65 @@ func (h *ChatsHandler) ApproveInteractionConfirmation(w http.ResponseWriter, r *
 	chatsDetachedDBWork.Go(func() { maybeDispatchInteractionConfirmedNotification(context.Background(), DB, chat, *user) })
 
 	writeInteractionConfirmationResponse(w, InteractionConfirmationResponse{
-		Success: true,
-		Status:  InteractionConfirmationApproved,
-		Queued:  true,
-		State:   "active",
+		Success:             true,
+		Status:              InteractionConfirmationApproved,
+		Queued:              true,
+		State:               "active",
+		InteractionChatUUID: interactionChat.UUID,
 	})
+}
+
+// createApprovedInteractionChat creates the separate interaction chat that runs
+// the follow-up interaction of an approved confirmation (ci#1796). It mirrors
+// the bot-interaction chat construction: the chat is paired with the same bot
+// user, typed "interaction", inherits the source chat's tags and shared config
+// (including the just-approved overrides), and carries a copy of the source
+// message as its first user message so the enqueued bot reply has a message to
+// answer.
+func createApprovedInteractionChat(tx *gorm.DB, sourceChat database.Chat, owner database.User, botUser database.User, sourceMessage database.Message) (database.Chat, database.Message, error) {
+	tags := database.NormalizeChatTags([]string(sourceChat.Tags))
+	var chat database.Chat
+	if owner.ID < botUser.ID {
+		chat = database.Chat{User1Id: owner.ID, User2Id: botUser.ID, ChatType: "interaction", Tags: tags}
+	} else {
+		chat = database.Chat{User1Id: botUser.ID, User2Id: owner.ID, ChatType: "interaction", Tags: tags}
+	}
+	if err := tx.Create(&chat).Error; err != nil {
+		return database.Chat{}, database.Message{}, err
+	}
+
+	if sourceChat.SharedConfigId != nil && *sourceChat.SharedConfigId != 0 {
+		var sourceShared database.SharedChatConfig
+		if err := tx.First(&sourceShared, "id = ?", *sourceChat.SharedConfigId).Error; err != nil {
+			return database.Chat{}, database.Message{}, err
+		}
+		sharedConfig := database.SharedChatConfig{ChatId: chat.ID, ConfigData: sourceShared.ConfigData}
+		if err := tx.Create(&sharedConfig).Error; err != nil {
+			return database.Chat{}, database.Message{}, err
+		}
+		if err := tx.Model(&chat).Update("shared_config_id", sharedConfig.ID).Error; err != nil {
+			return database.Chat{}, database.Message{}, err
+		}
+	}
+
+	text := ""
+	if sourceMessage.Text != nil {
+		text = *sourceMessage.Text
+	}
+	message := database.Message{
+		ChatId:     chat.ID,
+		SenderId:   owner.ID,
+		ReceiverId: botUser.ID,
+		DataType:   "text",
+		Text:       &text,
+	}
+	if err := tx.Create(&message).Error; err != nil {
+		return database.Chat{}, database.Message{}, err
+	}
+	if err := tx.Model(&chat).Update("latest_message_id", message.ID).Error; err != nil {
+		return database.Chat{}, database.Message{}, err
+	}
+	return chat, message, nil
 }
 
 // RejectInteractionConfirmation rejects a pending interaction confirmation and
