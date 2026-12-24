@@ -5382,9 +5382,6 @@ jobs:
                 interruptible_sleep "$poll_interval"
                 continue
             fi
-              interruptible_sleep "$poll_interval"
-              continue
-            fi
 
             if [ "$run_conclusion" = "success" ]; then
               exit 0
@@ -7282,9 +7279,6 @@ jobs:
                 fi
                 interruptible_sleep "$poll_interval"
                 continue
-            fi
-              interruptible_sleep "$poll_interval"
-              continue
             fi
 
             echo "ci_run_url=$run_url" >> "$GITHUB_OUTPUT"
