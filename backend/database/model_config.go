@@ -344,6 +344,57 @@ func parseModelConfigFileEntries(raw []byte, source string) ([]modelConfigFileEn
 	return entries, nil
 }
 
+// modelConfigFileEntriesFromDefaults converts the first-class `models.extra`
+// config section into the same entry shape the legacy JSON source uses. The
+// entry normalization is repeated defensively so a runtime value set outside
+// the config loader still fails closed on a missing/mismatched model id.
+func modelConfigFileEntriesFromDefaults(defaults runtimecfg.ModelDefaults) ([]modelConfigFileEntry, error) {
+	entries := make([]modelConfigFileEntry, 0, len(defaults.Extra))
+	for idx, item := range defaults.Extra {
+		normalized := item
+		if err := normalized.Normalize(idx); err != nil {
+			return nil, err
+		}
+		configuration, err := json.Marshal(normalized.Configuration)
+		if err != nil {
+			return nil, fmt.Errorf("models.extra[%d]: failed to encode configuration: %w", idx, err)
+		}
+		botUsernames := append([]string(nil), normalized.BotUsernames...)
+		entries = append(entries, modelConfigFileEntry{
+			Title:         normalized.Title,
+			Description:   normalized.Description,
+			BotUsernames:  botUsernames,
+			IsPublic:      normalized.IsPublic,
+			Configuration: configuration,
+		})
+	}
+	return entries, nil
+}
+
+// resolveExtraModelConfigEntries picks the extra model seed entries from the
+// first-class config `models.extra` section when explicitly configured, and
+// otherwise falls back byte-for-byte to the legacy EXTRA_MODELS_JSON / embedded
+// extra_default_models_config.json source.
+func resolveExtraModelConfigEntries() ([]modelConfigFileEntry, string, error) {
+	defaults := runtimecfg.GetModelDefaults()
+	if defaults.ExtraConfigured || len(defaults.Extra) > 0 {
+		entries, err := modelConfigFileEntriesFromDefaults(defaults)
+		if err != nil {
+			return nil, "", err
+		}
+		return entries, "models.extra (open-chat config)", nil
+	}
+	raw, source, err := ResolveExtraModelConfigsJSON()
+	if err != nil {
+		return nil, "", err
+	}
+	entries, err := parseModelConfigFileEntries(raw, source)
+	if err != nil {
+		return nil, "", err
+	}
+	return entries, source, nil
+}
+
 func seedModelConfigEntries(db *gorm.DB, entries []modelConfigFileEntry, source string) error {
 	for _, entry := range entries {
 		var cfg modelConfigID
@@ -409,9 +460,12 @@ func seedModelConfigEntries(db *gorm.DB, entries []modelConfigFileEntry, source 
 const ModelAllowlistEnv = "OPEN_CHAT_MODEL_ALLOWLIST"
 
 // SeedModelConfigs loads default model definitions from the embedded JSON file
-// plus optional EXTRA_MODELS_JSON / embedded extras, and inserts any that are
-// not already present (matched by model_id). When ModelAllowlistEnv is set, the
-// catalogue is restricted to the allowlisted model ids afterwards.
+// plus optional extra models (the first-class config `models.extra` section
+// wins when configured, otherwise EXTRA_MODELS_JSON / embedded extras are
+// used), and inserts any that are not already present (matched by model_id).
+// When a model allowlist is configured (`models.allowlist`, else
+// ModelAllowlistEnv), the catalogue is restricted to the allowlisted model ids
+// afterwards.
 func SeedModelConfigs(db *gorm.DB) error {
 	defaultEntries, err := parseModelConfigFileEntries(defaultModelConfigsJSON, "default_model_configs.json")
 	if err != nil {
@@ -421,11 +475,7 @@ func SeedModelConfigs(db *gorm.DB) error {
 		return err
 	}
 
-	extraRaw, extraSource, err := ResolveExtraModelConfigsJSON()
-	if err != nil {
-		return err
-	}
-	extraEntries, err := parseModelConfigFileEntries(extraRaw, extraSource)
+	extraEntries, extraSource, err := resolveExtraModelConfigEntries()
 	if err != nil {
 		return err
 	}
@@ -438,30 +488,26 @@ func SeedModelConfigs(db *gorm.DB) error {
 // ParseModelAllowlist splits a comma (or whitespace) separated allowlist and
 // drops empty entries. An empty result means "no allowlist configured".
 func ParseModelAllowlist(raw string) []string {
-	fields := strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ',' || r == '\n' || r == '\r' || r == '\t' || r == ' '
-	})
-	out := make([]string, 0, len(fields))
-	seen := make(map[string]struct{}, len(fields))
-	for _, field := range fields {
-		modelID := strings.TrimSpace(field)
-		if modelID == "" {
-			continue
+	return runtimecfg.NormalizeModelAllowlist([]string{raw})
+}
+
+// resolveModelAllowlist returns the effective allowlist and a label for logs.
+// A non-empty `models.allowlist` from the open-chat config wins; an empty or
+// absent config allowlist falls back to OPEN_CHAT_MODEL_ALLOWLIST.
+func resolveModelAllowlist() ([]string, string) {
+	if defaults := runtimecfg.GetModelDefaults(); len(defaults.Allowlist) > 0 {
+		if allowlist := runtimecfg.NormalizeModelAllowlist(defaults.Allowlist); len(allowlist) > 0 {
+			return allowlist, "models.allowlist"
 		}
-		if _, exists := seen[modelID]; exists {
-			continue
-		}
-		seen[modelID] = struct{}{}
-		out = append(out, modelID)
 	}
-	return out
+	return ParseModelAllowlist(runtimeConfigValue(ModelAllowlistEnv)), ModelAllowlistEnv
 }
 
 // ApplyModelAllowlist hides every global model config that is not in the
 // configured allowlist. It is a no-op when the allowlist is unset, so existing
 // deployments keep their full catalogue until they opt in.
 func ApplyModelAllowlist(db *gorm.DB) error {
-	allowlist := ParseModelAllowlist(runtimeConfigValue(ModelAllowlistEnv))
+	allowlist, source := resolveModelAllowlist()
 	if len(allowlist) == 0 {
 		return nil
 	}
@@ -469,11 +515,11 @@ func ApplyModelAllowlist(db *gorm.DB) error {
 		Where("owner_user_id IS NULL AND model_id NOT IN ?", allowlist).
 		Updates(map[string]interface{}{"is_public": false, "is_default": false})
 	if result.Error != nil {
-		return fmt.Errorf("failed applying %s: %w", ModelAllowlistEnv, result.Error)
+		return fmt.Errorf("failed applying %s: %w", source, result.Error)
 	}
 	if result.RowsAffected > 0 {
 		logging.Infof("%s hides %d model config(s); %d allowlisted model id(s) stay published",
-			ModelAllowlistEnv, result.RowsAffected, len(allowlist))
+			source, result.RowsAffected, len(allowlist))
 	}
 	return nil
 }
