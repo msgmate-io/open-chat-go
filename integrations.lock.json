@@ -28,7 +28,7 @@
     "harness_in_harness": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-harness-in-harness-integration",
       "ref": "main",
-      "commit": "cad999ddff6853c533093803a924dd4111394fbb",
+      "commit": "ca741cf7e5c9830c17ba21135f521469107d2e44",
       "source": "git"
     },
     "mcp": {

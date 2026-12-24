@@ -1148,6 +1148,16 @@ jobs:
           IMAGE_REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
           echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "cache_ref=git.msgmate.io/${IMAGE_REPO}:buildcache-full" >> "$GITHUB_OUTPUT"
+          # ci#1870: resolve the source revision this build comes from so both
+          # images can be stamped with it (OPEN_CHAT_SOURCE_SHA /
+          # OPEN_CHAT_SOURCE_TREE) and /api/version can report source_sha.
+          SOURCE_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
+          if [ -z "$SOURCE_SHA" ]; then
+            SOURCE_SHA="${{ github.sha }}"
+          fi
+          SOURCE_TREE="$(git rev-parse 'HEAD^{tree}' 2>/dev/null || true)"
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          echo "source_tree=$SOURCE_TREE" >> "$GITHUB_OUTPUT"
 
       - name: Login to Forgejo package registry (git.msgmate.io)
         if: steps.guard.outputs.should_run == 'true'
@@ -1219,6 +1229,8 @@ jobs:
           tags: ${{ steps.image.outputs.image_url }}
           build-args: |
             INTEGRATION_PROFILE=core-only
+            OPEN_CHAT_SOURCE_SHA=${{ steps.image.outputs.source_sha }}
+            OPEN_CHAT_SOURCE_TREE=${{ steps.image.outputs.source_tree }}
           build-contexts: |
             gobuildcache=${{ runner.temp }}/open-chat-go-build-cache
           cache-from: type=registry,ref=${{ steps.image.outputs.cache_ref }}
@@ -1264,6 +1276,8 @@ jobs:
           tags: ${{ steps.full_image.outputs.image_url }}
           build-args: |
             INTEGRATION_PROFILE=full
+            OPEN_CHAT_SOURCE_SHA=${{ steps.image.outputs.source_sha }}
+            OPEN_CHAT_SOURCE_TREE=${{ steps.image.outputs.source_tree }}
           build-contexts: |
             gobuildcache=${{ runner.temp }}/open-chat-go-build-cache
           cache-from: type=registry,ref=${{ steps.image.outputs.cache_ref }}
@@ -1370,6 +1384,15 @@ jobs:
           IMAGE_URL="git.msgmate.io/${IMAGE_REPO}:${IMAGE_TAG}"
           echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "cache_ref=git.msgmate.io/${IMAGE_REPO}:buildcache-core-only" >> "$GITHUB_OUTPUT"
+          # ci#1870: stamp the source revision into the core-only smoke-test
+          # image as well, so /api/version reports source_sha there too.
+          SOURCE_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
+          if [ -z "$SOURCE_SHA" ]; then
+            SOURCE_SHA="${{ github.sha }}"
+          fi
+          SOURCE_TREE="$(git rev-parse 'HEAD^{tree}' 2>/dev/null || true)"
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          echo "source_tree=$SOURCE_TREE" >> "$GITHUB_OUTPUT"
 
       - name: Login to Forgejo package registry (git.msgmate.io)
         if: steps.guard.outputs.should_run == 'true'
@@ -1388,6 +1411,8 @@ jobs:
             --target prod-alpine \
             --build-arg INTEGRATION_PROFILE=core-only \
             --build-arg FRONTEND_STAGE=frontend_empty \
+            --build-arg OPEN_CHAT_SOURCE_SHA="${{ steps.image.outputs.source_sha }}" \
+            --build-arg OPEN_CHAT_SOURCE_TREE="${{ steps.image.outputs.source_tree }}" \
             -t "$IMAGE_URL" \
             -f Dockerfile .
           docker push "$IMAGE_URL"
@@ -5150,7 +5175,26 @@ jobs:
           while :; do
             attempt=$((attempt + 1))
             if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "Timed out after ${CI_WAIT_MAX_SECONDS}s (${attempt} poll attempts) waiting for the dispatched CI deployment workflow."
+              # ci#1880: the wait is bounded, but its failure must be attributable.
+              # A dispatched deploy run can sit at status=running far past the
+              # deadline (observed: run 24845 polled 58 times over 16 minutes while
+              # its only job already carried a terminal verdict in its own status
+              # field), so re-read the run once and name it - id, url,
+              # status/conclusion and its own started_at/updated_at - plus the
+              # reason the wait is ending, instead of a bare "Timed out after ...".
+              timeout_run_id="${run_id:-${DISPATCH_RUN_ID:-unknown}}"
+              timeout_status="${run_status:-unknown}"
+              timeout_conclusion="${run_conclusion:-none}"
+              timeout_started="none"
+              timeout_updated="none"
+              if [ -n "${timeout_run_id:-}" ] && [ "${timeout_run_id}" != "unknown" ]; then
+                timeout_run_json="$(github_api_get "${SERVER_URL}/api/v1/repos/${ci_repo}/actions/runs/${timeout_run_id}" || true)"
+                timeout_status="$(jq -r '.status // "unknown"' <<< "${timeout_run_json:-"{}"}" 2>/dev/null || echo unknown)"
+                timeout_conclusion="$(jq -r '.conclusion // "none"' <<< "${timeout_run_json:-"{}"}" 2>/dev/null || echo none)"
+                timeout_started="$(jq -r '.started_at // "none"' <<< "${timeout_run_json:-"{}"}" 2>/dev/null || echo none)"
+                timeout_updated="$(jq -r '.updated_at // "none"' <<< "${timeout_run_json:-"{}"}" 2>/dev/null || echo none)"
+              fi
+              echo "::error::Timed out after ${CI_WAIT_MAX_SECONDS}s (${attempt} poll attempts) waiting for the dispatched deploy run ${timeout_run_id} (${run_url:-url unknown}): the run never reached a terminal state - last observed status=${timeout_status} conclusion=${timeout_conclusion} started_at=${timeout_started} updated_at=${timeout_updated} ref=${run_ref:-none} sha=${run_sha:-none}. Inspect that run's jobs (runner starvation, an occupied concurrency group or an unreleased gate) instead of re-running this waiter (ci#1880)."
               break
             fi
 
@@ -5243,7 +5287,13 @@ jobs:
             # must not carry into a later transient stale read.
             stale_first_at=""
             stale_reads=0
-            echo "Attempt ${attempt}: CI run $run_id status=$run_status conclusion=${run_conclusion:-none} ref=${run_ref:-none} sha=${run_sha:-none}"
+            # ci#1880: log the dispatched run's url plus its own started_at /
+            # updated_at so a run that stalls at status=running is visible on
+            # every attempt. These timestamps are read with a SEPARATE jq over
+            # the runs listing on purpose: the run_line projection above must
+            # keep its field order (the empty-until-finished conclusion last).
+            run_times="$(jq -r --arg rid "${run_id:-}" '[.workflow_runs[]? | select((.id | tostring) == $rid) | "started_at=" + (.started_at // "none") + " updated_at=" + (.updated_at // "none")] | first // "started_at=none updated_at=none"' <<< "${runs_json:-"{}"}" 2>/dev/null || echo "started_at=none updated_at=none")"
+            echo "Attempt ${attempt}: CI run $run_id status=$run_status conclusion=${run_conclusion:-none} ref=${run_ref:-none} sha=${run_sha:-none} url=${run_url:-none} ${run_times:-started_at=none updated_at=none}"
             # ci#774 follow-up: the observed run must belong to the ref/sha this job
             # dispatched, otherwise a run created from another commit would be
             # observed here and reported as this PR's deploy.
@@ -5301,32 +5351,36 @@ jobs:
                [ "$run_status" != "timed_out" ] &&
                [ "$run_status" != "startup_failure" ] &&
                [ "$run_status" != "startup-failure" ]; then
-            # ci#832: GitHub can leave a run's top-level status at in_progress long after
-            # every job of that run has finished (observed on the dispatched deploy: the run's
-            # single job completed successfully 30+ minutes before the run record settled), so
-            # polling only the top-level status timed out at CI_WAIT_MAX_SECONDS and dyed the
-            # whole run red although the dispatched deploy had actually succeeded. When the
-            # top-level status is stale but every job is already terminal, trust the jobs.
-            # ci#1207: `${{ github.server_url }}` here is substituted into the
-            # shell text; when it is not expanded bash tries to expand it itself
-            # and the whole line dies with
-            # `.../actions/runs/${run_id}/jobs?per_page=100: bad substitution`.
-            # Read it from the job's SERVER_URL env entry instead.
-            jobs_json="$(github_api_get "${SERVER_URL}/api/v1/repos/${ci_repo}/actions/runs/${run_id}/jobs?per_page=100" || true)"
-            jobs_total="$(jq -r '.total_count // 0' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 0)"
-            jobs_pending="$(jq -r '[.jobs[]? | select(.status != "completed")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
-            jobs_failed="$(jq -r '[.jobs[]? | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "startup_failure")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
-            jobs_cancelled="$(jq -r '[.jobs[]? | select(.conclusion == "cancelled")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 0)"
-            if [ "${jobs_total:-0}" -gt 0 ] && [ "${jobs_pending:-1}" -eq 0 ]; then
-              if [ "${jobs_failed:-1}" -eq 0 ]; then
-                echo "::notice::CI run ${run_id} still reports status=${run_status}, but all ${jobs_total} of its jobs are terminal and none failed (${jobs_cancelled} cancelled): treating the dispatched deploy as successful (ci#832)."
-                exit 0
-              fi
-              echo "::error::CI run ${run_id} reports status=${run_status}, but ${jobs_failed} of its ${jobs_total} jobs already failed."
-              exit 1
-            fi
-              interruptible_sleep "$poll_interval"
-              continue
+                # ci#832: GitHub can leave a run's top-level status at in_progress long after
+                # every job of that run has finished (observed on the dispatched deploy run),
+                # and Forgejo is the mirror image (ci#1880): the run's top-level status stayed
+                # `running` for 16 minutes while its single job already carried its terminal
+                # verdict in the job's `status` field - Forgejo reports `status=failure` and NO
+                # `conclusion` key at all, so a GitHub-shaped "conclusion == failure" check sees
+                # zero failed jobs and the waiter just polls until the deadline with no useful
+                # diagnostic. So read the effective verdict as `conclusion // status` (one
+                # expression that works on both forges), count a job as terminal when that
+                # verdict is one of the terminal statuses both forges use, and treat any
+                # failed/cancelled job as a terminal failure of the dispatched deploy.
+                # ci#1207: `${{ github.server_url }}` must NOT appear here - it is substituted
+                # before the heredoc runs and produced a `.../actions/runs/${run_id}/jobs
+                # ?per_page=100: bad substitution`. Read SERVER_URL from the job env instead.
+                jobs_json="$(github_api_get "${SERVER_URL}/api/v1/repos/${ci_repo}/actions/runs/${run_id}/jobs?per_page=100" || true)"
+                jobs_total="$(jq -r '.total_count // 0' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 0)"
+                jobs_pending="$(jq -r 'def v: (if ((.conclusion // "") == "") then (.status // "") else .conclusion end); [.jobs[]? | select((v | test("^(completed|success|failure|cancelled|skipped|timed_out|startup_failure|startup-failure|error)$")) | not)] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
+                jobs_failed="$(jq -r 'def v: (if ((.conclusion // "") == "") then (.status // "") else .conclusion end); [.jobs[]? | select(v | test("^(failure|timed_out|startup_failure|startup-failure|error)$"))] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
+                jobs_cancelled="$(jq -r 'def v: (if ((.conclusion // "") == "") then (.status // "") else .conclusion end); [.jobs[]? | select(v | test("^cancelled$"))] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 0)"
+                jobs_failed_names="$(jq -r 'def v: (if ((.conclusion // "") == "") then (.status // "") else .conclusion end); [.jobs[]? | select(v | test("^(failure|timed_out|startup_failure|startup-failure|error)$")) | ((.name // "?") + " (status=" + (.status // "") + " conclusion=" + (.conclusion // "") + ")")] | join(", ")' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo "")"
+                if [ "${jobs_total:-0}" -gt 0 ] && [ "${jobs_pending:-1}" -eq 0 ]; then
+                  if [ "${jobs_failed:-1}" -eq 0 ]; then
+                    echo "::notice::CI run ${run_id} still reports status=${run_status}, but all ${jobs_total} of its jobs are terminal and none failed (${jobs_cancelled} cancelled): treating the dispatched deploy as successful (ci#832)."
+                    exit 0
+                  fi
+                  echo "::error::Dispatched deploy run ${run_id} (${run_url:-url unknown}) still reports status=${run_status}, but ${jobs_failed} of its ${jobs_total} jobs already failed: ${jobs_failed_names:-<job names unavailable>} (${jobs_cancelled} cancelled). Failing fast instead of polling until the deploy-wait deadline (ci#832, ci#1880)."
+                  exit 1
+                fi
+                interruptible_sleep "$poll_interval"
+                continue
             fi
 
             if [ "$run_conclusion" = "success" ]; then
@@ -7072,7 +7126,26 @@ jobs:
           while :; do
             attempt=$((attempt + 1))
             if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "Timed out after ${CI_WAIT_MAX_SECONDS}s (${attempt} poll attempts) waiting for the dispatched CI deployment workflow."
+              # ci#1880: the wait is bounded, but its failure must be attributable.
+              # A dispatched deploy run can sit at status=running far past the
+              # deadline (observed: run 24845 polled 58 times over 16 minutes while
+              # its only job already carried a terminal verdict in its own status
+              # field), so re-read the run once and name it - id, url,
+              # status/conclusion and its own started_at/updated_at - plus the
+              # reason the wait is ending, instead of a bare "Timed out after ...".
+              timeout_run_id="${run_id:-${DISPATCH_RUN_ID:-unknown}}"
+              timeout_status="${run_status:-unknown}"
+              timeout_conclusion="${run_conclusion:-none}"
+              timeout_started="none"
+              timeout_updated="none"
+              if [ -n "${timeout_run_id:-}" ] && [ "${timeout_run_id}" != "unknown" ]; then
+                timeout_run_json="$(github_api_get "${SERVER_URL}/api/v1/repos/${ci_repo}/actions/runs/${timeout_run_id}" || true)"
+                timeout_status="$(jq -r '.status // "unknown"' <<< "${timeout_run_json:-"{}"}" 2>/dev/null || echo unknown)"
+                timeout_conclusion="$(jq -r '.conclusion // "none"' <<< "${timeout_run_json:-"{}"}" 2>/dev/null || echo none)"
+                timeout_started="$(jq -r '.started_at // "none"' <<< "${timeout_run_json:-"{}"}" 2>/dev/null || echo none)"
+                timeout_updated="$(jq -r '.updated_at // "none"' <<< "${timeout_run_json:-"{}"}" 2>/dev/null || echo none)"
+              fi
+              echo "::error::Timed out after ${CI_WAIT_MAX_SECONDS}s (${attempt} poll attempts) waiting for the dispatched deploy run ${timeout_run_id} (${run_url:-url unknown}): the run never reached a terminal state - last observed status=${timeout_status} conclusion=${timeout_conclusion} started_at=${timeout_started} updated_at=${timeout_updated} ref=${run_ref:-none} sha=${run_sha:-none}. Inspect that run's jobs (runner starvation, an occupied concurrency group or an unreleased gate) instead of re-running this waiter (ci#1880)."
               break
             fi
 
@@ -7153,7 +7226,13 @@ jobs:
             # must not carry into a later transient stale read.
             stale_first_at=""
             stale_reads=0
-            echo "Attempt ${attempt}: matched CI run $run_id status=$run_status conclusion=${run_conclusion:-none} ref=${run_ref:-none} sha=${run_sha:-none}"
+            # ci#1880: log the dispatched run's url plus its own started_at /
+            # updated_at so a run that stalls at status=running is visible on
+            # every attempt. These timestamps are read with a SEPARATE jq over
+            # the runs listing on purpose: the run_line projection above must
+            # keep its field order (the empty-until-finished conclusion last).
+            run_times="$(jq -r --arg rid "${run_id:-}" '[.workflow_runs[]? | select((.id | tostring) == $rid) | "started_at=" + (.started_at // "none") + " updated_at=" + (.updated_at // "none")] | first // "started_at=none updated_at=none"' <<< "${runs_json:-"{}"}" 2>/dev/null || echo "started_at=none updated_at=none")"
+            echo "Attempt ${attempt}: matched CI run $run_id status=$run_status conclusion=${run_conclusion:-none} ref=${run_ref:-none} sha=${run_sha:-none} url=${run_url:-none} ${run_times:-started_at=none updated_at=none}"
             # Forgejo reports the terminal verdict directly in `status`
             # (success/failure/cancelled/skipped); GitHub uses
             # status=completed plus a separate conclusion.
@@ -7170,32 +7249,36 @@ jobs:
                [ "$run_status" != "timed_out" ] &&
                [ "$run_status" != "startup_failure" ] &&
                [ "$run_status" != "startup-failure" ]; then
-            # ci#832: GitHub can leave a run's top-level status at in_progress long after
-            # every job of that run has finished (observed on the dispatched deploy: the run's
-            # single job completed successfully 30+ minutes before the run record settled), so
-            # polling only the top-level status timed out at CI_WAIT_MAX_SECONDS and dyed the
-            # whole run red although the dispatched deploy had actually succeeded. When the
-            # top-level status is stale but every job is already terminal, trust the jobs.
-            # ci#1207: `${{ github.server_url }}` here is substituted into the
-            # shell text; when it is not expanded bash tries to expand it itself
-            # and the whole line dies with
-            # `.../actions/runs/${run_id}/jobs?per_page=100: bad substitution`.
-            # Read it from the job's SERVER_URL env entry instead.
-            jobs_json="$(github_api_get "${SERVER_URL}/api/v1/repos/${ci_repo}/actions/runs/${run_id}/jobs?per_page=100" || true)"
-            jobs_total="$(jq -r '.total_count // 0' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 0)"
-            jobs_pending="$(jq -r '[.jobs[]? | select(.status != "completed")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
-            jobs_failed="$(jq -r '[.jobs[]? | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "startup_failure")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
-            jobs_cancelled="$(jq -r '[.jobs[]? | select(.conclusion == "cancelled")] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 0)"
-            if [ "${jobs_total:-0}" -gt 0 ] && [ "${jobs_pending:-1}" -eq 0 ]; then
-              if [ "${jobs_failed:-1}" -eq 0 ]; then
-                echo "::notice::CI run ${run_id} still reports status=${run_status}, but all ${jobs_total} of its jobs are terminal and none failed (${jobs_cancelled} cancelled): treating the dispatched deploy as successful (ci#832)."
-                exit 0
-              fi
-              echo "::error::CI run ${run_id} reports status=${run_status}, but ${jobs_failed} of its ${jobs_total} jobs already failed."
-              exit 1
-            fi
-              interruptible_sleep "$poll_interval"
-              continue
+                # ci#832: GitHub can leave a run's top-level status at in_progress long after
+                # every job of that run has finished (observed on the dispatched deploy run),
+                # and Forgejo is the mirror image (ci#1880): the run's top-level status stayed
+                # `running` for 16 minutes while its single job already carried its terminal
+                # verdict in the job's `status` field - Forgejo reports `status=failure` and NO
+                # `conclusion` key at all, so a GitHub-shaped "conclusion == failure" check sees
+                # zero failed jobs and the waiter just polls until the deadline with no useful
+                # diagnostic. So read the effective verdict as `conclusion // status` (one
+                # expression that works on both forges), count a job as terminal when that
+                # verdict is one of the terminal statuses both forges use, and treat any
+                # failed/cancelled job as a terminal failure of the dispatched deploy.
+                # ci#1207: `${{ github.server_url }}` must NOT appear here - it is substituted
+                # before the heredoc runs and produced a `.../actions/runs/${run_id}/jobs
+                # ?per_page=100: bad substitution`. Read SERVER_URL from the job env instead.
+                jobs_json="$(github_api_get "${SERVER_URL}/api/v1/repos/${ci_repo}/actions/runs/${run_id}/jobs?per_page=100" || true)"
+                jobs_total="$(jq -r '.total_count // 0' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 0)"
+                jobs_pending="$(jq -r 'def v: (if ((.conclusion // "") == "") then (.status // "") else .conclusion end); [.jobs[]? | select((v | test("^(completed|success|failure|cancelled|skipped|timed_out|startup_failure|startup-failure|error)$")) | not)] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
+                jobs_failed="$(jq -r 'def v: (if ((.conclusion // "") == "") then (.status // "") else .conclusion end); [.jobs[]? | select(v | test("^(failure|timed_out|startup_failure|startup-failure|error)$"))] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 1)"
+                jobs_cancelled="$(jq -r 'def v: (if ((.conclusion // "") == "") then (.status // "") else .conclusion end); [.jobs[]? | select(v | test("^cancelled$"))] | length' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo 0)"
+                jobs_failed_names="$(jq -r 'def v: (if ((.conclusion // "") == "") then (.status // "") else .conclusion end); [.jobs[]? | select(v | test("^(failure|timed_out|startup_failure|startup-failure|error)$")) | ((.name // "?") + " (status=" + (.status // "") + " conclusion=" + (.conclusion // "") + ")")] | join(", ")' <<< "${jobs_json:-"{}"}" 2>/dev/null || echo "")"
+                if [ "${jobs_total:-0}" -gt 0 ] && [ "${jobs_pending:-1}" -eq 0 ]; then
+                  if [ "${jobs_failed:-1}" -eq 0 ]; then
+                    echo "::notice::CI run ${run_id} still reports status=${run_status}, but all ${jobs_total} of its jobs are terminal and none failed (${jobs_cancelled} cancelled): treating the dispatched deploy as successful (ci#832)."
+                    exit 0
+                  fi
+                  echo "::error::Dispatched deploy run ${run_id} (${run_url:-url unknown}) still reports status=${run_status}, but ${jobs_failed} of its ${jobs_total} jobs already failed: ${jobs_failed_names:-<job names unavailable>} (${jobs_cancelled} cancelled). Failing fast instead of polling until the deploy-wait deadline (ci#832, ci#1880)."
+                  exit 1
+                fi
+                interruptible_sleep "$poll_interval"
+                continue
             fi
 
             echo "ci_run_url=$run_url" >> "$GITHUB_OUTPUT"
