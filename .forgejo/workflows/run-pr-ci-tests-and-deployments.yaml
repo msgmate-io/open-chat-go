@@ -1148,14 +1148,14 @@ jobs:
           IMAGE_REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
           echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "cache_ref=git.msgmate.io/${IMAGE_REPO}:buildcache-full" >> "$GITHUB_OUTPUT"
-          # ci#1870: resolve the source revision this build comes from so both
-          # images can be stamped with it (OPEN_CHAT_SOURCE_SHA /
-          # OPEN_CHAT_SOURCE_TREE) and /api/version can report source_sha.
-          SOURCE_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
-          if [ -z "$SOURCE_SHA" ]; then
-            SOURCE_SHA="${{ github.sha }}"
-          fi
-          SOURCE_TREE="$(git rev-parse 'HEAD^{tree}' 2>/dev/null || true)"
+          # ci#1870/#1890: resolve the source revision this build comes from so
+          # both images can be stamped with it (OPEN_CHAT_SOURCE_SHA /
+          # OPEN_CHAT_SOURCE_TREE) and /api/version can report source_sha. On a
+          # `main <- dev` promotion merge HEAD is the promotion merge commit;
+          # the resolver stamps the promoted dev tip (merge parent 2) instead.
+          stamp="$(bash "${GITHUB_WORKSPACE}/development/scripts/resolve_source_revision.sh" \
+            --repo "${GITHUB_WORKSPACE}" --fallback-sha "${{ github.sha }}")"
+          eval "$stamp"
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "source_tree=$SOURCE_TREE" >> "$GITHUB_OUTPUT"
 
@@ -1384,13 +1384,12 @@ jobs:
           IMAGE_URL="git.msgmate.io/${IMAGE_REPO}:${IMAGE_TAG}"
           echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "cache_ref=git.msgmate.io/${IMAGE_REPO}:buildcache-core-only" >> "$GITHUB_OUTPUT"
-          # ci#1870: stamp the source revision into the core-only smoke-test
-          # image as well, so /api/version reports source_sha there too.
-          SOURCE_SHA="$(git rev-parse HEAD 2>/dev/null || true)"
-          if [ -z "$SOURCE_SHA" ]; then
-            SOURCE_SHA="${{ github.sha }}"
-          fi
-          SOURCE_TREE="$(git rev-parse 'HEAD^{tree}' 2>/dev/null || true)"
+          # ci#1870/#1890: stamp the source revision into the core-only smoke-test
+          # image as well, so /api/version reports source_sha there too. The
+          # resolver handles promotion merge commits (stamps the dev parent).
+          stamp="$(bash "${GITHUB_WORKSPACE}/development/scripts/resolve_source_revision.sh" \
+            --repo "${GITHUB_WORKSPACE}" --fallback-sha "${{ github.sha }}")"
+          eval "$stamp"
           echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
           echo "source_tree=$SOURCE_TREE" >> "$GITHUB_OUTPUT"
 
@@ -4130,6 +4129,18 @@ jobs:
           set -euo pipefail
           bash -n development/scripts/tests/test_dev_promotion_hop.sh
           bash development/scripts/tests/test_dev_promotion_hop.sh
+
+      # ci#1890: after a `[Dev promotion]` merge, HEAD is the promotion merge
+      # commit; the image stamp must report the promoted dev tip so
+      # /api/version proves which dev commit is deployed. Pin the resolver on
+      # promotion-shaped commits, shallow checkouts, ordinary commits/merges
+      # and the workflow wiring.
+      - name: Image source revision stamp self-test (ci#1890)
+        run: |
+          set -euo pipefail
+          bash -n development/scripts/resolve_source_revision.sh
+          bash -n development/scripts/tests/test_resolve_source_revision.sh
+          bash development/scripts/tests/test_resolve_source_revision.sh
 
       # ci#1223: 19 backend packages import a private integration module, so this
       # public pipeline can never compile them (`run-pr-ci-go-tests` materializes
