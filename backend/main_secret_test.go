@@ -200,7 +200,7 @@ func TestConfigBlocksRegistryExposesMetadataWithoutCiphertext(t *testing.T) {
 			Ref:       "ref-a",
 			Scope:     "config",
 			Label:     "kubeconfig",
-			Location:  "config:kubeconfigs/docker_sandbox.yaml",
+			Location:  "config:kubeconfigs/msgmate_sandboxes.yaml",
 			KeyRef:    "archive-key",
 			Algorithm: secretstore.AlgoTVaultV3,
 			Data:      []byte("ciphertext"),

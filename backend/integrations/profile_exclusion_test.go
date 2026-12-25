@@ -14,7 +14,7 @@ import (
 // names) at least one global name, so a profile that selects both is a defect: it
 // would either collide at registration time or silently double the surface.
 var communityPrivatePairs = [][2]string{
-	{"community_sandboxes", "docker_sandbox"},
+	{"community_sandboxes", "msgmate_sandboxes"},
 	{"community_ssh", "ssh"},
 }
 

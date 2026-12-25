@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	backendintegrations "backend/integrations"
 	"backend/runtimecfg"
 
 	"github.com/msgmate-io/go-integration-interface/integrationinterface"
@@ -209,7 +210,8 @@ func RedactConfig(root map[string]interface{}, values map[string]runtimecfg.Valu
 			if !ok {
 				continue
 			}
-			sensitive := integrationSensitive[strings.ToLower(strings.TrimSpace(name))]
+			canonicalName, _ := backendintegrations.ResolveIntegrationNameAlias(name)
+			sensitive := integrationSensitive[canonicalName]
 			if len(sensitive) == 0 {
 				continue
 			}
@@ -255,7 +257,8 @@ func RestoreRedactedConfig(original, incoming map[string]interface{}, values map
 			if !ok {
 				continue
 			}
-			sensitive := integrationSensitive[strings.ToLower(strings.TrimSpace(name))]
+			canonicalName, _ := backendintegrations.ResolveIntegrationNameAlias(name)
+			sensitive := integrationSensitive[canonicalName]
 			if len(sensitive) == 0 {
 				continue
 			}
@@ -318,7 +321,8 @@ func ValidateConfigDocument(root map[string]interface{}, defs []integrationinter
 		return errs
 	}
 	for name, sectionRaw := range integrationsRaw {
-		def, known := byName[strings.ToLower(strings.TrimSpace(name))]
+		canonicalName, _ := backendintegrations.ResolveIntegrationNameAlias(name)
+		def, known := byName[canonicalName]
 		if !known {
 			errs = append(errs, fmt.Sprintf("integrations.%s: unknown integration", name))
 			continue

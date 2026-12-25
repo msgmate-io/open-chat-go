@@ -29,7 +29,7 @@ import {
 } from "@open-chat-go/ui";
 import { fetcher } from "../../lib/utils";
 import { IntegrationMarkdown } from "../IntegrationMarkdown";
-import { trimTrailingSlashes } from "../../lib/pinned-integrations";
+import { readableIntegrationTitle, trimTrailingSlashes } from "../../lib/pinned-integrations";
 import {
   findOverviewBot,
   overviewBotChatPath,
@@ -583,7 +583,8 @@ export function IntegrationOverviewView({
     }
   };
 
-  const initial = (data.name || integrationName || "?").charAt(0).toUpperCase();
+  const displayTitle = readableIntegrationTitle(data.name || integrationName || "?");
+  const initial = displayTitle.charAt(0).toUpperCase();
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -606,7 +607,7 @@ export function IntegrationOverviewView({
             {initial}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-foreground">{data.name || integrationName}</p>
+            <p className="truncate text-sm font-semibold text-foreground">{displayTitle}</p>
             <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5">
               <Text type={TextTypes.Body7} color="muted" className="truncate">
                 Compiled integration module

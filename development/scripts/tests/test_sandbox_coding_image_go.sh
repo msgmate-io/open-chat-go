@@ -247,6 +247,7 @@ grep -q 'install_sandbox_go_toolchain\.sh' "$SCRIPT" ||
 for variant in coding minimal; do
   variant_df=""
   for candidate in \
+    "$ROOT/clients/integrations/msgmate_sandboxes_integration/sandboxes/$variant/Dockerfile" \
     "$ROOT/clients/integrations/docker_sandbox_integration/sandboxes/$variant/Dockerfile" \
     "$ROOT/sandboxes/$variant/Dockerfile"; do
     [ -f "$candidate" ] && { variant_df="$candidate"; break; }

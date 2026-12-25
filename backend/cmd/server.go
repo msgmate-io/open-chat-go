@@ -1380,10 +1380,10 @@ func runServer(ctx context.Context, c *cli.Command) error {
 	// Declared sandboxes are upserted (and their SSH server records registered)
 	// before the opencode/git bootstrap so a git workspace can bind to a
 	// declared template sandbox in this same startup pass.
-	dockerSandboxDefaultOwners := append([]string{}, openChatBootstrap.DockerSandboxDefaultOwners...)
-	dockerSandboxSpecs := append([]string{}, openChatBootstrap.DockerSandboxSpecs...)
-	if err := runStartupBootstrapDBStep(ctx, "add-docker-sandboxes-from-config", func() error {
-		return applyDockerSandboxBootstrapSources(DB, adminUser.Username, dockerSandboxDefaultOwners, dockerSandboxSpecs)
+	msgmateSandboxesDefaultOwners := append([]string{}, openChatBootstrap.MsgmateSandboxesDefaultOwners...)
+	msgmateSandboxesSpecs := append([]string{}, openChatBootstrap.MsgmateSandboxesSpecs...)
+	if err := runStartupBootstrapDBStep(ctx, "add-msgmate-sandboxes-from-config", func() error {
+		return applyMsgmateSandboxesBootstrapSources(DB, adminUser.Username, msgmateSandboxesDefaultOwners, msgmateSandboxesSpecs)
 	}); err != nil {
 		return err
 	}

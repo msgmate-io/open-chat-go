@@ -1,4 +1,4 @@
-# Reusable Docker Sandbox Benchmark workflow.
+# Reusable MsgMate Sandboxes Benchmark workflow.
 #
 # Runs the opencode sandbox benchmark suite (`development/ci/sandbox_tests`)
 # against a backend image, with tag filtering, model selection and optional
@@ -486,7 +486,12 @@ jobs:
             echo "Using provided sandbox image ${{ inputs.sandbox_image_url }}"
             exit 0
           fi
-          HASH="$(find clients/integrations/docker_sandbox_integration/sandboxes/coding -type f \
+          SANDBOX_CODING_DIR="clients/integrations/msgmate_sandboxes_integration/sandboxes/coding"
+          if [ ! -d "${SANDBOX_CODING_DIR}" ]; then
+            # Transitional fallback while the private manifest path is renamed.
+            SANDBOX_CODING_DIR="clients/integrations/docker_sandbox_integration/sandboxes/coding"
+          fi
+          HASH="$(find "${SANDBOX_CODING_DIR}" -type f \
             -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-12)"
           IMAGE_REPO="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
           echo "image_url=git.msgmate.io/${IMAGE_REPO}:sandbox-${HASH}" >> "$GITHUB_OUTPUT"
@@ -532,13 +537,18 @@ jobs:
         run: |
           set -euo pipefail
           LATEST_URL="$(echo "$IMAGE_URL" | sed 's/:sandbox-.*/:sandbox-latest/')"
+          SANDBOX_CODING_DIR="clients/integrations/msgmate_sandboxes_integration/sandboxes/coding"
+          if [ ! -d "${SANDBOX_CODING_DIR}" ]; then
+            # Transitional fallback while the private manifest path is renamed.
+            SANDBOX_CODING_DIR="clients/integrations/docker_sandbox_integration/sandboxes/coding"
+          fi
           attempt=0
           until docker buildx build \
             --push \
-            -f clients/integrations/docker_sandbox_integration/sandboxes/coding/Dockerfile \
+            -f "${SANDBOX_CODING_DIR}/Dockerfile" \
             -t "$IMAGE_URL" \
             -t "$LATEST_URL" \
-            clients/integrations/docker_sandbox_integration/sandboxes/coding; do
+            "${SANDBOX_CODING_DIR}"; do
             attempt=$((attempt + 1))
             if [ "$attempt" -ge 3 ]; then
               echo "::error::sandbox image build failed after ${attempt} attempts" >&2
@@ -1188,10 +1198,10 @@ jobs:
 
           if [ -n "$infra_note" ]; then
             body="$(printf '%s\n\n%s\n%s\n%s\n\n%s\n\n<!-- open-chat-sandbox-benchmark-summary -->\n' \
-              "## Docker Sandbox Benchmark Summary" "$header" "$sep" "$rows" "$infra_note")"
+              "## MsgMate Sandboxes Benchmark Summary" "$header" "$sep" "$rows" "$infra_note")"
           else
             body="$(printf '%s\n\n%s\n%s\n%s\n\n<!-- open-chat-sandbox-benchmark-summary -->\n' \
-              "## Docker Sandbox Benchmark Summary" "$header" "$sep" "$rows")"
+              "## MsgMate Sandboxes Benchmark Summary" "$header" "$sep" "$rows")"
           fi
 
           # Always make the result visible in the run itself.
