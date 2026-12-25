@@ -264,6 +264,18 @@ func (s *Server) LastError() string {
 	return s.lastStartErr
 }
 
+// defaultDeviceLoginRuntimeValues returns the native-host defaults for the
+// user-authorized device login introduced in ci#1898. Device login is enabled
+// and expanded on the login screen on every native shell (web/mobile/desktop),
+// with the documented ten minute code lifetime.
+func defaultDeviceLoginRuntimeValues() map[string]runtimecfg.Value {
+	return map[string]runtimecfg.Value{
+		"OCI_DEVICE_LOGIN_ENABLED":            {Value: "true", Sensitive: false},
+		"OCI_DEVICE_LOGIN_VISIBLE_BY_DEFAULT": {Value: "true", Sensitive: false},
+		"OCI_DEVICE_LOGIN_TTL_SECONDS":        {Value: "600", Sensitive: false},
+	}
+}
+
 func (s *Server) LastWorkerError() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -435,6 +447,9 @@ func (s *Server) startInternal(
 		"MOBILE_API_CACHE_MAX_BODY_BYTES": {Value: "524288", Sensitive: false},
 		"MOBILE_API_CACHE_MAX_ROWS":       {Value: "1000", Sensitive: false},
 		"SIGNUP_REQUIRES_ADMIN_APPROVAL":  {Value: "false", Sensitive: false},
+	}
+	for key, value := range defaultDeviceLoginRuntimeValues() {
+		runtimeValues[key] = value
 	}
 	for _, decl := range integrations.RuntimeEnvDeclarations() {
 		if _, exists := runtimeValues[decl.Key]; exists {
@@ -1037,12 +1052,10 @@ func (s *Server) appendLogLocked(format string, args ...any) {
 	}
 }
 
-func classifyRuntimeOverrides(overrides map[string]string) ([]string, []string) {
-	if len(overrides) == 0 {
-		return nil, nil
-	}
-
-	protectedKeys := map[string]struct{}{
+// protectedRuntimeKeys lists the runtime env keys a sandbox operator may not
+// override through the integration settings UI.
+func protectedRuntimeKeys() map[string]struct{} {
+	return map[string]struct{}{
 		"DB_BACKEND":                      {},
 		"DB_PATH":                         {},
 		"HOST":                            {},
@@ -1063,6 +1076,14 @@ func classifyRuntimeOverrides(overrides map[string]string) ([]string, []string) 
 		"MOBILE_API_CACHE_MAX_ROWS":       {},
 		"SIGNUP_REQUIRES_ADMIN_APPROVAL":  {},
 	}
+}
+
+func classifyRuntimeOverrides(overrides map[string]string) ([]string, []string) {
+	if len(overrides) == 0 {
+		return nil, nil
+	}
+
+	protectedKeys := protectedRuntimeKeys()
 
 	applied := make([]string, 0, len(overrides))
 	blocked := make([]string, 0)

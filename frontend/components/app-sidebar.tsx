@@ -159,6 +159,20 @@ export function AppSidebar({
         url: "/integrations/account_management/impersonation",
       });
     }
+    if (hasAccountManagement) {
+      // Device login (ci#1898): every signed-in user manages their own
+      // authorized devices; admins get the cross-user directory.
+      profileItems.push({
+        title: "Devices",
+        url: "/integrations/account_management/account-devices",
+      });
+      if (user?.is_admin) {
+        profileItems.push({
+          title: "Admin Devices",
+          url: "/integrations/account_management/admin-devices",
+        });
+      }
+    }
     const items = [
       {
         ...profileNavItem,
