@@ -332,6 +332,12 @@ func buildConfirmationSuggestionWithContract(toolName string, toolInput interfac
 		"tool_input":            toolInput,
 		"status":                "pending_confirmation",
 	}
+	if contract.RequireAdminPassword {
+		payload["requires_admin_password"] = true
+		if prompt := strings.TrimSpace(contract.AdminPasswordPrompt); prompt != "" {
+			payload["admin_password_prompt"] = prompt
+		}
+	}
 	if contract.ContinueAfterExecute {
 		payload["continue_after_execute"] = true
 	}

@@ -135,6 +135,33 @@ func buildConfirmableActionFromToolCall(toolCall map[string]interface{}) map[str
 			action["separate_message"] = true
 		}
 	}
+	// Admin password step-up requirement: the action payload requires the
+	// execution endpoint to verify the current admin's password before the tool
+	// runs. It carries only the flag and the optional prompt, never a secret.
+	requiresAdminPassword := false
+	if contract, ok := confirmation["confirmation_contract"].(map[string]interface{}); ok {
+		if required, ok := contract["require_admin_password"].(bool); ok && required {
+			requiresAdminPassword = true
+		}
+	}
+	if required, ok := confirmation["requires_admin_password"].(bool); ok && required {
+		requiresAdminPassword = true
+	}
+	if requiresAdminPassword {
+		action["requires_admin_password"] = true
+		prompt := ""
+		if contract, ok := confirmation["confirmation_contract"].(map[string]interface{}); ok {
+			if candidate, ok := contract["admin_password_prompt"].(string); ok && strings.TrimSpace(candidate) != "" {
+				prompt = strings.TrimSpace(candidate)
+			}
+		}
+		if candidate, ok := confirmation["admin_password_prompt"].(string); ok && strings.TrimSpace(candidate) != "" {
+			prompt = strings.TrimSpace(candidate)
+		}
+		if prompt != "" {
+			action["admin_password_prompt"] = prompt
+		}
+	}
 
 	return action
 }
