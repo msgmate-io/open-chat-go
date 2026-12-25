@@ -5,7 +5,7 @@ package cmd
 import (
 	"fmt"
 
-	opencodeintegration "github.com/msgmate-io/opencode-integration"
+	opencodeintegration "git.msgmate.io/msgmate-io/open-chat-go-opencode-integration"
 	"gorm.io/gorm"
 )
 

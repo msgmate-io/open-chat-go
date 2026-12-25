@@ -4,43 +4,43 @@
     "community_coder": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-community-coder-integration",
       "ref": "main",
-      "commit": "f6ea468f6fb2b3bb7d12b4c9afc1ee0e9e57e199",
+      "commit": "8ad6786403cdb09b394fba7d2ab2c96a93a3f307",
       "source": "git"
     },
     "community_sandboxes": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-community-sandboxes",
       "ref": "main",
-      "commit": "1863bf6b395e78ba67ba0e7aed16d25628859d28",
+      "commit": "b79c34ccbd8f599fed2d1fd793e4186ad62bc364",
       "source": "git"
     },
     "community_ssh": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-community-ssh-integration",
       "ref": "main",
-      "commit": "ae52eb2d2271358f4c7411123811b99a519b0f87",
+      "commit": "bd7a94ab9d178ed414f1ae47994bef7f3817de75",
       "source": "git"
     },
     "go_client": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-golang-client",
       "ref": "main",
-      "commit": "f55617bd1fa2ef156aec93895ea96a40fda4d416",
+      "commit": "617101411e91a0c7bcf5e50e0eaefe15423aead1",
       "source": "git"
     },
     "harness_in_harness": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-harness-in-harness-integration",
       "ref": "main",
-      "commit": "ca741cf7e5c9830c17ba21135f521469107d2e44",
+      "commit": "10cc5cf1b9535aa767af63203d328a424434e440",
       "source": "git"
     },
     "mcp": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-mcp-integration",
       "ref": "main",
-      "commit": "f92ce4269ee09795898f753c3f2118a1dc5f4465",
+      "commit": "fff453599465cc783a4717ab3c58d924d50f94a8",
       "source": "git"
     },
     "rest_api_tool": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-rest-api-tool-integration",
       "ref": "main",
-      "commit": "59fadaad6a731ffb05c70ad801547347b55f15a1",
+      "commit": "e2167cceb16470a8a1cdc406bbd46f680345d54b",
       "source": "git"
     }
   }
