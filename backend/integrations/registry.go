@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 
+	"backend/integrationnames"
+
 	extiface "github.com/msgmate-io/go-integration-interface/integrationinterface"
 )
 
@@ -26,22 +28,10 @@ func normalizeIntegrationName(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
 }
 
-// legacyIntegrationNameAliases maps deprecated integration names to their
-// canonical identity for compatibility with existing config/bot state. Keep the
-// alias server-side only: aliases are never registered as separate
-// integrations (that would duplicate settings/access rows).
-var legacyIntegrationNameAliases = map[string]string{
-	"docker_sandbox": "msgmate_sandboxes",
-}
-
 // ResolveIntegrationNameAlias resolves a deprecated integration name to its
 // canonical name and reports whether it was a legacy alias.
 func ResolveIntegrationNameAlias(name string) (string, bool) {
-	normalized := normalizeIntegrationName(name)
-	if canonical, ok := legacyIntegrationNameAliases[normalized]; ok {
-		return canonical, true
-	}
-	return normalized, false
+	return integrationnames.Resolve(name)
 }
 
 func normalizeFrontendRoute(route string) string {
