@@ -1,7 +1,7 @@
 package tools
 
 import (
-	toolinterface "github.com/msgmate-io/go-tool-interface/toolinterface"
+	toolinterface "git.msgmate.io/open-chat/open-chat-go-tool-interface/toolinterface"
 )
 
 // ci#1688: unified tool-calling confirmation contract.

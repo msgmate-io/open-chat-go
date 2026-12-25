@@ -16,7 +16,7 @@ import (
 	"backend/logging"
 	"backend/server/util"
 
-	"github.com/msgmate-io/go-tool-interface/toolinterface"
+	"git.msgmate.io/open-chat/open-chat-go-tool-interface/toolinterface"
 	"gorm.io/gorm"
 )
 

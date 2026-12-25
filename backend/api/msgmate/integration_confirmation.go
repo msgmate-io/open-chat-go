@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"backend/database"
-	"github.com/msgmate-io/go-integration-interface/integrationinterface"
-	"github.com/msgmate-io/open-chat-go-community-coder-integration/coder"
+	"git.msgmate.io/open-chat/open-chat-go-community-coder-integration/coder"
+	"git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 	"gorm.io/gorm"
 )
 

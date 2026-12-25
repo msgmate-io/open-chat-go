@@ -5,7 +5,7 @@ go 1.26.0
 require github.com/urfave/cli/v3 v3.11.0
 
 // The core imports the shared public coder library from
-// github.com/msgmate-io/open-chat-go-community-coder-integration, but it is
+// git.msgmate.io/open-chat/open-chat-go-community-coder-integration, but it is
 // deliberately NOT required here. The module is always materialized by the
 // selected profile (core-only selects it directly; the private profiles pull it
 // in through msgmate_coder's depends_on) and supplied by the generated go.work

@@ -40,11 +40,11 @@ make_layout() {
     "$root/backend"
   # The sibling checkouts declare their module path; the repair verifies a
   # candidate by its go.mod instead of guessing the directory name.
-  printf 'module github.com/msgmate-io/go-integration-interface\n\ngo 1.26.0\n' \
+  printf 'module git.msgmate.io/open-chat/open-chat-go-integration-interface\n\ngo 1.26.0\n' \
     > "$root/clients/go_integration_interface/go.mod"
-  printf 'module github.com/msgmate-io/go-tool-interface\n\ngo 1.26.0\n' \
+  printf 'module git.msgmate.io/open-chat/open-chat-go-tool-interface\n\ngo 1.26.0\n' \
     > "$root/clients/go_tool_interface/go.mod"
-  printf 'module github.com/msgmate-io/open-chat-go\n\ngo 1.26.0\n' \
+  printf 'module git.msgmate.io/open-chat/open-chat-go\n\ngo 1.26.0\n' \
     > "$root/backend/go.mod"
 }
 
@@ -53,11 +53,11 @@ make_layout() {
 write_bare_module() {
   local dir="$1"
   cat > "$dir/go.mod" <<'GO_MOD'
-module github.com/msgmate-io/open-chat-go-company-workspace
+module git.msgmate.io/msgmate-io/open-chat-go-company-workspace
 
 go 1.26.0
 
-require github.com/msgmate-io/go-integration-interface v0.0.0
+require git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0
 GO_MOD
   : > "$dir/go.sum"
 }
@@ -67,21 +67,21 @@ GO_MOD
 write_healthy_module() {
   local dir="$1"
   cat > "$dir/go.mod" <<'GO_MOD'
-module github.com/msgmate-io/open-chat-go-community-coder-integration
+module git.msgmate.io/open-chat/open-chat-go-community-coder-integration
 
 go 1.26.0
 
 require (
-	github.com/msgmate-io/go-integration-interface v0.0.0
+	git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0
 	github.com/urfave/cli/v3 v3.11.0
 )
 
 require (
-	github.com/msgmate-io/go-tool-interface v0.0.0 // indirect
+	git.msgmate.io/open-chat/open-chat-go-tool-interface v0.0.0 // indirect
 	gorm.io/gorm v1.25.12 // indirect
 )
 
-replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface
+replace git.msgmate.io/open-chat/open-chat-go-integration-interface => ../../go_integration_interface
 GO_MOD
   cat > "$dir/go.sum" <<'GO_SUM'
 github.com/urfave/cli/v3 v3.11.0 h1:0000000000000000000000000000000000000000000=
@@ -92,10 +92,10 @@ GO_SUM
 case_module() {
   local dir="$TMP_ROOT/bare/clients/integrations/company_workspace"
   [ "$(integration_module_metadata_module "$dir/go.mod")" = \
-    "github.com/msgmate-io/open-chat-go-company-workspace" ] ||
+    "git.msgmate.io/msgmate-io/open-chat-go-company-workspace" ] ||
     fail "module path of the bare integration go.mod is not reported"
   [ "$(integration_module_metadata_requires "$dir/go.mod")" = \
-    "github.com/msgmate-io/go-integration-interface v0.0.0" ] ||
+    "git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0" ] ||
     fail "top-level require of the bare integration go.mod is not reported"
   [ -z "$(integration_module_metadata_replaces "$dir/go.mod")" ] ||
     fail "the bare integration go.mod has no replace, yet one was reported"
@@ -104,7 +104,7 @@ case_module() {
 case_bare_is_unresolved() {
   local dir="$TMP_ROOT/bare/clients/integrations/company_workspace"
   [ "$(integration_module_metadata_unresolved "$dir")" = \
-    "github.com/msgmate-io/go-integration-interface v0.0.0" ] ||
+    "git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0" ] ||
     fail "the bare integration must be reported as not resolving standalone"
 }
 
@@ -113,7 +113,7 @@ case_repair_fixes_bare() {
   local dir="$root/clients/integrations/company_workspace"
   integration_module_metadata_repair "$dir" > /dev/null ||
     fail "repair refused a writable checkout"
-  grep -qxF 'replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface' \
+  grep -qxF 'replace git.msgmate.io/open-chat/open-chat-go-integration-interface => ../../go_integration_interface' \
     "$dir/go.mod" ||
     fail "repair did not append the sibling replace to the bare integration"
   [ -z "$(integration_module_metadata_unresolved "$dir")" ] ||
@@ -121,10 +121,10 @@ case_repair_fixes_bare() {
   # Idempotent: a second pass must not append a second replace.
   integration_module_metadata_repair "$dir" > /dev/null ||
     fail "second repair pass failed"
-  [ "$(grep -cF 'replace github.com/msgmate-io/go-integration-interface' "$dir/go.mod")" = "1" ] ||
+  [ "$(grep -cF 'replace git.msgmate.io/open-chat/open-chat-go-integration-interface' "$dir/go.mod")" = "1" ] ||
     fail "repair is not idempotent (duplicate replace appended)"
   # The upstream `require` must survive verbatim.
-  grep -qxF 'require github.com/msgmate-io/go-integration-interface v0.0.0' "$dir/go.mod" ||
+  grep -qxF 'require git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0' "$dir/go.mod" ||
     fail "repair rewrote the upstream require line"
 }
 
@@ -150,18 +150,18 @@ module github.com/msgmate-io/edge-integration
 go 1.26.0
 
 require (
-	github.com/msgmate-io/go-integration-interface v0.0.0
+	git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0
 	github.com/pkg/errors v0.9.1
 )
 
 require (
-	github.com/msgmate-io/go-tool-interface v0.0.0 // indirect
+	git.msgmate.io/open-chat/open-chat-go-tool-interface v0.0.0 // indirect
 )
 
 replace github.com/pkg/errors => github.com/pkg/errors v0.9.1
 
 replace (
-	github.com/msgmate-io/go-integration-interface => ../../go_integration_interface
+	git.msgmate.io/open-chat/open-chat-go-integration-interface => ../../go_integration_interface
 )
 GO_MOD
   : > "$dir/go.sum"
@@ -214,11 +214,11 @@ case_filesystem_repair_pass() {
   local dir="$root/clients/integrations/company_workspace"
   # Undo the earlier repair so the pass has work to do.
   printf '%s\n' \
-    'module github.com/msgmate-io/open-chat-go-company-workspace' \
+    'module git.msgmate.io/msgmate-io/open-chat-go-company-workspace' \
     '' \
     'go 1.26.0' \
     '' \
-    'require github.com/msgmate-io/go-integration-interface v0.0.0' > "$dir/go.mod"
+    'require git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0' > "$dir/go.mod"
   : > "$dir/go.sum"
   [ -n "$(integration_module_metadata_report_all "$root")" ] ||
     fail "report is silent about a broken integration"

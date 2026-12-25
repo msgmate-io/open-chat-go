@@ -7,7 +7,7 @@ import (
 
 	"backend/integrationsettings"
 
-	kubernetesintegration "github.com/msgmate-io/kubernetes-integration"
+	kubernetesintegration "git.msgmate.io/msgmate-io/open-chat-go-kubernetes-integration"
 	"gorm.io/gorm"
 )
 

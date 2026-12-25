@@ -15,7 +15,7 @@ import (
 
 	"backend/integrationnames"
 
-	extiface "github.com/msgmate-io/go-integration-interface/integrationinterface"
+	extiface "git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 )
 
 var (

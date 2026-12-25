@@ -29,7 +29,7 @@ LEGACY_TITLE="$(printf '%s' 'Inten')tity"
 LEGACY_UPPER="$(printf '%s' 'INTEN')TITY"
 
 OLD_REPO="${OLD_REPO:-https://github.com/msgmate-io/open-chat-go-${LEGACY}-provider-integration.git}"
-NEW_REPO="${NEW_REPO:-https://github.com/msgmate-io/open-chat-go-identity-provider-integration.git}"
+NEW_REPO="${NEW_REPO:-https://git.msgmate.io/msgmate-io/open-chat-go-identity-provider-integration.git}"
 WORKDIR="${WORKDIR:-$(mktemp -d -t identity-provider-migration-XXXXXX)}"
 
 DRY_RUN=0
@@ -79,7 +79,7 @@ say "rewrote $rewritten file(s)"
 # The module path is the one reference a blind spelling fix could still get
 # wrong, so assert it explicitly.
 if [ -f go.mod ]; then
-  if ! grep -q '^module github.com/msgmate-io/open-chat-go-identity-provider-integration$' go.mod; then
+  if ! grep -q '^module git.msgmate.io/msgmate-io/open-chat-go-identity-provider-integration$' go.mod; then
     echo "go.mod module path was not rewritten correctly:" >&2
     sed -n '1p' go.mod >&2
     exit 1
@@ -130,9 +130,9 @@ The private profile manifest still points at the old repository. Update
 `openchat/integrations.private.yaml` in msgmate-io/open-chat-go-ci:
 
    identity_provider:
-     module: github.com/msgmate-io/open-chat-go-identity-provider-integration
-     import: github.com/msgmate-io/open-chat-go-identity-provider-integration
-     repo: https://github.com/msgmate-io/open-chat-go-identity-provider-integration
+     module: git.msgmate.io/msgmate-io/open-chat-go-identity-provider-integration
+     import: git.msgmate.io/msgmate-io/open-chat-go-identity-provider-integration
+     repo: https://git.msgmate.io/msgmate-io/open-chat-go-identity-provider-integration
      path: clients/integrations/identity_provider_integration
      frontend:
        name: identity_provider

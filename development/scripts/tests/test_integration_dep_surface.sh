@@ -80,7 +80,7 @@ printf 'module example.com/two\n\ngo 1.25\n' > "$FAKE_ROOT/clients/integrations/
 MAP="$TMP/map.tsv"
 cat > "$MAP" <<'MAPS'
 example.com/one/...	prod	example.com/one
-example.com/one/...	prod	github.com/msgmate-io/go-integration-interface/integrationinterface
+example.com/one/...	prod	git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface
 example.com/one/...	test	backend/database
 example.com/two/...	prod	example.com/two
 example.com/two/...	prod	backend/database

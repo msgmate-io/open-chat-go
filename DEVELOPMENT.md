@@ -394,7 +394,7 @@ python3 -m venv .venv
 - A private integration module must also resolve **outside** that workspace (its
   own module CI, a `GOWORK=off` compile, the deploy image walk): ship the sibling
   `replace` directives (e.g.
-  `replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface`)
+  `replace git.msgmate.io/open-chat/open-chat-go-integration-interface => ../../go_integration_interface`)
   and commit the regenerated `go.sum`. A module that only resolves through
   `backend/go.work` fails standalone with `missing go.sum entry for module
   providing package ...`; integration module CI reports it as a metadata defect

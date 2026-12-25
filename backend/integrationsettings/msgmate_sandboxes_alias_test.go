@@ -3,7 +3,7 @@ package integrationsettings
 import (
 	"testing"
 
-	"github.com/msgmate-io/go-integration-interface/integrationinterface"
+	"git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 )
 
 func TestValidateConfigDocumentAcceptsLegacyDockerSandboxAlias(t *testing.T) {

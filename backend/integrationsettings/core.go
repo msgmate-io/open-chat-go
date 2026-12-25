@@ -8,7 +8,7 @@ import (
 
 	"backend/runtimecfg"
 
-	"github.com/msgmate-io/go-integration-interface/integrationinterface"
+	"git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 )
 
 // CoreSettingsName is the synthetic settings group that surfaces the backend

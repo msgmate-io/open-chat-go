@@ -9,7 +9,7 @@ import (
 	"backend/database"
 	"backend/runtimecfg"
 
-	"github.com/msgmate-io/go-integration-interface/integrationinterface"
+	"git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 )
 
 func TestBuildInteractionCompletedBody(t *testing.T) {
@@ -58,7 +58,7 @@ func TestIsInteractionCompletionMetadata(t *testing.T) {
 }
 
 func TestInteractionCompletedTypeAndRepoContext(t *testing.T) {
-	shared := &database.SharedChatConfig{ConfigData: json.RawMessage(`{"post_action":{"kind":"github_issue_comment","repo":"msgmate-io/open-chat-go","number":275,"issue_url":"https://github.com/msgmate-io/open-chat-go/issues/275"}}`)}
+	shared := &database.SharedChatConfig{ConfigData: json.RawMessage(`{"post_action":{"kind":"github_issue_comment","repo":"msgmate-io/open-chat-go","number":275,"issue_url":"https://git.msgmate.io/open-chat/open-chat-go/issues/275"}}`)}
 	chat := database.Chat{
 		ChatType:     "interaction",
 		Tags:         database.StringSliceJSON{"git", "via:assign", "repo:open-chat-go"},
@@ -79,7 +79,15 @@ func TestInteractionCompletedTypeAndRepoContext(t *testing.T) {
 	apiChat := database.Chat{ChatType: "interaction", SharedConfig: apiShared}
 	_, _, apiSubjectURL := interactionRepoContext(nil, apiChat)
 	if apiSubjectURL != "https://github.com/msgmate-io/open-chat-go/issues/275" {
-		t.Fatalf("interactionRepoContext relayed %q, want the human web URL", apiSubjectURL)
+		t.Fatalf("interactionRepoContext relayed %q, want the GitHub human web URL", apiSubjectURL)
+	}
+
+	// The same conversion for the self-hosted Forgejo API shape.
+	forgeShared := &database.SharedChatConfig{ConfigData: json.RawMessage(`{"post_action":{"kind":"github_issue_comment","repo":"open-chat/open-chat-go","number":275,"issue_url":"https://git.msgmate.io/api/v1/repos/open-chat/open-chat-go/issues/275"}}`)}
+	forgeChat := database.Chat{ChatType: "interaction", SharedConfig: forgeShared}
+	_, _, forgeSubjectURL := interactionRepoContext(nil, forgeChat)
+	if forgeSubjectURL != "https://git.msgmate.io/open-chat/open-chat-go/issues/275" {
+		t.Fatalf("interactionRepoContext relayed %q, want the Forgejo human web URL", forgeSubjectURL)
 	}
 
 	noAction := database.Chat{ChatType: "interaction", Tags: database.StringSliceJSON{"repo:open-chat-go"}}

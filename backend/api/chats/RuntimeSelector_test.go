@@ -384,7 +384,7 @@ func seedRuntimeSelectorWithTrigger(t *testing.T, DB *gorm.DB, owner *database.U
 // for a PR-comment mention; the worker must receive all of it.
 const githubMentionEnvelope = "GitHub mention detected on msgmate-io/open-chat-go#1131\n" +
 	"Title: Improve bot sector interactions\n" +
-	"URL: https://github.com/msgmate-io/open-chat-go/issues/1131\n" +
+	"URL: https://git.msgmate.io/open-chat/open-chat-go/issues/1131\n" +
 	"Trigger reason: mention\n" +
 	"Comment by @tbscode: @cur1ousdude the admin panel PR was merged please update the sub-repo pin."
 
@@ -398,7 +398,7 @@ func githubMentionSelector(selector map[string]interface{}) {
 		"repo":           "msgmate-io/open-chat-go",
 		"number":         "1131",
 		"title":          "Improve bot sector interactions",
-		"url":            "https://github.com/msgmate-io/open-chat-go/issues/1131",
+		"url":            "https://git.msgmate.io/open-chat/open-chat-go/issues/1131",
 		"trigger_reason": "mention",
 		"comment_author": "tbscode",
 		"comment_body":   githubMentionBareCommentBody,

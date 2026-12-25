@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	wsapi "backend/api/websocket"
-	client "github.com/msgmate-io/go-client-integration/goclient"
+	client "git.msgmate.io/open-chat/open-chat-go-golang-client/goclient"
 )
 
 // buildOpenAIMessages must not inject the display text of a non-conversational
