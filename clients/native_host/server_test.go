@@ -107,3 +107,47 @@ func TestSyncProcessEnvFromRuntimeValuesSetsKeys(t *testing.T) {
 		t.Fatalf("expected LITELLM_API_KEY to be set, got %q", got)
 	}
 }
+
+// Device login (ci#1898) is enabled and expanded by default on every native
+// shell (web/mobile/desktop) with a ten minute code lifetime.
+func TestDefaultDeviceLoginRuntimeValuesEnabledByDefault(t *testing.T) {
+	values := defaultDeviceLoginRuntimeValues()
+
+	enabled, ok := values["OCI_DEVICE_LOGIN_ENABLED"]
+	if !ok {
+		t.Fatalf("expected OCI_DEVICE_LOGIN_ENABLED to be defaulted, got keys %v", values)
+	}
+	if enabled.Value != "true" {
+		t.Fatalf("expected OCI_DEVICE_LOGIN_ENABLED to default to true, got %q", enabled.Value)
+	}
+	if enabled.Sensitive {
+		t.Fatalf("expected OCI_DEVICE_LOGIN_ENABLED to be a non-sensitive flag")
+	}
+
+	visible, ok := values["OCI_DEVICE_LOGIN_VISIBLE_BY_DEFAULT"]
+	if !ok {
+		t.Fatalf("expected OCI_DEVICE_LOGIN_VISIBLE_BY_DEFAULT to be defaulted")
+	}
+	if visible.Value != "true" {
+		t.Fatalf("expected OCI_DEVICE_LOGIN_VISIBLE_BY_DEFAULT to default to true, got %q", visible.Value)
+	}
+
+	ttl, ok := values["OCI_DEVICE_LOGIN_TTL_SECONDS"]
+	if !ok {
+		t.Fatalf("expected OCI_DEVICE_LOGIN_TTL_SECONDS to be defaulted")
+	}
+	if ttl.Value != "600" {
+		t.Fatalf("expected OCI_DEVICE_LOGIN_TTL_SECONDS to default to 600, got %q", ttl.Value)
+	}
+}
+
+// The device login flags must stay operator-overridable, otherwise a deployment
+// could never turn the tile off.
+func TestDeviceLoginRuntimeValuesAreNotProtected(t *testing.T) {
+	protected := protectedRuntimeKeys()
+	for key := range defaultDeviceLoginRuntimeValues() {
+		if _, isProtected := protected[key]; isProtected {
+			t.Fatalf("expected %s to be operator-overridable", key)
+		}
+	}
+}

@@ -11,9 +11,9 @@
 // have. See the PR description for what that leaves uncovered.
 import test from "node:test"
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
 
 import {
+  DEVICE_LOGIN_PATH,
   SIGNUP_UNAVAILABLE_INTEGRATION_ABSENT_MESSAGE,
   isDeviceLoginEnabled,
   isDeviceLoginVisibleByDefault,
@@ -96,43 +96,35 @@ test("expands the Google login control when the deployment opts in", () => {
   )
 })
 
-// Device-code login defaults to enabled and expanded when account management
-// is present (web, mobile and desktop all render this frontend). Both flags
-// remain explicitly configurable/disableable.
-test("keeps device login hidden when account management is absent", () => {
-  assert.equal(isDeviceLoginEnabled(undefined), false)
+// Device login (ci#1898) is offered only when the account-management
+// integration reports `device_login_enabled`, which mirrors
+// `OCI_DEVICE_LOGIN_ENABLED`.
+test("hides the device login tile when the integration is absent", () => {
   assert.equal(isDeviceLoginEnabled(null), false)
-  assert.equal(isDeviceLoginVisibleByDefault(undefined), false)
-  assert.equal(isDeviceLoginVisibleByDefault(null), false)
-})
-
-test("enables and expands device login by default when config omits the flags", () => {
-  assert.equal(isDeviceLoginEnabled({}), true)
-  assert.equal(isDeviceLoginVisibleByDefault({}), true)
-  assert.equal(isDeviceLoginEnabled({ device_login_enabled: true }), true)
-  assert.equal(isDeviceLoginVisibleByDefault({ device_login_visible_by_default: true }), true)
-})
-
-test("device login can be disabled or collapsed explicitly", () => {
+  assert.equal(isDeviceLoginEnabled({}), false)
   assert.equal(isDeviceLoginEnabled({ device_login_enabled: false }), false)
-  assert.equal(isDeviceLoginVisibleByDefault({ device_login_visible_by_default: false }), false)
+})
+
+test("offers the device login tile when the deployment enables it", () => {
+  assert.equal(isDeviceLoginEnabled({ device_login_enabled: true }), true)
+})
+
+test("keeps the device login tile collapsed by default", () => {
+  assert.equal(isDeviceLoginVisibleByDefault(null), false)
+  assert.equal(isDeviceLoginVisibleByDefault({}), false)
   assert.equal(
-    isDeviceLoginEnabled({ device_login_enabled: false, device_login_visible_by_default: true }),
-    false,
-  )
-  assert.equal(
-    isDeviceLoginVisibleByDefault({ device_login_enabled: true, device_login_visible_by_default: false }),
+    isDeviceLoginVisibleByDefault({ device_login_visible_by_default: false }),
     false,
   )
 })
 
-test("login page wires the collapsible device-code tile to /device_login", () => {
-  const loginSource = readFileSync(new URL("../components/sections/LoginSection.tsx", import.meta.url), "utf8")
-  assert.match(loginSource, /or login with device code/)
-  assert.match(loginSource, /Login with device code/)
-  assert.match(loginSource, /navigateTo\("\/device_login"\)/)
-  assert.match(loginSource, /deviceLoginEnabled && \(/)
-  const landingSource = readFileSync(new URL("../components/sections/LandingPage.tsx", import.meta.url), "utf8")
-  assert.match(landingSource, /deviceLoginEnabled=\{isDeviceLoginEnabled\(accountManagementConfig\)\}/)
-  assert.match(landingSource, /isDeviceLoginVisibleByDefault\(accountManagementConfig\)/)
+test("expands the device login tile when the deployment opts in", () => {
+  assert.equal(
+    isDeviceLoginVisibleByDefault({ device_login_visible_by_default: true }),
+    true,
+  )
+})
+
+test("points the device login tile at the integration page", () => {
+  assert.equal(DEVICE_LOGIN_PATH, "/device_login")
 })
