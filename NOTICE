@@ -53,7 +53,7 @@ Private components excluded from the public grant
   Private integrations, fetched on demand by the integration manager
   (integrations.yaml) into clients/integrations/:
 
-    matrix, docker_sandbox, git, kubernetes, opencode, ssh, voice, emails,
+    matrix, msgmate_sandboxes, git, kubernetes, opencode, ssh, voice, emails,
     admin, account_management
     (each at https://github.com/msgmate-io/open-chat-go-<name>-integration)
 

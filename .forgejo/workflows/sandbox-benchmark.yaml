@@ -1,4 +1,4 @@
-# Manual dispatcher for the Docker Sandbox Benchmark suite.
+# Manual dispatcher for the MsgMate Sandboxes Benchmark suite.
 #
 # Thin wrapper around `reusable-sandbox-benchmark.yaml` so the suite can be run
 # on demand with a chosen ref/image, model, tag filter and result handling.

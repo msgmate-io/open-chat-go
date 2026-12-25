@@ -50,7 +50,7 @@ profiles:
     # The public coding stack: `community_sandboxes` provisions the workspace and
     # `community_ssh` is the transport it (and the reverse relay) use. They are
     # selected together; the private profiles replace them with the private
-    # `docker_sandbox` / `ssh` integrations via `!community_sandboxes` /
+    # `msgmate_sandboxes` / `ssh` integrations via `!community_sandboxes` /
     # `!community_ssh`.
     - community_sandboxes
     - community_ssh
@@ -96,7 +96,7 @@ integrations:
   # The public coding stack. `community_sandboxes` owns the containers and ships
   # the `coder_*` tool surface; `community_ssh` owns key/server records, the SSH
   # transport and the reverse relay. They are the public counterparts of the
-  # private `docker_sandbox` / `ssh` integrations and are never built together
+  # private `msgmate_sandboxes` / `ssh` integrations and are never built together
   # with them (see the `!community_sandboxes` / `!community_ssh` exclusions in the
   # private profiles and the exclusion test in backend/integrations).
   community_sandboxes:
@@ -117,7 +117,7 @@ integrations:
   # Runs a paid coding harness (Claude Code, OpenCode) inside a sandbox and lets it
   # answer coding chats. The sandbox is the outer harness, the CLI the inner one. It
   # is provider-neutral: whoever provisions sandboxes registers the provider
-  # (`community_sandboxes` on the public stack, the private `docker_sandbox` on a
+  # (`community_sandboxes` on the public stack, the private `msgmate_sandboxes` on a
   # private deployment), so it is selected in every profile family. See
   # open-chat-go-ci#1826.
   harness_in_harness:
@@ -130,7 +130,7 @@ integrations:
     private: false
     # The harness owns no container and speaks no SSH: it resolves a *provider*
     # registered by whichever sandbox integration is compiled in
-    # (`community_sandboxes` on the public stack, the private `docker_sandbox` on
+    # (`community_sandboxes` on the public stack, the private `msgmate_sandboxes` on
     # a private deployment). It therefore depends only on the client library it
     # persists replies with, and is selectable in both profile families.
     depends_on:
