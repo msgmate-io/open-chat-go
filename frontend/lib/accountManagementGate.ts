@@ -28,6 +28,8 @@ export type AccountManagementPublicConfig = {
   google_signup_start_url?: string
   require_email_verification?: boolean
   google_login_visible_by_default?: boolean
+  device_login_enabled?: boolean
+  device_login_visible_by_default?: boolean
 }
 
 export type AccountManagementIntegrationStatus = "loading" | "present" | "absent"
@@ -118,4 +120,29 @@ export function isGoogleLoginVisibleByDefault(
   config: AccountManagementPublicConfig | null | undefined,
 ): boolean {
   return config?.google_login_visible_by_default === true
+}
+
+// Device-code login is enabled by default when account management is present
+// (`device_login_enabled` defaults to true on the backend). An explicit false
+// hides the login tile; a missing config means the integration is absent.
+export function isDeviceLoginEnabled(
+  config: AccountManagementPublicConfig | null | undefined,
+): boolean {
+  if (!config) {
+    return false
+  }
+  return config.device_login_enabled !== false
+}
+
+// The device-code login control expands by default when the integration is
+// present (`device_login_visible_by_default` defaults to true). Deployments can
+// collapse it by setting the config field or OCI_DEVICE_LOGIN_VISIBLE_BY_DEFAULT
+// to false.
+export function isDeviceLoginVisibleByDefault(
+  config: AccountManagementPublicConfig | null | undefined,
+): boolean {
+  if (!config) {
+    return false
+  }
+  return config.device_login_visible_by_default !== false
 }
