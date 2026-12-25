@@ -164,7 +164,10 @@ func validatePasswordStrength(password string) error {
 // environment variables:
 //   - DB backend/path and debug/reset toggles, plus SETUP_TEST_USERS
 //   - host/port binding and bootstrap credentials for root, bot, and extra users
-//   - optional EXTRA_MODELS_JSON / --extra-models-json (path or inline JSON array)
+//   - default model catalogue: optional `models:` section in the open-chat
+//     config (`models.extra` / `models.allowlist`), or the legacy
+//     EXTRA_MODELS_JSON / --extra-models-json (path or inline JSON array) and
+//     OPEN_CHAT_MODEL_ALLOWLIST sources
 //   - optional bot/SSH/opencode bootstrap config files or inline JSON specs
 //   - Redis connection options used by Asynq and Asynqmon, with auto/external/
 //     embedded modes
@@ -282,7 +285,7 @@ func GetServerFlags() []cli.Flag {
 		&cli.StringFlag{
 			Sources: cli.EnvVars("EXTRA_MODELS_JSON"),
 			Name:    "extra-models-json",
-			Usage:   "extra default models: filesystem path to a JSON array, or an inline JSON array string",
+			Usage:   "legacy extra default models: filesystem path to a JSON array, or an inline JSON array string (the open-chat config models.extra section takes precedence when present)",
 			Value:   "",
 		},
 		&cli.StringFlag{
@@ -1377,10 +1380,10 @@ func runServer(ctx context.Context, c *cli.Command) error {
 	// Declared sandboxes are upserted (and their SSH server records registered)
 	// before the opencode/git bootstrap so a git workspace can bind to a
 	// declared template sandbox in this same startup pass.
-	dockerSandboxDefaultOwners := append([]string{}, openChatBootstrap.DockerSandboxDefaultOwners...)
-	dockerSandboxSpecs := append([]string{}, openChatBootstrap.DockerSandboxSpecs...)
-	if err := runStartupBootstrapDBStep(ctx, "add-docker-sandboxes-from-config", func() error {
-		return applyDockerSandboxBootstrapSources(DB, adminUser.Username, dockerSandboxDefaultOwners, dockerSandboxSpecs)
+	msgmateSandboxesDefaultOwners := append([]string{}, openChatBootstrap.MsgmateSandboxesDefaultOwners...)
+	msgmateSandboxesSpecs := append([]string{}, openChatBootstrap.MsgmateSandboxesSpecs...)
+	if err := runStartupBootstrapDBStep(ctx, "add-msgmate-sandboxes-from-config", func() error {
+		return applyMsgmateSandboxesBootstrapSources(DB, adminUser.Username, msgmateSandboxesDefaultOwners, msgmateSandboxesSpecs)
 	}); err != nil {
 		return err
 	}

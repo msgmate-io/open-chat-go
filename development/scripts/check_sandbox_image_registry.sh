@@ -93,6 +93,19 @@ else
   if ! grep -qE ':sandbox-[A-Za-z0-9_${}-]+-latest' "$workflow"; then
     fail "${WORKFLOW} no longer publishes the movable sandbox-<variant>-latest tag"
   fi
+  # ci#1803: the public community coding image lives in the community_sandboxes
+  # integration and must be built from that checkout (not the private
+  # msgmate_sandboxes integration) and
+  # published under its own community-coding-sandbox tag on git.msgmate.io.
+  if ! grep -qF "community_sandboxes_integration/sandboxes/coding" "$workflow"; then
+    fail "${WORKFLOW} no longer builds the community coding sandbox from clients/integrations/community_sandboxes_integration/sandboxes/coding"
+  fi
+  if ! grep -qF "community-coding-sandbox" "$workflow"; then
+    fail "${WORKFLOW} no longer publishes the community-coding-sandbox image"
+  fi
+  if ! grep -qF "OCI_COMMUNITY_SANDBOXES_IMAGE" "$workflow" && ! grep -qF "community_sandboxes" "$workflow"; then
+    fail "${WORKFLOW} lost the community sandboxes image wiring reference"
+  fi
 fi
 
 if [ "$failures" -ne 0 ]; then

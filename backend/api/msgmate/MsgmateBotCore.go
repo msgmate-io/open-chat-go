@@ -7,7 +7,7 @@ import (
 	"errors"
 	"sync"
 
-	client "github.com/msgmate-io/go-client-integration/goclient"
+	client "git.msgmate.io/open-chat/open-chat-go-golang-client/goclient"
 )
 
 var ErrResponseAlreadySent = errors.New("ai response already sent")

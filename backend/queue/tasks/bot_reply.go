@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
+	client "git.msgmate.io/open-chat/open-chat-go-golang-client/goclient"
 	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
-	client "github.com/msgmate-io/go-client-integration/goclient"
 	"gorm.io/gorm"
 
 	"backend/logging"

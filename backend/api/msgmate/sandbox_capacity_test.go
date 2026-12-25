@@ -13,7 +13,7 @@ import (
 // Kubernetes scheduler could not place the sandbox pod because the node ran out
 // of CPU, so the sandbox integration's credential re-provision path reports
 //
-//	docker sandbox lifecycle: failed to re-provision credentials for sandbox
+//	msgmate sandboxes lifecycle: failed to re-provision credentials for sandbox
 //	ssh server <uuid> after 5m0s: credentials not ready for sandbox ssh server
 //	<uuid>: sandbox "coder-7b205aa3-…" is not schedulable: Unschedulable:
 //	0/1 nodes are available: 1 Insufficient cpu. ...

@@ -53,7 +53,7 @@ func loadModelDescriptions(DB *gorm.DB) map[string]modelDocMeta {
 		databaseDir := filepath.Join(filepath.Dir(thisFile), "..", "..", "database")
 		backendDir := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", ".."))
 		repoRoot := filepath.Clean(filepath.Join(backendDir, ".."))
-		repoSourceBaseURL := "https://github.com/msgmate-io/open-chat-go/blob/main"
+		repoSourceBaseURL := "https://git.msgmate.io/open-chat/open-chat-go/blob/main"
 		databaseDir = filepath.Clean(databaseDir)
 		if stat, err := os.Stat(databaseDir); err != nil || !stat.IsDir() {
 			return

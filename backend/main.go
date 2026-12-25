@@ -23,7 +23,7 @@ import (
 
 	ufcli "github.com/urfave/cli/v3"
 
-	extiface "github.com/msgmate-io/go-integration-interface/integrationinterface"
+	extiface "git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 
 	goyaml "go.yaml.in/yaml/v3"
 	"golang.org/x/term"
@@ -43,6 +43,11 @@ type openChatConfig struct {
 	// built-in provider of the same name, so a deployment can also repoint e.g.
 	// `openai` at a self-hosted gateway.
 	Providers map[string]openChatProviderConfig `json:"providers,omitempty"`
+	// Models carries first-class default model seed entries and the published
+	// model allowlist (`models.extra` / `models.allowlist`). When present it
+	// wins over the legacy EXTRA_MODELS_JSON / OPEN_CHAT_MODEL_ALLOWLIST
+	// sources; see runtimecfg.ModelDefaults.
+	Models *runtimecfg.ModelDefaults `json:"models,omitempty"`
 	// Secrets holds sealed values referenced from env/integrations via a
 	// `$tvault` marker (or a `tvault://<ref>` string). The block key is the
 	// block ref.
@@ -84,13 +89,13 @@ type openChatProviderConfig struct {
 }
 
 type openChatBootstrapConfig struct {
-	Users         json.RawMessage                       `json:"users,omitempty"`
-	Bots          json.RawMessage                       `json:"bots,omitempty"`
-	SSH           *openChatSSHBootstrapConfig           `json:"ssh,omitempty"`
-	Opencode      *openChatOpencodeBootstrapConfig      `json:"opencode,omitempty"`
-	DockerSandbox *openChatDockerSandboxBootstrapConfig `json:"docker_sandbox,omitempty"`
-	Git           *openChatGitBootstrapConfig           `json:"git,omitempty"`
-	MCP           *openChatMCPBootstrapConfig           `json:"mcp,omitempty"`
+	Users            json.RawMessage                          `json:"users,omitempty"`
+	Bots             json.RawMessage                          `json:"bots,omitempty"`
+	SSH              *openChatSSHBootstrapConfig              `json:"ssh,omitempty"`
+	Opencode         *openChatOpencodeBootstrapConfig         `json:"opencode,omitempty"`
+	MsgmateSandboxes *openChatMsgmateSandboxesBootstrapConfig `json:"msgmate_sandboxes,omitempty"`
+	Git              *openChatGitBootstrapConfig              `json:"git,omitempty"`
+	MCP              *openChatMCPBootstrapConfig              `json:"mcp,omitempty"`
 	// Extra carries integration-owned bootstrap sections (for example
 	// bootstrap.code_factory) verbatim so each integration's Bootstrap hook can
 	// decode them without the core schema knowing every integration.
@@ -104,6 +109,8 @@ func (b *openChatBootstrapConfig) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
+	var msgmateSandboxesSection *openChatMsgmateSandboxesBootstrapConfig
+	var legacyDockerSandboxSection *openChatMsgmateSandboxesBootstrapConfig
 	for key, value := range fields {
 		trimmed := bytes.TrimSpace(value)
 		if len(trimmed) == 0 || string(trimmed) == "null" {
@@ -130,12 +137,18 @@ func (b *openChatBootstrapConfig) UnmarshalJSON(raw []byte) error {
 				return fmt.Errorf("bootstrap.opencode: %w", err)
 			}
 			b.Opencode = &section
+		case "msgmate_sandboxes":
+			var section openChatMsgmateSandboxesBootstrapConfig
+			if err := json.Unmarshal(trimmed, &section); err != nil {
+				return fmt.Errorf("bootstrap.msgmate_sandboxes: %w", err)
+			}
+			msgmateSandboxesSection = &section
 		case "docker_sandbox":
-			var section openChatDockerSandboxBootstrapConfig
+			var section openChatMsgmateSandboxesBootstrapConfig
 			if err := json.Unmarshal(trimmed, &section); err != nil {
 				return fmt.Errorf("bootstrap.docker_sandbox: %w", err)
 			}
-			b.DockerSandbox = &section
+			legacyDockerSandboxSection = &section
 		case "git":
 			var section openChatGitBootstrapConfig
 			if err := json.Unmarshal(trimmed, &section); err != nil {
@@ -159,10 +172,19 @@ func (b *openChatBootstrapConfig) UnmarshalJSON(raw []byte) error {
 			b.Extra[key] = section
 		}
 	}
+	if legacyDockerSandboxSection != nil {
+		log.Printf("config: bootstrap.docker_sandbox is deprecated; use bootstrap.msgmate_sandboxes")
+		if msgmateSandboxesSection == nil {
+			msgmateSandboxesSection = legacyDockerSandboxSection
+		} else {
+			log.Printf("config: bootstrap.docker_sandbox ignored because bootstrap.msgmate_sandboxes is set")
+		}
+	}
+	b.MsgmateSandboxes = msgmateSandboxesSection
 	return nil
 }
 
-type openChatDockerSandboxBootstrapConfig struct {
+type openChatMsgmateSandboxesBootstrapConfig struct {
 	Owner     openChatOwnerList `json:"owner,omitempty"`
 	Owners    []string          `json:"owners,omitempty"`
 	Sandboxes json.RawMessage   `json:"sandboxes,omitempty"`
@@ -391,8 +413,13 @@ func configDocumentSummary(cfg openChatConfig) string {
 			botSpecs = 1
 		}
 	}
-	return fmt.Sprintf("%d env var(s), %d integration block(s), %d bootstrap.users group(s), %d bootstrap.bots group(s)",
-		len(cfg.Env), len(cfg.Integrations), userSpecs, botSpecs)
+	extraModels, allowlistModels := 0, 0
+	if cfg.Models != nil {
+		extraModels = len(cfg.Models.Extra)
+		allowlistModels = len(cfg.Models.Allowlist)
+	}
+	return fmt.Sprintf("%d env var(s), %d integration block(s), %d bootstrap.users group(s), %d bootstrap.bots group(s), %d models.extra entry(ies), %d models.allowlist entry(ies)",
+		len(cfg.Env), len(cfg.Integrations), userSpecs, botSpecs, extraModels, allowlistModels)
 }
 
 func isPathTooLongError(err error) bool {
@@ -419,19 +446,13 @@ func loadOpenChatConfigWithBootPassword(raw []byte, source string, bootPassword 
 		return openChatConfig{}, nil
 	}
 
-	if cfg, err := decodeOpenChatConfigJSON(raw, source); err == nil {
-		// The strict JSON fast-path does not resolve "$anchors." references;
-		// only the YAML path below does. JSON is a subset of YAML and tooling
-		// (e.g. the CI config-delta publisher) emits minified JSON, so a JSON
-		// config must resolve references exactly like its YAML equivalent:
-		// fall through to the resolution path when the document still carries
-		// a "$anchors." or "$file" marker instead of returning the raw
-		// reference strings.
-		if !bytes.Contains(raw, []byte(openChatYamlRefPrefix)) && !bytes.Contains(raw, []byte(openChatFileRefPrefix)) {
+	if !openChatConfigNeedsResolution(raw) {
+		if cfg, err := decodeOpenChatConfigJSON(raw, source); err == nil {
+			secretstore.SetConfigBlocks(cfg.Secrets)
 			return cfg, nil
+		} else if !isOpenChatConfigSyntaxError(err) {
+			return openChatConfig{}, err
 		}
-	} else if !isOpenChatConfigSyntaxError(err) {
-		return openChatConfig{}, err
 	}
 
 	// Not JSON: treat the document as YAML (anchors/aliases and multi-line
@@ -440,6 +461,9 @@ func loadOpenChatConfigWithBootPassword(raw []byte, source string, bootPassword 
 	intermediate := map[string]interface{}{}
 	if err := goyaml.Unmarshal(raw, &intermediate); err != nil {
 		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): not valid JSON or YAML: %w", source, err)
+	}
+	if err := resolveOpenChatConfigIncludes(intermediate, source, openChatConfigBaseDir(source)); err != nil {
+		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
 	}
 	if err := resolveOpenChatConfigYamlRefs(intermediate); err != nil {
 		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
@@ -451,7 +475,27 @@ func loadOpenChatConfigWithBootPassword(raw []byte, source string, bootPassword 
 	if err != nil {
 		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
 	}
-	return decodeOpenChatConfigJSON(converted, source)
+	cfg, err := decodeOpenChatConfigJSON(converted, source)
+	if err != nil {
+		return openChatConfig{}, err
+	}
+	secretstore.SetConfigBlocks(cfg.Secrets)
+	return cfg, nil
+}
+
+// openChatConfigNeedsResolution reports whether a config document carries any
+// reference marker the strict JSON fast path cannot resolve. JSON is a subset
+// of YAML and tooling (e.g. the CI config-delta publisher) emits minified JSON,
+// so a document carrying "$include.", "$anchors.", "$file." or "$tvault"
+// markers must take the resolution path: an include can replace a whole
+// mapping/list where the marker is currently a string, which would fail strict
+// decoding before the fast path could inspect the markers.
+func openChatConfigNeedsResolution(raw []byte) bool {
+	return bytes.Contains(raw, []byte(openChatYamlRefPrefix)) ||
+		bytes.Contains(raw, []byte(openChatFileRefPrefix)) ||
+		bytes.Contains(raw, []byte(openChatIncludeRefPrefix)) ||
+		bytes.Contains(raw, []byte(tvaultRefKey)) ||
+		bytes.Contains(raw, []byte(tvaultRefScheme))
 }
 
 // openChatYamlRefPrefix marks a YAML config value as a reference into the
@@ -641,6 +685,230 @@ func isAnchorNameRune(r byte) bool {
 	}
 }
 
+// openChatIncludeRefPrefix marks a config value as a structured include of a
+// YAML or JSON fragment: "$include.<path>". The path resolves relative to the
+// config directory (the same baseDir "$file." links use) and the marker must be
+// the entire value. The referenced file is parsed and its node (mapping, list
+// or scalar) replaces the marker before the anchor/file resolution phases run,
+// so nested "$include." markers expand recursively and any "$file.",
+// "$tvault." or "$anchors." markers inside a fragment resolve in their normal
+// later phase relative to the config root. Missing, invalid, escaping and
+// cyclic includes fail the boot instead of passing a marker to the runtime.
+const openChatIncludeRefPrefix = "$include."
+
+const (
+	maxOpenChatIncludeDepth     = 32
+	maxOpenChatIncludeFileBytes = 8 << 20
+)
+
+// openChatIncludeResolver expands "$include.<path>" markers in a decoded config
+// document. Paths are resolved against rootDir and cycle detection uses the
+// canonical path (symlinks resolved) of each file in the active include chain.
+type openChatIncludeResolver struct {
+	rootDir   string
+	rootCanon string
+	active    map[string]int
+	chain     []string
+}
+
+// resolveOpenChatConfigIncludes expands every "$include.<path>" marker in doc
+// in place. source is the root config document's source path/label and is used
+// only to seed cycle detection when it refers to a real file (so a fragment
+// cannot include the root document back).
+func resolveOpenChatConfigIncludes(doc map[string]interface{}, source, baseDir string) error {
+	if strings.TrimSpace(baseDir) == "" {
+		baseDir = "."
+	}
+	absRoot, err := filepath.Abs(filepath.Clean(baseDir))
+	if err != nil {
+		return fmt.Errorf("could not resolve config directory for $include links: %w", err)
+	}
+	canonRoot := absRoot
+	if evaluated, evalErr := filepath.EvalSymlinks(absRoot); evalErr == nil {
+		canonRoot = evaluated
+	}
+	resolver := &openChatIncludeResolver{
+		rootDir:   absRoot,
+		rootCanon: canonRoot,
+		active:    map[string]int{},
+	}
+	if rootCanon, ok := resolver.canonicalConfigPath(source); ok {
+		resolver.pushActive(rootCanon, filepath.Base(strings.TrimSpace(source)))
+		defer resolver.popActive(rootCanon)
+	}
+	expanded, err := resolver.expandValue(doc)
+	if err != nil {
+		return err
+	}
+	expandedMap, ok := expanded.(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("config document root must be a mapping after $include resolution")
+	}
+	for key := range doc {
+		delete(doc, key)
+	}
+	for key, value := range expandedMap {
+		doc[key] = value
+	}
+	return nil
+}
+
+// canonicalConfigPath returns the canonical path of a real config source file,
+// or ok=false for inline config documents/labels.
+func (r *openChatIncludeResolver) canonicalConfigPath(source string) (string, bool) {
+	trimmed := strings.TrimSpace(source)
+	if trimmed == "" || strings.HasPrefix(trimmed, "inline") || strings.ContainsAny(trimmed, "\n\r") {
+		return "", false
+	}
+	candidate := trimmed
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(r.rootDir, candidate)
+	}
+	canonical, err := filepath.EvalSymlinks(filepath.Clean(candidate))
+	if err != nil {
+		return "", false
+	}
+	inside, err := filepath.Rel(r.rootCanon, canonical)
+	if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return canonical, true
+}
+
+func (r *openChatIncludeResolver) pushActive(canonical, display string) {
+	r.active[canonical] = len(r.chain)
+	r.chain = append(r.chain, display)
+}
+
+func (r *openChatIncludeResolver) popActive(canonical string) {
+	delete(r.active, canonical)
+	if len(r.chain) > 0 {
+		r.chain = r.chain[:len(r.chain)-1]
+	}
+}
+
+func (r *openChatIncludeResolver) displayPath(relPath, canonical string) string {
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed != "" {
+		return filepath.ToSlash(trimmed)
+	}
+	if rel, err := filepath.Rel(r.rootDir, canonical); err == nil && !strings.HasPrefix(rel, "..") {
+		return filepath.ToSlash(rel)
+	}
+	return filepath.Base(canonical)
+}
+
+// expandValue walks a decoded node and replaces every "$include.<path>" value
+// with the parsed (and recursively expanded) node of the referenced fragment.
+func (r *openChatIncludeResolver) expandValue(value interface{}) (interface{}, error) {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(typed))
+		for key, item := range typed {
+			expanded, err := r.expandValue(item)
+			if err != nil {
+				return nil, err
+			}
+			out[key] = expanded
+		}
+		return out, nil
+	case map[interface{}]interface{}:
+		out := make(map[string]interface{}, len(typed))
+		for key, item := range typed {
+			keyStr, ok := key.(string)
+			if !ok {
+				return nil, fmt.Errorf("$include fragment contains a non-string mapping key %v", key)
+			}
+			expanded, err := r.expandValue(item)
+			if err != nil {
+				return nil, err
+			}
+			out[keyStr] = expanded
+		}
+		return out, nil
+	case []interface{}:
+		out := make([]interface{}, len(typed))
+		for idx, item := range typed {
+			expanded, err := r.expandValue(item)
+			if err != nil {
+				return nil, err
+			}
+			out[idx] = expanded
+		}
+		return out, nil
+	case string:
+		if !strings.Contains(typed, openChatIncludeRefPrefix) {
+			return typed, nil
+		}
+		if !strings.HasPrefix(typed, openChatIncludeRefPrefix) {
+			return nil, fmt.Errorf("%s links must be the entire config value (found one inside %q)", openChatIncludeRefPrefix, typed)
+		}
+		return r.resolveIncludeMarker(typed)
+	default:
+		return value, nil
+	}
+}
+
+func (r *openChatIncludeResolver) resolveIncludeMarker(marker string) (interface{}, error) {
+	relPath := strings.TrimSpace(strings.TrimPrefix(marker, openChatIncludeRefPrefix))
+	if relPath == "" {
+		return nil, fmt.Errorf("%s link is missing a file path", openChatIncludeRefPrefix)
+	}
+	if strings.ContainsRune(relPath, '\x00') {
+		return nil, fmt.Errorf("%s link path contains a NUL byte", openChatIncludeRefPrefix)
+	}
+	if filepath.IsAbs(relPath) || strings.HasPrefix(relPath, "/") {
+		return nil, fmt.Errorf("%s%s must be a path relative to the config directory", openChatIncludeRefPrefix, relPath)
+	}
+	full := filepath.Join(r.rootDir, filepath.FromSlash(relPath))
+	if inside, err := filepath.Rel(r.rootDir, full); err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("%s%s points outside the config directory", openChatIncludeRefPrefix, relPath)
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		return nil, fmt.Errorf("%s%s could not be read: %w", openChatIncludeRefPrefix, relPath, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%s%s is a directory, not a YAML or JSON file", openChatIncludeRefPrefix, relPath)
+	}
+	if info.Size() > maxOpenChatIncludeFileBytes {
+		return nil, fmt.Errorf("%s%s is too large (%d bytes, limit %d)", openChatIncludeRefPrefix, relPath, info.Size(), maxOpenChatIncludeFileBytes)
+	}
+	canonical, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		return nil, fmt.Errorf("%s%s could not be resolved: %w", openChatIncludeRefPrefix, relPath, err)
+	}
+	if inside, err := filepath.Rel(r.rootCanon, canonical); err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("%s%s points outside the config directory", openChatIncludeRefPrefix, relPath)
+	}
+	display := r.displayPath(relPath, canonical)
+	if existingIdx, exists := r.active[canonical]; exists {
+		chain := append(append([]string(nil), r.chain[existingIdx:]...), display)
+		return nil, fmt.Errorf("cyclic $include reference: %s", strings.Join(chain, " -> "))
+	}
+	if len(r.chain) >= maxOpenChatIncludeDepth {
+		return nil, fmt.Errorf("%s%s exceeds the maximum include depth of %d", openChatIncludeRefPrefix, relPath, maxOpenChatIncludeDepth)
+	}
+	content, err := os.ReadFile(full)
+	if err != nil {
+		return nil, fmt.Errorf("%s%s could not be read: %w", openChatIncludeRefPrefix, relPath, err)
+	}
+	if bytes.IndexByte(content, 0) >= 0 {
+		return nil, fmt.Errorf("%s%s is not a YAML or JSON text file", openChatIncludeRefPrefix, relPath)
+	}
+	var parsed interface{}
+	if err := goyaml.Unmarshal(content, &parsed); err != nil {
+		return nil, fmt.Errorf("%s%s is not valid YAML or JSON: %w", openChatIncludeRefPrefix, relPath, err)
+	}
+	r.pushActive(canonical, display)
+	defer r.popActive(canonical)
+	expanded, err := r.expandValue(parsed)
+	if err != nil {
+		return nil, fmt.Errorf("%s%s: %w", openChatIncludeRefPrefix, relPath, err)
+	}
+	return expanded, nil
+}
+
 // openChatFileRefPrefix marks a config value as a link to a text file whose
 // content is read from disk: "$file.<path>". The path is resolved relative to
 // the directory holding the config file (the working directory for an inline
@@ -785,8 +1053,20 @@ func decodeOpenChatConfigJSON(raw []byte, source string) (openChatConfig, error)
 	if err := validateOpenChatBootstrapBots(cfg.Bootstrap); err != nil {
 		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
 	}
+	if err := validateOpenChatModelsConfig(cfg.Models); err != nil {
+		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
+	}
 
 	return cfg, nil
+}
+
+// validateOpenChatModelsConfig validates and normalizes the `models:` section
+// (unknown entry fields are already rejected by the strict JSON decoder).
+func validateOpenChatModelsConfig(models *runtimecfg.ModelDefaults) error {
+	if models == nil {
+		return nil
+	}
+	return models.Normalize()
 }
 
 // validateOpenChatBootstrapBots strict-checks the shape of the bootstrap.bots
@@ -893,14 +1173,31 @@ func flattenConfigEnv(cfg openChatConfig, secretValues map[string]string) (map[s
 		aliasByIntegration[integrationName][strings.ToLower(strings.TrimSpace(decl.JSONKey))] = strings.ToUpper(strings.TrimSpace(decl.EnvKey))
 	}
 
-	for integrationNameRaw, values := range cfg.Integrations {
-		integrationName := strings.ToLower(strings.TrimSpace(integrationNameRaw))
-		if integrationName == "" {
+	integrationNames := make([]string, 0, len(cfg.Integrations))
+	for name := range cfg.Integrations {
+		integrationNames = append(integrationNames, name)
+	}
+	sort.Strings(integrationNames)
+	for _, integrationNameRaw := range integrationNames {
+		values := cfg.Integrations[integrationNameRaw]
+		rawName := strings.ToLower(strings.TrimSpace(integrationNameRaw))
+		if rawName == "" {
 			continue
+		}
+		integrationName, legacyAlias := integrations.ResolveIntegrationNameAlias(rawName)
+		if legacyAlias {
+			log.Printf("config: integrations.%s is deprecated; use integrations.%s", integrationNameRaw, integrationName)
 		}
 		declaredEnv, ok := runtimeEnvByIntegration[integrationName]
 		if !ok {
-			return nil, fmt.Errorf("config integrations.%s: integration has no declared runtime env vars or is unknown", integrationNameRaw)
+			// A config written for a newer build must not take an older one
+			// down: an integration section this binary has no compiled support
+			// for is skipped with a warning and the integration keeps its
+			// built-in defaults. (ci.msgmate.io crash-looped on exactly this
+			// when the server config was moved to the canonical
+			// `msgmate_sandboxes` key ahead of the image that declares it.)
+			log.Printf("config: integrations.%s is not compiled into this build (no declared runtime env vars); ignoring its settings", integrationNameRaw)
+			continue
 		}
 
 		aliases := aliasByIntegration[integrationName]
@@ -924,9 +1221,13 @@ func flattenConfigEnv(cfg openChatConfig, secretValues map[string]string) (map[s
 			}
 
 			if envKey == "" {
-				return nil, fmt.Errorf("config integrations.%s.%s does not map to a declared runtime env var", integrationNameRaw, key)
+				// Same rule as an unknown integration: skip the single key and
+				// keep booting, so a config written for a newer image cannot
+				// fatal-loop the deployment.
+				log.Printf("config: integrations.%s.%s does not map to a declared runtime env var in this build; ignoring it", integrationNameRaw, key)
+				continue
 			}
-			resolved, err := resolveIntegrationSecretValue(value, secretValues)
+			resolved, err := resolveIntegrationSecretValueFor(integrationName, trimmedKey, value, cfg.Secrets, secretValues)
 			if err != nil {
 				return nil, fmt.Errorf("config integrations.%s.%s: %w", integrationNameRaw, key, err)
 			}
@@ -1007,6 +1308,15 @@ func resolveEnvSecretValue(value interface{}, secretValues map[string]string) (s
 	if ref, ok := extractSecretRef(value); ok {
 		return lookupSecretValue(ref, secretValues)
 	}
+	resolved, changed, err := replaceSecretRefsInValue(value, func(ref string) (string, error) {
+		return lookupSecretValue(ref, secretValues)
+	})
+	if err != nil {
+		return "", err
+	}
+	if changed {
+		return stringifyConfigValue(resolved), nil
+	}
 	return fmt.Sprintf("%v", value), nil
 }
 
@@ -1015,6 +1325,38 @@ func resolveEnvSecretValue(value interface{}, secretValues map[string]string) (s
 func resolveIntegrationSecretValue(value interface{}, secretValues map[string]string) (string, error) {
 	if ref, ok := extractSecretRef(value); ok {
 		return lookupSecretValue(ref, secretValues)
+	}
+	return stringifyConfigValue(value), nil
+}
+
+// resolveIntegrationSecretValueFor resolves one integration config value with
+// the encrypted-block declaration policy: an integration that declared support
+// for a config key receives a stable `tvault://<ref>` reference for on-demand
+// resolution instead of an eagerly decrypted value. The block must still exist
+// in the config document's `secrets` map so dangling references fail at boot.
+func resolveIntegrationSecretValueFor(integrationName, key string, value interface{}, blocks map[string]secretstore.Block, secretValues map[string]string) (string, error) {
+	if ref, ok := extractSecretRef(value); ok {
+		if integrationboot.IntegrationSupportsEncryptedConfigKey(integrationName, key) {
+			if len(blocks) > 0 {
+				if _, exists := blocks[ref]; !exists {
+					return "", fmt.Errorf("$tvault reference %q has no matching entry under `secrets`", ref)
+				}
+			}
+			return secretstore.BlockRefString(ref), nil
+		}
+		return lookupSecretValue(ref, secretValues)
+	}
+	// Structured integration values (for example bootstrap cluster lists) can
+	// contain nested $tvault markers; resolve them recursively before the
+	// value is rendered as JSON.
+	resolved, changed, err := replaceSecretRefsInValue(value, func(ref string) (string, error) {
+		return lookupSecretValue(ref, secretValues)
+	})
+	if err != nil {
+		return "", err
+	}
+	if changed {
+		return stringifyConfigValue(resolved), nil
 	}
 	return stringifyConfigValue(value), nil
 }
@@ -1029,10 +1371,23 @@ func resolveConfigSecretValues(cfg openChatConfig, args []string) (map[string]st
 
 func resolveConfigSecretValuesWithPassword(cfg openChatConfig, bootPassword func() (string, error)) (map[string]string, error) {
 	if len(cfg.Secrets) == 0 {
+		secretstore.SetBootDecryptedConfigValues(nil)
 		return nil, nil
 	}
+	refs, refSources := collectNeededConfigSecretRefsWithSources(cfg)
+
+	provider := secretstore.Active()
+	needBootAuth := len(refs) > 0
+	if !needBootAuth {
+		for _, block := range cfg.Secrets {
+			if strings.TrimSpace(block.KeyRef) == "" {
+				needBootAuth = true
+				break
+			}
+		}
+	}
 	password := ""
-	if secretstore.ProviderRequiresPassword(secretstore.Active()) {
+	if provider != nil && secretstore.ProviderRequiresPassword(provider) && needBootAuth {
 		if bootPassword == nil {
 			return nil, errors.New("config defines secret blocks but no boot password resolver is available")
 		}
@@ -1042,7 +1397,320 @@ func resolveConfigSecretValuesWithPassword(cfg openChatConfig, bootPassword func
 		}
 		password = resolved
 	}
-	return secretstore.ResolveBlocks(context.Background(), cfg.Secrets, password)
+	values, err := secretstore.ResolveBlockRefs(context.Background(), cfg.Secrets, password, refs)
+	if err != nil {
+		return nil, err
+	}
+	bootValues := make(map[string]secretstore.BootConfigValue, len(values))
+	for ref, plaintext := range values {
+		bootValues[ref] = secretstore.BootConfigValue{Value: plaintext, Source: refSources[ref]}
+	}
+	secretstore.SetBootDecryptedConfigValues(bootValues)
+	return values, nil
+}
+
+// collectNeededConfigSecretRefs returns the block refs that must be decrypted
+// at boot: env values and bootstrap values always (startup-required), and
+// integration config values unless the integration declared encrypted-block
+// support for that key (those receive a deferred tvault:// ref). Unreferenced
+// blocks in `secrets:` are never included, so dynamic blocks stay sealed.
+func collectNeededConfigSecretRefs(cfg openChatConfig) []string {
+	refs, _ := collectNeededConfigSecretRefsWithSources(cfg)
+	return refs
+}
+
+// collectNeededConfigSecretRefsWithSources is collectNeededConfigSecretRefs
+// plus the startup source that referenced each block, so the tvault overview
+// can label a plaintext-at-boot value (env/bootstrap/integration).
+func collectNeededConfigSecretRefsWithSources(cfg openChatConfig) ([]string, map[string]string) {
+	needed := map[string]string{}
+	add := func(ref, source string) {
+		trimmed := strings.TrimSpace(ref)
+		if trimmed == "" {
+			return
+		}
+		if existing, ok := needed[trimmed]; !ok || existing == "" || existing == "integration" || (source == "env" && existing != "env") {
+			needed[trimmed] = source
+		}
+	}
+	addValue := func(value interface{}, source string) {
+		collectSecretRefsFromValue(value, func(ref string) { add(ref, source) })
+	}
+	for _, value := range cfg.Env {
+		addValue(value, "env")
+	}
+	for integrationName, values := range cfg.Integrations {
+		for key, value := range values {
+			if integrationboot.IntegrationSupportsEncryptedConfigKey(integrationName, key) {
+				if _, direct := extractSecretRef(value); direct {
+					continue
+				}
+			}
+			addValue(value, "integration")
+		}
+	}
+	if cfg.Bootstrap != nil {
+		collectSecretRefsFromBootstrap(cfg.Bootstrap, func(ref string) { add(ref, "bootstrap") })
+	}
+	if cfg.Models != nil {
+		for _, entry := range cfg.Models.Extra {
+			addValue(entry.Configuration, "models")
+		}
+	}
+	refs := make([]string, 0, len(needed))
+	for ref := range needed {
+		refs = append(refs, ref)
+	}
+	sort.Strings(refs)
+	sources := make(map[string]string, len(needed))
+	for ref, source := range needed {
+		sources[ref] = source
+	}
+	return refs, sources
+}
+
+func collectSecretRefsFromBootstrap(bootstrap *openChatBootstrapConfig, add func(string)) {
+	if bootstrap == nil {
+		return
+	}
+	for _, raw := range []json.RawMessage{
+		bootstrap.Users,
+		bootstrap.Bots,
+	} {
+		collectSecretRefsFromRawJSON(raw, add)
+	}
+	if bootstrap.SSH != nil {
+		for _, raw := range []json.RawMessage{
+			bootstrap.SSH.Keys,
+			bootstrap.SSH.Servers,
+			bootstrap.SSH.KeyGrants,
+			bootstrap.SSH.ServerGrants,
+		} {
+			collectSecretRefsFromRawJSON(raw, add)
+		}
+	}
+	if bootstrap.Opencode != nil {
+		collectSecretRefsFromRawJSON(bootstrap.Opencode.Projects, add)
+	}
+	if bootstrap.MsgmateSandboxes != nil {
+		collectSecretRefsFromRawJSON(bootstrap.MsgmateSandboxes.Sandboxes, add)
+	}
+	if bootstrap.Git != nil {
+		for _, raw := range []json.RawMessage{
+			bootstrap.Git.Tokens,
+			bootstrap.Git.Repositories,
+			bootstrap.Git.Workspaces,
+			bootstrap.Git.WorkspaceGrants,
+			bootstrap.Git.Triggers,
+		} {
+			collectSecretRefsFromRawJSON(raw, add)
+		}
+	}
+	if bootstrap.MCP != nil {
+		collectSecretRefsFromRawJSON(bootstrap.MCP.Servers, add)
+	}
+	for _, section := range bootstrap.Extra {
+		collectSecretRefsFromValue(section, add)
+	}
+}
+
+func collectSecretRefsFromRawJSON(raw json.RawMessage, add func(string)) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return
+	}
+	var value interface{}
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return
+	}
+	collectSecretRefsFromValue(value, add)
+}
+
+func collectSecretRefsFromValue(value interface{}, add func(string)) {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		if ref, ok := extractSecretRef(typed); ok {
+			add(ref)
+			return
+		}
+		for _, child := range typed {
+			collectSecretRefsFromValue(child, add)
+		}
+	case []interface{}:
+		for _, child := range typed {
+			collectSecretRefsFromValue(child, add)
+		}
+	case string:
+		if ref, ok := extractSecretRef(typed); ok {
+			add(ref)
+		}
+	}
+}
+
+// resolveModelDefaultsSecretRefs replaces `$tvault` markers inside model
+// configuration mappings with decrypted values before the defaults reach the
+// startup model seed.
+func resolveModelDefaultsSecretRefs(models *runtimecfg.ModelDefaults, secretValues map[string]string) error {
+	if models == nil {
+		return nil
+	}
+	resolve := func(ref string) (string, error) {
+		return lookupSecretValue(ref, secretValues)
+	}
+	for idx := range models.Extra {
+		configuration := models.Extra[idx].Configuration
+		if len(configuration) == 0 {
+			continue
+		}
+		replaced, changed, err := replaceSecretRefsInValue(configuration, resolve)
+		if err != nil {
+			return fmt.Errorf("models.extra[%d]: %w", idx, err)
+		}
+		if changed {
+			if resolvedMap, ok := replaced.(map[string]interface{}); ok {
+				models.Extra[idx].Configuration = resolvedMap
+			}
+		}
+	}
+	return nil
+}
+
+// resolveBootstrapSecretRefs replaces `$tvault` markers inside bootstrap
+// sections (SSH keys, kubernetes/git/etc. bootstrap specs) with decrypted
+// values before the sections are handed to integration bootstrap hooks.
+func resolveBootstrapSecretRefs(bootstrap *openChatBootstrapConfig, secretValues map[string]string) error {
+	if bootstrap == nil {
+		return nil
+	}
+	resolve := func(ref string) (string, error) {
+		return lookupSecretValue(ref, secretValues)
+	}
+	resolveRaw := func(raw *json.RawMessage) error {
+		if raw == nil || len(bytes.TrimSpace(*raw)) == 0 {
+			return nil
+		}
+		var value interface{}
+		if err := json.Unmarshal(*raw, &value); err != nil {
+			return err
+		}
+		replaced, changed, err := replaceSecretRefsInValue(value, resolve)
+		if err != nil {
+			return err
+		}
+		if !changed {
+			return nil
+		}
+		encoded, err := json.Marshal(replaced)
+		if err != nil {
+			return err
+		}
+		*raw = encoded
+		return nil
+	}
+	for _, raw := range []*json.RawMessage{
+		&bootstrap.Users,
+		&bootstrap.Bots,
+	} {
+		if err := resolveRaw(raw); err != nil {
+			return err
+		}
+	}
+	if bootstrap.SSH != nil {
+		for _, raw := range []*json.RawMessage{
+			&bootstrap.SSH.Keys,
+			&bootstrap.SSH.Servers,
+			&bootstrap.SSH.KeyGrants,
+			&bootstrap.SSH.ServerGrants,
+		} {
+			if err := resolveRaw(raw); err != nil {
+				return err
+			}
+		}
+	}
+	if bootstrap.Opencode != nil {
+		if err := resolveRaw(&bootstrap.Opencode.Projects); err != nil {
+			return err
+		}
+	}
+	if bootstrap.MsgmateSandboxes != nil {
+		if err := resolveRaw(&bootstrap.MsgmateSandboxes.Sandboxes); err != nil {
+			return err
+		}
+	}
+	if bootstrap.Git != nil {
+		for _, raw := range []*json.RawMessage{
+			&bootstrap.Git.Tokens,
+			&bootstrap.Git.Repositories,
+			&bootstrap.Git.Workspaces,
+			&bootstrap.Git.WorkspaceGrants,
+			&bootstrap.Git.Triggers,
+		} {
+			if err := resolveRaw(raw); err != nil {
+				return err
+			}
+		}
+	}
+	if bootstrap.MCP != nil {
+		if err := resolveRaw(&bootstrap.MCP.Servers); err != nil {
+			return err
+		}
+	}
+	for name, section := range bootstrap.Extra {
+		replaced, _, err := replaceSecretRefsInValue(section, resolve)
+		if err != nil {
+			return err
+		}
+		if asMap, ok := replaced.(map[string]interface{}); ok {
+			bootstrap.Extra[name] = asMap
+		}
+	}
+	return nil
+}
+
+func replaceSecretRefsInValue(value interface{}, resolve func(string) (string, error)) (interface{}, bool, error) {
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		if ref, ok := extractSecretRef(typed); ok {
+			plaintext, err := resolve(ref)
+			if err != nil {
+				return nil, false, err
+			}
+			return plaintext, true, nil
+		}
+		changed := false
+		out := make(map[string]interface{}, len(typed))
+		for key, child := range typed {
+			replaced, childChanged, err := replaceSecretRefsInValue(child, resolve)
+			if err != nil {
+				return nil, false, err
+			}
+			out[key] = replaced
+			changed = changed || childChanged
+		}
+		return out, changed, nil
+	case []interface{}:
+		changed := false
+		out := make([]interface{}, len(typed))
+		for idx, child := range typed {
+			replaced, childChanged, err := replaceSecretRefsInValue(child, resolve)
+			if err != nil {
+				return nil, false, err
+			}
+			out[idx] = replaced
+			changed = changed || childChanged
+		}
+		return out, changed, nil
+	case string:
+		if ref, ok := extractSecretRef(typed); ok {
+			plaintext, err := resolve(ref)
+			if err != nil {
+				return nil, false, err
+			}
+			return plaintext, true, nil
+		}
+		return typed, false, nil
+	default:
+		return value, false, nil
+	}
 }
 
 // resolveBootSecretPassword resolves the password used to unseal config blocks.
@@ -1179,13 +1847,13 @@ func toOpenChatBootstrapRuntime(cfg openChatConfig) runtimecfg.OpenChatBootstrap
 		}
 	}
 
-	if cfg.Bootstrap.DockerSandbox != nil {
-		owners := append([]string{}, cfg.Bootstrap.DockerSandbox.Owners...)
-		owners = append(owners, cfg.Bootstrap.DockerSandbox.Owner...)
-		out.DockerSandboxDefaultOwners = normalizeOwners(owners)
+	if cfg.Bootstrap.MsgmateSandboxes != nil {
+		owners := append([]string{}, cfg.Bootstrap.MsgmateSandboxes.Owners...)
+		owners = append(owners, cfg.Bootstrap.MsgmateSandboxes.Owner...)
+		out.MsgmateSandboxesDefaultOwners = normalizeOwners(owners)
 
-		if len(bytes.TrimSpace(cfg.Bootstrap.DockerSandbox.Sandboxes)) > 0 {
-			out.DockerSandboxSpecs = append(out.DockerSandboxSpecs, string(bytes.TrimSpace(cfg.Bootstrap.DockerSandbox.Sandboxes)))
+		if len(bytes.TrimSpace(cfg.Bootstrap.MsgmateSandboxes.Sandboxes)) > 0 {
+			out.MsgmateSandboxesSpecs = append(out.MsgmateSandboxesSpecs, string(bytes.TrimSpace(cfg.Bootstrap.MsgmateSandboxes.Sandboxes)))
 		}
 	}
 
@@ -1319,6 +1987,12 @@ func applyOpenChatConfigBootstrap(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := resolveBootstrapSecretRefs(cfg.Bootstrap, secretValues); err != nil {
+		return err
+	}
+	if err := resolveModelDefaultsSecretRefs(cfg.Models, secretValues); err != nil {
+		return err
+	}
 	updates, err := flattenConfigEnv(cfg, secretValues)
 	if err != nil {
 		return err
@@ -1330,6 +2004,14 @@ func applyOpenChatConfigBootstrap(args []string) error {
 	// reads a model configuration (ci#1208). The provider registry merges them
 	// ahead of the built-ins.
 	runtimecfg.SetCustomProviders(toRuntimeCustomProviders(cfg.Providers))
+	// Publish the first-class `models:` section for the startup model seed.
+	// An absent section leaves ModelDefaults zero-valued, preserving the legacy
+	// EXTRA_MODELS_JSON / OPEN_CHAT_MODEL_ALLOWLIST sources.
+	modelDefaults := runtimecfg.ModelDefaults{}
+	if cfg.Models != nil {
+		modelDefaults = *cfg.Models
+	}
+	runtimecfg.SetModelDefaults(modelDefaults)
 	// Record the on-disk source so the admin settings API can persist changes
 	// back to it. Inline config documents are not persistable.
 	if trimmedSource := strings.TrimSpace(source); trimmedSource != "" && !strings.HasPrefix(trimmedSource, "inline") {

@@ -208,6 +208,11 @@ export {
 export { ConnectedThemeSelector } from "./components/ConnectedThemeSelector";
 export { useThemeStore } from "./components/ThemeToggle";
 
+// --- generic integration frontend extension seam -------------------------
+export * from "./lib/frontend-extensions";
+export * from "./hooks/use-integration-frontend";
+export { IntegrationFrontendAttribution } from "./components/IntegrationFrontendAttribution";
+
 // --- lib / hooks ----------------------------------------------------------
 // Whole-module re-exports for the utility modules: they have no cross-module
 // name collisions and integration repos depend on their full surface.

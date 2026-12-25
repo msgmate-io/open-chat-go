@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,7 +17,7 @@ import (
 	"backend/chatstate"
 	"backend/providerfallback"
 	"backend/providerregistry"
-	client "github.com/msgmate-io/go-client-integration/goclient"
+	client "git.msgmate.io/open-chat/open-chat-go-golang-client/goclient"
 
 	"backend/logging"
 )
@@ -131,6 +133,33 @@ func buildConfirmableActionFromToolCall(toolCall map[string]interface{}) map[str
 		}
 		if separate, ok := contract["separate_message"].(bool); ok && separate {
 			action["separate_message"] = true
+		}
+	}
+	// Admin password step-up requirement: the action payload requires the
+	// execution endpoint to verify the current admin's password before the tool
+	// runs. It carries only the flag and the optional prompt, never a secret.
+	requiresAdminPassword := false
+	if contract, ok := confirmation["confirmation_contract"].(map[string]interface{}); ok {
+		if required, ok := contract["require_admin_password"].(bool); ok && required {
+			requiresAdminPassword = true
+		}
+	}
+	if required, ok := confirmation["requires_admin_password"].(bool); ok && required {
+		requiresAdminPassword = true
+	}
+	if requiresAdminPassword {
+		action["requires_admin_password"] = true
+		prompt := ""
+		if contract, ok := confirmation["confirmation_contract"].(map[string]interface{}); ok {
+			if candidate, ok := contract["admin_password_prompt"].(string); ok && strings.TrimSpace(candidate) != "" {
+				prompt = strings.TrimSpace(candidate)
+			}
+		}
+		if candidate, ok := confirmation["admin_password_prompt"].(string); ok && strings.TrimSpace(candidate) != "" {
+			prompt = strings.TrimSpace(candidate)
+		}
+		if prompt != "" {
+			action["admin_password_prompt"] = prompt
 		}
 	}
 
@@ -954,7 +983,7 @@ func (aih *AIHandlerImpl) loadContextMessages(chatUUID string, context int64) (*
 		fetched bool
 	)
 	for page := int64(1); page <= maxContextPages; page++ {
-		err, pageData := aih.botContext.Client.GetMessages(chatUUID, page, context)
+		err, pageData := aih.getContextMessages(chatUUID, page, context)
 		if err != nil {
 			if !fetched {
 				return nil, err
@@ -974,6 +1003,80 @@ func (aih *AIHandlerImpl) loadContextMessages(chatUUID string, context int64) (*
 
 	last.Rows = trimMessagesToContextWindow(rows, int(context))
 	return &last, nil
+}
+
+// getContextMessages loads one page of chat history for the model transcript
+// with the full tool-call arguments/results hydrated. The regular transcript
+// list returns compact tool-call summaries (arguments/results live in
+// message_tool_call_details, ci#1283); replaying a summary as an assistant
+// tool_call sends `arguments: "null"` and providers reject the request with
+// HTTP 400. Falls back to the generated client if a raw request cannot be
+// issued (for example in tests without a session).
+func (aih *AIHandlerImpl) getContextMessages(chatUUID string, page, limit int64) (error, client.PaginatedMessages) {
+	if aih != nil && aih.botContext != nil && aih.botContext.Client != nil {
+		host := strings.TrimSpace(aih.botContext.Client.GetHost())
+		sessionID := strings.TrimSpace(aih.botContext.Client.GetSessionId())
+		if host != "" && sessionID != "" {
+			endpoint := strings.TrimRight(host, "/") + "/api/v1/chats/" + url.PathEscape(chatUUID) +
+				"/messages/list?hydrate_tool_calls=true&page=" + strconv.FormatInt(page, 10) +
+				"&limit=" + strconv.FormatInt(limit, 10)
+			req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+			if err == nil {
+				req.Header.Set("Origin", host)
+				req.Header.Set("Cookie", "session_id="+sessionID)
+				resp, reqErr := (&http.Client{Timeout: 60 * time.Second}).Do(req)
+				if reqErr == nil {
+					defer resp.Body.Close()
+					if resp.StatusCode == http.StatusOK {
+						var out client.PaginatedMessages
+						if decodeErr := json.NewDecoder(resp.Body).Decode(&out); decodeErr == nil {
+							return nil, out
+						}
+					}
+				}
+			}
+		}
+		return aih.botContext.Client.GetMessages(chatUUID, page, limit)
+	}
+	return fmt.Errorf("bot context client unavailable"), client.PaginatedMessages{}
+}
+
+// toolCallTranscriptArguments returns a valid JSON-object arguments string for
+// a provider-bound assistant tool_call. Stored transcript rows can be compact
+// tool-call summaries without arguments (ci#1283), and malformed values may be
+// null/array/scalar; forwarding any of those makes OpenRouter-compatible
+// providers reject the whole request (HTTP 400: function.arguments must be a
+// valid JSON object string).
+func toolCallTranscriptArguments(raw interface{}) string {
+	if raw == nil {
+		return "{}"
+	}
+	encoded := ""
+	switch typed := raw.(type) {
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" {
+			return "{}"
+		}
+		if trimmed[0] == '{' && json.Valid([]byte(trimmed)) {
+			return trimmed
+		}
+		encoded = typed
+	default:
+		bytes, err := json.Marshal(typed)
+		if err == nil {
+			trimmed := strings.TrimSpace(string(bytes))
+			if trimmed != "" && trimmed[0] == '{' && json.Valid([]byte(trimmed)) {
+				return trimmed
+			}
+			encoded = string(bytes)
+		}
+	}
+	wrapped, err := json.Marshal(map[string]interface{}{"_malformed_arguments": encoded})
+	if err != nil {
+		return "{}"
+	}
+	return string(wrapped)
 }
 
 // buildOpenAIMessages builds the OpenAI messages array from chat history
@@ -1044,17 +1147,7 @@ func (aih *AIHandlerImpl) buildOpenAIMessages(paginatedMessages *client.Paginate
 						continue
 					}
 
-					argumentsText := "{}"
-					switch typedArguments := toolCallMap["arguments"].(type) {
-					case string:
-						if strings.TrimSpace(typedArguments) != "" {
-							argumentsText = typedArguments
-						}
-					default:
-						if encodedArguments, err := json.Marshal(typedArguments); err == nil {
-							argumentsText = string(encodedArguments)
-						}
-					}
+					argumentsText := toolCallTranscriptArguments(toolCallMap["arguments"])
 
 					toolCallsPayload = append(toolCallsPayload, map[string]interface{}{
 						"type": "function",

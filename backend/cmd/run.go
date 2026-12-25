@@ -94,6 +94,16 @@ type runChatConfig struct {
 	ConfigOverrides  map[string]interface{}
 }
 
+const (
+	// runConfigAutoSandboxKey is the first-class config flag that asks for an
+	// auto-provisioned coding sandbox instead of a hand-written bootstrap.ssh
+	// block (ci#1814).
+	runConfigAutoSandboxKey = "coder_auto_sandbox"
+	// runConfigSelectWorkspaceTool is the msgmate_coder tool whose init input
+	// carries the auto_sandbox switch.
+	runConfigSelectWorkspaceTool = "coder_select_workspace"
+)
+
 func resolveRunChatConfig(spec string, stdin io.Reader) (runChatConfig, error) {
 	trimmed := strings.TrimSpace(spec)
 	if trimmed == "" {
@@ -148,6 +158,43 @@ func resolveRunChatConfig(spec string, stdin io.Reader) (runChatConfig, error) {
 			return runChatConfig{}, fmt.Errorf("invalid chat config JSON in %s: tool_init must be an object", source)
 		}
 		delete(overrides, "tool_init")
+	}
+	// coder_auto_sandbox is the first-class "this agent provisions its own
+	// coding sandbox" flag (ci#1814). It is a shorthand for an explicit
+	// tool_init.coder_select_workspace.auto_sandbox: true so a simulation/bot
+	// config does not need a hand-written bootstrap.ssh block (nor a
+	// hand-registered dev-sandbox SSH server) to get a coding workspace.
+	if rawAutoSandbox, exists := sharedConfig[runConfigAutoSandboxKey]; exists {
+		delete(overrides, runConfigAutoSandboxKey)
+		delete(sharedConfig, runConfigAutoSandboxKey)
+		autoSandbox, ok := rawAutoSandbox.(bool)
+		if !ok {
+			return runChatConfig{}, fmt.Errorf("invalid chat config JSON in %s: %s must be a boolean", source, runConfigAutoSandboxKey)
+		}
+		if autoSandbox {
+			if toolInit == nil {
+				toolInit = map[string]interface{}{}
+			}
+			toolInitProvided = true
+			selector, ok := toolInit[runConfigSelectWorkspaceTool].(map[string]interface{})
+			if !ok {
+				if toolInit[runConfigSelectWorkspaceTool] != nil {
+					return runChatConfig{}, fmt.Errorf("invalid chat config JSON in %s: tool_init.%s must be an object", source, runConfigSelectWorkspaceTool)
+				}
+				selector = map[string]interface{}{}
+			}
+			if existing, present := selector["auto_sandbox"]; present {
+				existingBool, ok := existing.(bool)
+				if !ok {
+					return runChatConfig{}, fmt.Errorf("invalid chat config JSON in %s: tool_init.%s.auto_sandbox must be a boolean", source, runConfigSelectWorkspaceTool)
+				}
+				if !existingBool {
+					return runChatConfig{}, fmt.Errorf("invalid chat config JSON in %s: %s conflicts with tool_init.%s.auto_sandbox=false", source, runConfigAutoSandboxKey, runConfigSelectWorkspaceTool)
+				}
+			}
+			selector["auto_sandbox"] = true
+			toolInit[runConfigSelectWorkspaceTool] = selector
+		}
 	}
 	if len(overrides) == 0 {
 		overrides = nil

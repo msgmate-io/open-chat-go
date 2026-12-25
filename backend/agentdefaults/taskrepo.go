@@ -73,7 +73,7 @@ var WorkspaceIdentityConfigKeys = []string{
 const (
 	// CodeRepoSlug is the canonical `owner/name` of the repository a coder
 	// dispatch must check out when the tag named a tracker.
-	CodeRepoSlug = "msgmate-io/open-chat-go"
+	CodeRepoSlug = "open-chat/open-chat-go"
 	// codeRepoName is the repository *name* half of CodeRepoSlug, so a tracker
 	// tag keeps its own owner (`open-chat/open-chat-go-ci` ->
 	// `open-chat/open-chat-go`).
@@ -118,7 +118,7 @@ func ResolveTaskRepoFromTags(tags []string) (string, string) {
 				return slug, "explicit code repo tag"
 			}
 			if trackerSlug == "" {
-				trackerSlug, trackerReason, trackerTag = owner+"/"+codeRepoName, reason, trimmed
+				trackerSlug, trackerReason, trackerTag = canonicalRepoOwner(owner, codeRepoName)+"/"+codeRepoName, reason, trimmed
 			}
 			continue
 		}
@@ -155,7 +155,7 @@ func ResolveWorkspaceRepo(repo string) (string, string) {
 	if slug := RepoSlug(trimmed); slug != "" {
 		owner, name, _ := strings.Cut(slug, "/")
 		if reason, tracker := trackerRepoReasons[name]; tracker {
-			resolved := owner + "/" + codeRepoName
+			resolved := canonicalRepoOwner(owner, codeRepoName) + "/" + codeRepoName
 			logging.Infof("workspace repo selection: selector %q names %s; selecting code repo %q instead (ci#1234)", trimmed, reason, resolved)
 			return resolved, reason
 		}
@@ -167,6 +167,57 @@ func ResolveWorkspaceRepo(repo string) (string, string) {
 		return CodeRepoSlug, reason
 	}
 	return trimmed, ""
+}
+
+// writtenTaskRepo returns the task repository as the dispatch tag wrote it
+// (`owner/name`, owner not canonicalised), falling back to the already resolved
+// slug. It is what keeps the owner scheme of a pin that is deliberately hosted
+// somewhere other than the project forge.
+func writtenTaskRepo(tags []string, fallback string) string {
+	for _, tag := range tags {
+		trimmed := strings.TrimSpace(tag)
+		if !strings.HasPrefix(strings.ToLower(trimmed), TaskRepoTagPrefix) {
+			continue
+		}
+		raw := strings.TrimSpace(trimmed[len(TaskRepoTagPrefix):])
+		raw = strings.TrimSuffix(strings.Trim(raw, "/"), ".git")
+		parts := strings.Split(raw, "/")
+		if len(parts) == 2 && strings.TrimSpace(parts[0]) != "" && strings.TrimSpace(parts[1]) != "" {
+			return strings.ToLower(strings.TrimSpace(parts[0])) + "/" + strings.ToLower(strings.TrimSpace(parts[1]))
+		}
+	}
+	return fallback
+}
+
+// RawRepoSlug is RepoSlug without the forge org canonicalisation: it returns
+// the `owner/name` exactly as the reference wrote it, which is what tells a
+// caller whether a pin still carries the historic owner of a repository that
+// has since moved into the public org.
+func RawRepoSlug(reference string) string {
+	slug := RepoSlug(reference)
+	if slug == "" {
+		return ""
+	}
+	owner, name, _ := strings.Cut(slug, "/")
+	if canonicalRepoOwner(owner, name) == owner {
+		return slug
+	}
+	// Re-derive the written owner, not the canonical one.
+	rest := strings.TrimSpace(reference)
+	if idx := strings.Index(rest, "://"); idx >= 0 {
+		rest = rest[idx+3:]
+		if slash := strings.Index(rest, "/"); slash >= 0 {
+			rest = rest[slash+1:]
+		}
+	} else if colon := strings.Index(rest, ":"); colon >= 0 && !strings.Contains(rest[:colon], "/") {
+		rest = rest[colon+1:]
+	}
+	rest = strings.TrimSuffix(strings.Trim(rest, "/"), ".git")
+	parts := strings.Split(rest, "/")
+	if len(parts) != 2 {
+		return slug
+	}
+	return strings.ToLower(parts[0]) + "/" + strings.ToLower(parts[1])
 }
 
 // RepoSlug reduces a repository reference (`owner/name`,
@@ -194,12 +245,12 @@ func RepoSlug(reference string) string {
 	if len(parts) != 2 {
 		return ""
 	}
-	owner := strings.TrimSpace(parts[0])
-	name := strings.TrimSpace(parts[1])
+	owner := strings.ToLower(strings.TrimSpace(parts[0]))
+	name := strings.ToLower(strings.TrimSpace(parts[1]))
 	if owner == "" || name == "" {
 		return ""
 	}
-	return strings.ToLower(owner + "/" + name)
+	return canonicalRepoOwner(owner, name) + "/" + name
 }
 
 // pinnedWorkspaceRepo reads `tool_init.<selector>.git_repo` out of a config map.
@@ -221,25 +272,26 @@ func pinnedWorkspaceRepo(config map[string]interface{}) string {
 
 // RepoPrefix returns the URL prefix (scheme+host, or the scp-like `git@host:`)
 // a repository reference was written with, so a rewritten pin keeps the host it
-// was configured with instead of being forced onto github.com. A bare
-// `owner/name` slug has no host, and defaults to https://github.com/.
+// was configured with instead of being forced onto the project forge. A bare
+// `owner/name` slug has no host, and defaults to the self-hosted forge at
+// https://git.msgmate.io/.
 func RepoPrefix(reference string) string {
 	trimmed := strings.TrimSpace(reference)
 	if trimmed == "" {
-		return "https://github.com/"
+		return ForgeURLPrefix
 	}
 	if idx := strings.Index(trimmed, "://"); idx >= 0 {
 		rest := trimmed[idx+3:]
 		slash := strings.Index(rest, "/")
 		if slash < 0 {
-			return "https://github.com/"
+			return ForgeURLPrefix
 		}
 		return trimmed[:idx+3] + rest[:slash] + "/"
 	}
 	if colon := strings.Index(trimmed, ":"); colon >= 0 && !strings.Contains(trimmed[:colon], "/") {
 		return trimmed[:colon+1]
 	}
-	return "https://github.com/"
+	return ForgeURLPrefix
 }
 
 // ReconcileTaskRepo rewrites a *stored* workspace pin that contradicts the task
@@ -291,8 +343,9 @@ func ReconcileTaskRepo(config map[string]interface{}, tags []string, explicitToo
 		// keeping the repository the pin named.
 		return withSelector(config, dropWorkspaceIdentity(storedSelector))
 	}
-	if repoKnown && RepoSlug(stored) == taskRepo && !deadPin {
-		// Already the task repo: leave it to the ordinary seeding path.
+	if repoKnown && RepoSlug(stored) == taskRepo && !deadPin && RawRepoSlug(stored) == taskRepo {
+		// Already the task repo, written in its canonical org: leave it to the
+		// ordinary seeding path.
 		return config
 	}
 	if !repoKnown && !pinsProvisionedWorkspace(storedSelector) {
@@ -314,10 +367,25 @@ func ReconcileTaskRepo(config map[string]interface{}, tags []string, explicitToo
 		reconciledSelector[key] = value
 	}
 	prefix := RepoPrefix(stored)
-	if !repoKnown {
-		prefix = RepoPrefix(taskRepo)
+	target := taskRepo
+	switch prefix {
+	case ForgeURLPrefix, "https://github.com/", "http://github.com/":
+		// A bare slug or the historic github https prefix is rewritten to the
+		// project forge with the canonical owner: the repository is self-hosted
+		// there now, and a pin written as `msgmate-io/<public-name>` must not
+		// name an org that does not hold it.
+		prefix = ForgeURLPrefix
+	default:
+		// ci#687: any other host (scp-like `git@host:`, gitlab, ...) is kept,
+		// together with the owner scheme it was written with; only the
+		// repository name comes from the task repo.
+		owner, _, _ := strings.Cut(writtenTaskRepo(tags, taskRepo), "/")
+		_, name, _ := strings.Cut(taskRepo, "/")
+		if owner != "" && name != "" {
+			target = owner + "/" + name
+		}
 	}
-	reconciledSelector[WorkspaceRepoConfigKey] = prefix + taskRepo
+	reconciledSelector[WorkspaceRepoConfigKey] = prefix + target
 	// The stale identity is what keeps the agent attached to the wrong
 	// checkout; the task repo pin above wins only if it is dropped.
 	for _, key := range WorkspaceIdentityConfigKeys {
@@ -484,4 +552,62 @@ func truthy(value interface{}) bool {
 		return typed != 0
 	}
 	return false
+}
+
+// Project forge identity.
+//
+// Every first-party repository (the monorepo, the clients, the interface modules
+// and all integrations) is self-hosted on Forgejo at git.msgmate.io: public
+// repositories in the `open-chat` org, private ones in `msgmate-io`. A stored
+// tag or pin may still carry the historic `msgmate-io` owner for a repository
+// that is public now, so the slug is resolved to the org the repository
+// actually lives in before it is composed into a clone URL.
+const (
+	// ForgeHost is the host serving every first-party repository.
+	ForgeHost = "git.msgmate.io"
+	// ForgeURLPrefix is the scheme+host prefix of a clone URL on the forge.
+	ForgeURLPrefix = "https://" + ForgeHost + "/"
+	// ForgePublicOrg owns the public repositories.
+	ForgePublicOrg = "open-chat"
+	// ForgePrivateOrg owns the private repositories.
+	ForgePrivateOrg = "msgmate-io"
+)
+
+// forgePublicRepos are the repositories that live in the public `open-chat` org.
+var forgePublicRepos = map[string]bool{
+	"git-tool-fixture":                            true,
+	"homebrew-tap":                                true,
+	"open-chat-go":                                true,
+	"open-chat-go-build-tools":                    true,
+	"open-chat-go-community-coder-integration":    true,
+	"open-chat-go-community-sandboxes":            true,
+	"open-chat-go-community-ssh-integration":      true,
+	"open-chat-go-federation":                     true,
+	"open-chat-go-golang-client":                  true,
+	"open-chat-go-harness-in-harness-integration": true,
+	"open-chat-go-integration-interface":          true,
+	"open-chat-go-js-client":                      true,
+	"open-chat-go-mcp-integration":                true,
+	"open-chat-go-python-client":                  true,
+	"open-chat-go-rest-api-tool-integration":      true,
+	"open-chat-go-tool-interface":                 true,
+	"open-chat-landing-recordings":                true,
+	"open-chat-localai":                           true,
+	"open-chat-python-client":                     true,
+	"open-chat-releases":                          true,
+	"open-chat-typescript-client":                 true,
+	"open-chat-ui":                                true,
+}
+
+// canonicalRepoOwner returns the org a repository lives in on the project forge.
+// The public set wins over the given owner, so a stale `msgmate-io/<public-name>`
+// slug cannot produce a clone URL that does not exist.
+func canonicalRepoOwner(owner, name string) string {
+	if forgePublicRepos[strings.ToLower(strings.TrimSpace(name))] {
+		return ForgePublicOrg
+	}
+	if owner = strings.ToLower(strings.TrimSpace(owner)); owner != "" {
+		return owner
+	}
+	return ForgePrivateOrg
 }

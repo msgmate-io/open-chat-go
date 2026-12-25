@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	extiface "github.com/msgmate-io/go-tool-interface/toolinterface"
+	extiface "git.msgmate.io/open-chat/open-chat-go-tool-interface/toolinterface"
 )
 
 type Tool interface {
@@ -182,6 +182,7 @@ func registerExternalToolsLocked() {
 			Parameters:                     externalDef.Parameters,
 			RunFunction:                    externalDef.Run,
 			ResolveConfirmation:            externalDef.ResolveConfirmation,
+			ConfirmationPolicy:             externalDef.ConfirmationPolicy,
 		}
 		defCopy := def
 
@@ -450,12 +451,25 @@ func (t *BaseTool) SetInitData(data interface{}) {
 func ResolveToolConfirmation(tool Tool, toolInput interface{}) (tooldefs.ConfirmationContract, string) {
 	requiresConfirmation, resolvedResult := tool.ResolveConfirmation(toolInput)
 	policy := toolConfirmationPolicy(tool)
+	// An admin-password step-up is a policy-level hard gate: it must always
+	// pause for the admin's explicit confirmation, even when a resolver (or the
+	// chat's trust/autonomous fallback) would otherwise auto-approve the call.
+	if policy.RequireAdminPassword {
+		requiresConfirmation = true
+		resolvedResult = ""
+	}
 	contract := tooldefs.NewConfirmationContract(
 		requiresConfirmation,
 		resolvedResult != "",
 		confirmationReason(tool, requiresConfirmation, resolvedResult != "", policy),
 		tool.GetStopOnFirstConfirmableToolCall(),
 	)
+	// Carry the admin step-up requirement into the contract so it travels with
+	// the paused call into the confirm-action payload and survives replay.
+	if policy.RequireAdminPassword {
+		contract.RequireAdminPassword = true
+		contract.AdminPasswordPrompt = strings.TrimSpace(policy.AdminPasswordPrompt)
+	}
 	// The separate-message opt-in is a presentation policy: the uniform default
 	// (false) folds the approval request into the confirm-action payload only.
 	// Only a tool that declares a policy can ask for its own message.

@@ -175,15 +175,58 @@ func canonicalIntegrationOverviewRedirect(requestPath string, integrationFronten
 	return requestPath + "/", true
 }
 
-// canonicalIntegrationOverviewHandler runs the canonical redirect *before* the
-// route's auth and file-server handler. The dynamic `/integrations/{name}`
-// route is registered on the mux, so a check only in the SPA fallback is never
-// reached: the auth middleware would redirect an anonymous text/html request to
-// /login, and the file server would answer `*/*` with its own relative
-// directory redirect. Wrapping the registered handler keeps one absolute 301
-// for every Accept.
-func canonicalIntegrationOverviewHandler(next http.Handler, integrationFrontendRoutes map[string]struct{}) http.Handler {
+// deprecatedIntegrationRouteAliases maps historical integration route prefixes
+// to their canonical identity. Requests under the legacy prefix are redirected
+// (with their suffix and query preserved) before any auth or file-server
+// handler runs, so bookmarks and persisted links to the old overview and pages
+// land on the canonical MsgMate Sandboxes URLs.
+var deprecatedIntegrationRouteAliases = []struct {
+	legacy    string
+	canonical string
+}{
+	{legacy: "docker_sandbox", canonical: "msgmate_sandboxes"},
+}
+
+// deprecatedIntegrationRouteRedirect returns the canonical URL for a request
+// under a deprecated integration route alias, if any.
+func deprecatedIntegrationRouteRedirect(requestPath string) (string, bool) {
+	for _, alias := range deprecatedIntegrationRouteAliases {
+		legacyPrefix := "/integrations/" + alias.legacy
+		if requestPath != legacyPrefix && !strings.HasPrefix(requestPath, legacyPrefix+"/") {
+			continue
+		}
+		suffix := strings.TrimPrefix(requestPath, legacyPrefix)
+		if suffix == "" {
+			suffix = "/"
+		}
+		return "/integrations/" + alias.canonical + suffix, true
+	}
+	return "", false
+}
+
+func deprecatedIntegrationRouteHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if targetPath, ok := deprecatedIntegrationRouteRedirect(r.URL.Path); ok {
+			target := targetPath
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// canonicalIntegrationOverviewHandler runs the deprecated-alias and canonical
+// redirects *before* the route's auth and file-server handler. The dynamic
+// `/integrations/{name}` route is registered on the mux, so a check only in the
+// SPA fallback is never reached: the auth middleware would redirect an
+// anonymous text/html request to /login, and the file server would answer `*/*`
+// with its own relative directory redirect. Wrapping the registered handler
+// keeps one absolute 301 for every Accept.
+func canonicalIntegrationOverviewHandler(next http.Handler, integrationFrontendRoutes map[string]struct{}) http.Handler {
+	return deprecatedIntegrationRouteHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if canonicalPath, ok := canonicalIntegrationOverviewRedirect(r.URL.Path, integrationFrontendRoutes); ok {
 			target := canonicalPath
 			if r.URL.RawQuery != "" {
@@ -193,7 +236,7 @@ func canonicalIntegrationOverviewHandler(next http.Handler, integrationFrontendR
 			return
 		}
 		next.ServeHTTP(w, r)
-	})
+	}))
 }
 
 // ci#1150: account creation is not a core page. The `/sign-up` route is
@@ -503,6 +546,19 @@ func coreOwnsPublicRoute(routePattern string) bool {
 	return false
 }
 
+// integrationRouteAllowsRootMount reports whether an integration's documented
+// API route should be mounted on the unauthenticated root mux. Empty
+// RequiredAuth means a public route; a route whose only declared auth is
+// "capability" is also mounted there because its handler validates a single-use
+// capability token itself (for example a sandbox fetching its edit wrapper),
+// so requiring a browser session cookie would make the capability unreachable.
+func integrationRouteAllowsRootMount(requiredAuth []string) bool {
+	if len(requiredAuth) == 0 {
+		return true
+	}
+	return len(requiredAuth) == 1 && strings.EqualFold(strings.TrimSpace(requiredAuth[0]), "capability")
+}
+
 func BackendRouting(
 	DB *gorm.DB,
 	queueClient *asynq.Client,
@@ -727,7 +783,7 @@ func BackendRouting(
 	}
 	for _, def := range integrations.List() {
 		for _, routeDoc := range def.APIRouteDocs {
-			if len(routeDoc.RequiredAuth) > 0 {
+			if !integrationRouteAllowsRootMount(routeDoc.RequiredAuth) {
 				continue
 			}
 			routePattern := strings.TrimSpace(routeDoc.Route)
@@ -906,6 +962,14 @@ func BackendRouting(
 			mux.Handle(route, canonicalIntegrationOverviewHandler(handler, integrationFrontendRoutes))
 		}
 		mux.Handle("/", commonMiddlewares(FrontendAuthMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if targetPath, ok := deprecatedIntegrationRouteRedirect(r.URL.Path); ok {
+				target := targetPath
+				if r.URL.RawQuery != "" {
+					target += "?" + r.URL.RawQuery
+				}
+				http.Redirect(w, r, target, http.StatusMovedPermanently)
+				return
+			}
 			if r.URL.Path == "/" {
 				// A deployment that opts into the product landing at the root
 				// gets the active landing's prerendered document here, for

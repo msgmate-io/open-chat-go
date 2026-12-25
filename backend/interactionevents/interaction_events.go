@@ -7,7 +7,7 @@ import (
 	"backend/database"
 	"backend/logging"
 
-	"github.com/msgmate-io/go-integration-interface/integrationinterface"
+	"git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 	"gorm.io/gorm"
 )
 
@@ -43,15 +43,15 @@ func EmitInteractionEvent(ctx context.Context, event integrationinterface.Intera
 // never re-implements the automated/human split per call site.
 func BuildInteractionEvent(db *gorm.DB, chat database.Chat, kind, messageUUID string) integrationinterface.InteractionEvent {
 	event := integrationinterface.InteractionEvent{
-		DB:         db,
-		Kind:       kind,
-		ChatUUID:   chat.UUID,
-		ChatType:   chat.ChatType,
+		DB:          db,
+		Kind:        kind,
+		ChatUUID:    chat.UUID,
+		ChatType:    chat.ChatType,
 		MessageUUID: messageUUID,
-		OccurredAt: time.Now().UTC(),
+		OccurredAt:  time.Now().UTC(),
 	}
 	participants := []struct {
-		id uint
+		id   uint
 		user database.User
 	}{{chat.User1Id, chat.User1}, {chat.User2Id, chat.User2}}
 	for _, participant := range participants {

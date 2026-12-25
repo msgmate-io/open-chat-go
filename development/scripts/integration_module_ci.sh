@@ -5,7 +5,7 @@
 # `replace` directives into the monorepo layout
 #
 #     replace backend => ../../../backend
-#     replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface
+#     replace git.msgmate.io/open-chat/open-chat-go-integration-interface => ../../go_integration_interface
 #
 # so the module only compiles with the open-chat checkout around it. That is why
 # the integration repos had no PR CI for years: a plain `go build ./...` in the

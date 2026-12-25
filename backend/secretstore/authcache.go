@@ -29,12 +29,19 @@ func NewAuthCache() *AuthCache {
 }
 
 // Put stores a derived key for sessionKey until expiresAt. A non-positive
-// expiresAt falls back to DefaultAuthTTL.
+// expiresAt falls back to DefaultAuthTTL. The boot session (BootSessionKey) is
+// the exception: it is the server-global boot authorization for the process
+// lifetime, so its entry never expires (a zero returned/stored expiry means
+// "no expiry"). If boot authorization expired, deferred tvault:// config blocks
+// (for example a sandbox kubeconfig resolved on demand) would fail with
+// authorization required after DefaultAuthTTL.
 func (c *AuthCache) Put(sessionKey string, key []byte, owner string, expiresAt time.Time) time.Time {
 	if sessionKey == "" || len(key) == 0 {
 		return time.Time{}
 	}
-	if expiresAt.IsZero() || !expiresAt.After(time.Now().UTC()) {
+	if sessionKey == BootSessionKey {
+		expiresAt = time.Time{}
+	} else if expiresAt.IsZero() || !expiresAt.After(time.Now().UTC()) {
 		expiresAt = time.Now().UTC().Add(DefaultAuthTTL)
 	}
 	stored := append([]byte(nil), key...)
@@ -56,14 +63,15 @@ func (c *AuthCache) Get(sessionKey string) ([]byte, string, bool) {
 	if !ok {
 		return nil, "", false
 	}
-	if time.Now().UTC().After(entry.expiresAt) {
+	if !entry.expiresAt.IsZero() && time.Now().UTC().After(entry.expiresAt) {
 		c.Delete(sessionKey)
 		return nil, "", false
 	}
 	return append([]byte(nil), entry.key...), entry.owner, true
 }
 
-// Status reports the expiry for an active sessionKey.
+// Status reports the expiry for an active sessionKey. A zero expiry means the
+// entry does not expire (the boot authorization).
 func (c *AuthCache) Status(sessionKey string) (time.Time, bool) {
 	if sessionKey == "" {
 		return time.Time{}, false
@@ -71,7 +79,7 @@ func (c *AuthCache) Status(sessionKey string) (time.Time, bool) {
 	c.mu.RLock()
 	entry, ok := c.entries[sessionKey]
 	c.mu.RUnlock()
-	if !ok || time.Now().UTC().After(entry.expiresAt) {
+	if !ok || (!entry.expiresAt.IsZero() && time.Now().UTC().After(entry.expiresAt)) {
 		return time.Time{}, false
 	}
 	return entry.expiresAt, true

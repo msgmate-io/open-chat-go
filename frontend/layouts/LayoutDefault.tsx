@@ -15,16 +15,29 @@ import "@/integrations/extensions.gen";
 import "@/components/chat/NotificationsSidebarIndicator";
 import React, { useEffect, useRef, useState } from "react";
 import { applyTheme, isThemeName } from "@/lib/theme";
-import { applyDocumentTitle } from "@open-chat-go/ui";
+import {
+  applyDocumentTitle,
+  IntegrationFrontendAttribution,
+  useIntegrationFrontendConfig,
+  useIntegrationFrontendTextReplacements,
+} from "@open-chat-go/ui";
 import { OfflineIndicator } from "@/components/OfflineIndicator";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { MobileNativeSafeAreaSpacer } from "@/components/MobileNativeSafeAreaSpacer";
 import { isMobileAppRuntime, OpenInAppWidget } from "@open-chat-go/ui";
 import { navigate } from "vike/client/router";
 import { usePageContext } from "vike-react/usePageContext";
-import { useWhitelabel, useWhitelabelTextReplacements } from "@/hooks/useWhitelabel";
-import { WhitelabelAttribution } from "@/components/WhitelabelAttribution";
-import { shouldShowWhitelabelAttribution } from "@/lib/whitelabel";
+
+// Routes rendered by LandingHero place the integration attribution note inside
+// the auth panel's bottom-right corner; the shell must not draw a second note.
+const AUTH_SHELL_ROUTES = new Set(["/", "/home", "/login", "/sign-up", "/email-verification"]);
+
+function isAuthShellRoute(pathname: string | null | undefined): boolean {
+  if (!pathname) return false;
+  const normalized = pathname.split("?")[0].split("#")[0];
+  const trimmed = normalized.length > 1 && normalized.endsWith("/") ? normalized.slice(0, -1) : normalized;
+  return AUTH_SHELL_ROUTES.has(trimmed);
+}
 
 function resolveThemeOverrideFromUrl(): "light" | "dark" | "" {
   if (typeof window === "undefined") {
@@ -243,14 +256,12 @@ export default function LayoutDefault({ children }: { children: React.ReactNode 
     return () => document.removeEventListener("click", onDocumentClick);
   }, []);
 
-  // Whitelabel overrides (private `whitelabel` integration). Both hooks are
-  // inert when the integration is absent or disabled: the fetch 404s or the
-  // payload reports enabled=false, and the replacement layer returns before it
-  // touches the DOM. When enabled, the exact-text replacements are applied only
-  // on public marketing routes.
-  const whitelabel = useWhitelabel();
+  // Generic integration frontend-extension chrome. Both hooks are inert when
+  // no extension is registered or its public API is absent/disabled; text
+  // replacements only run on routes the registered extension allows.
+  const frontendChrome = useIntegrationFrontendConfig();
   const pageContext = usePageContext();
-  useWhitelabelTextReplacements(whitelabel, pageContext?.urlPathname);
+  useIntegrationFrontendTextReplacements(frontendChrome, pageContext?.urlPathname);
 
   // Stable shell classes: the mobile/web differences are applied via CSS keyed
   // on `html[data-openchat-runtime]` (see layouts/style.css) so the server HTML
@@ -263,7 +274,12 @@ export default function LayoutDefault({ children }: { children: React.ReactNode 
         <ImpersonationBanner />
         <OfflineIndicator />
         <div className="oc-app-content min-h-0 flex-1">{children}</div>
-        <WhitelabelAttribution visible={shouldShowWhitelabelAttribution(whitelabel)} />
+        {!isAuthShellRoute(pageContext?.urlPathname) && (
+          <IntegrationFrontendAttribution
+            attribution={frontendChrome.attribution}
+            className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+0.375rem)] right-2 z-30"
+          />
+        )}
         <OpenInAppWidget />
       </div>
     </SWRConfig>

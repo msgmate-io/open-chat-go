@@ -13,7 +13,10 @@ import test from "node:test"
 import assert from "node:assert/strict"
 
 import {
+  DEVICE_LOGIN_PATH,
   SIGNUP_UNAVAILABLE_INTEGRATION_ABSENT_MESSAGE,
+  isDeviceLoginEnabled,
+  isDeviceLoginVisibleByDefault,
   isGoogleLoginVisibleByDefault,
   landingTabForPathname,
   normalizePathname,
@@ -91,4 +94,37 @@ test("expands the Google login control when the deployment opts in", () => {
     isGoogleLoginVisibleByDefault({ google_login_visible_by_default: true }),
     true,
   )
+})
+
+// Device login (ci#1898) is offered only when the account-management
+// integration reports `device_login_enabled`, which mirrors
+// `OCI_DEVICE_LOGIN_ENABLED`.
+test("hides the device login tile when the integration is absent", () => {
+  assert.equal(isDeviceLoginEnabled(null), false)
+  assert.equal(isDeviceLoginEnabled({}), false)
+  assert.equal(isDeviceLoginEnabled({ device_login_enabled: false }), false)
+})
+
+test("offers the device login tile when the deployment enables it", () => {
+  assert.equal(isDeviceLoginEnabled({ device_login_enabled: true }), true)
+})
+
+test("keeps the device login tile collapsed by default", () => {
+  assert.equal(isDeviceLoginVisibleByDefault(null), false)
+  assert.equal(isDeviceLoginVisibleByDefault({}), false)
+  assert.equal(
+    isDeviceLoginVisibleByDefault({ device_login_visible_by_default: false }),
+    false,
+  )
+})
+
+test("expands the device login tile when the deployment opts in", () => {
+  assert.equal(
+    isDeviceLoginVisibleByDefault({ device_login_visible_by_default: true }),
+    true,
+  )
+})
+
+test("points the device login tile at the integration page", () => {
+  assert.equal(DEVICE_LOGIN_PATH, "/device_login")
 })

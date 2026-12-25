@@ -57,14 +57,25 @@ else
 fi
 
 # Step 2: Increment minor version in metrics handler
-if [ "$FRONTEND" = true ]; then
+#
+# ci#1771: VERSION is a release number, not a deployment marker. A
+# deployment-only build (an image built straight from a source tree to roll
+# ci.msgmate.io) must NOT invent a new VERSION in its build workspace, because
+# that publishes a version number on the live endpoint with no release behind
+# it. Such builds pass OPEN_CHAT_SKIP_VERSION_BUMP=1 and keep the VERSION
+# committed in the tree; the release workflow keeps the historical bump.
+if [ "${OPEN_CHAT_SKIP_VERSION_BUMP:-0}" = "1" ]; then
+    echo "Step 2: Skipping version bump (OPEN_CHAT_SKIP_VERSION_BUMP=1, deployment-only build)"
+elif [ "$FRONTEND" = true ]; then
     echo "Step 2: Incrementing version in metrics handler..."
 else
     echo "Step 1: Incrementing version in metrics handler..."
 fi
 
 BUMP_SCRIPT="./development/scripts/bump_backend_version.sh"
-if [ -x "$BUMP_SCRIPT" ]; then
+if [ "${OPEN_CHAT_SKIP_VERSION_BUMP:-0}" = "1" ]; then
+    : # deployment-only build: keep the committed VERSION
+elif [ -x "$BUMP_SCRIPT" ]; then
     "$BUMP_SCRIPT"
 elif [ -f "$BUMP_SCRIPT" ]; then
     bash "$BUMP_SCRIPT"
@@ -253,6 +264,31 @@ if [ "${OPEN_CHAT_RELEASE_BUILD:-0}" = "1" ]; then
     echo "Release build enabled (OPEN_CHAT_RELEASE_BUILD=1): adding -trimpath -s -w"
     TRIMPATH_FLAG="-trimpath"
     LDFLAGS="$LDFLAGS -s -w"
+fi
+
+# ci#1771: stamp the source revision the binary was built from, so a
+# deployment acceptance check can compare the running image with the intended
+# source revision instead of trusting VERSION alone. Both values are optional
+# for consumers: they stay empty when the build runs outside a git checkout.
+#
+# The Docker build context excludes .git (.dockerignore), so container builds
+# get these from build args (OPEN_CHAT_SOURCE_SHA / OPEN_CHAT_SOURCE_TREE) and
+# local builds fall back to reading the checkout.
+SOURCE_SHA_VALUE="${OPEN_CHAT_SOURCE_SHA:-}"
+SOURCE_TREE_VALUE="${OPEN_CHAT_SOURCE_TREE:-}"
+if [ -z "$SOURCE_SHA_VALUE" ]; then
+    SOURCE_SHA_VALUE="$(git rev-parse HEAD 2>/dev/null || true)"
+fi
+if [ -z "$SOURCE_TREE_VALUE" ]; then
+    SOURCE_TREE_VALUE="$(git rev-parse 'HEAD^{tree}' 2>/dev/null || true)"
+fi
+if [ -n "$SOURCE_SHA_VALUE" ]; then
+    LDFLAGS="$LDFLAGS -X backend/api/metrics.SOURCE_SHA=$SOURCE_SHA_VALUE"
+    echo "Stamping source sha: $SOURCE_SHA_VALUE"
+fi
+if [ -n "$SOURCE_TREE_VALUE" ]; then
+    LDFLAGS="$LDFLAGS -X backend/api/metrics.SOURCE_TREE=$SOURCE_TREE_VALUE"
+    echo "Stamping source tree: $SOURCE_TREE_VALUE"
 fi
 
 # Add build-time defaults if environment variables are set

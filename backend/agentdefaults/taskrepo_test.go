@@ -12,12 +12,12 @@ func TestRepoSlugNormalisation(t *testing.T) {
 		in   string
 		want string
 	}{
-		{"plain slug", "msgmate-io/open-chat-go", "msgmate-io/open-chat-go"},
-		{"https", "https://github.com/msgmate-io/open-chat-go", "msgmate-io/open-chat-go"},
-		{"https dot git", "https://github.com/msgmate-io/open-chat-go.git", "msgmate-io/open-chat-go"},
-		{"trailing slash", "https://github.com/msgmate-io/open-chat-go/", "msgmate-io/open-chat-go"},
-		{"scp style", "git@github.com:msgmate-io/open-chat-go.git", "msgmate-io/open-chat-go"},
-		{"case folded", "MsgMate-IO/Open-Chat-Go", "msgmate-io/open-chat-go"},
+		{"plain slug", "msgmate-io/open-chat-go", "open-chat/open-chat-go"},
+		{"https", "https://git.msgmate.io/open-chat/open-chat-go", "open-chat/open-chat-go"},
+		{"https dot git", "https://git.msgmate.io/open-chat/open-chat-go.git", "open-chat/open-chat-go"},
+		{"trailing slash", "https://git.msgmate.io/open-chat/open-chat-go/", "open-chat/open-chat-go"},
+		{"scp style", "git@github.com:msgmate-io/open-chat-go.git", "open-chat/open-chat-go"},
+		{"case folded", "MsgMate-IO/Open-Chat-Go", "open-chat/open-chat-go"},
 		{"empty", "   ", ""},
 		{"no owner", "open-chat-go", ""},
 		{"too deep", "a/b/c", ""},
@@ -33,8 +33,8 @@ func TestRepoSlugNormalisation(t *testing.T) {
 
 func TestTaskRepoFromTags(t *testing.T) {
 	tags := []string{"bot:msgmate-coder-development-lead", " repo:MsgMate-IO/open-chat-go "}
-	if got := TaskRepoFromTags(tags); got != "msgmate-io/open-chat-go" {
-		t.Fatalf("TaskRepoFromTags = %q, want msgmate-io/open-chat-go", got)
+	if got := TaskRepoFromTags(tags); got != "open-chat/open-chat-go" {
+		t.Fatalf("TaskRepoFromTags = %q, want open-chat/open-chat-go", got)
 	}
 	if got := TaskRepoFromTags([]string{"ci", "branch:dev"}); got != "" {
 		t.Fatalf("TaskRepoFromTags without repo tag = %q, want empty", got)
@@ -67,13 +67,13 @@ func TestTaskRepoFromTrackerTagsResolvesCodeRepo(t *testing.T) {
 		{
 			name:       "tracker tag under the github owner",
 			tags:       []string{"repo:msgmate-io/open-chat-go-ci"},
-			wantSlug:   "msgmate-io/open-chat-go",
+			wantSlug:   "open-chat/open-chat-go",
 			wantReason: trackerRepoReasons["open-chat-go-ci"],
 		},
 		{
 			name:       "dev tracker tag",
 			tags:       []string{"repo:msgmate-io/open-chat-go-dev"},
-			wantSlug:   "msgmate-io/open-chat-go",
+			wantSlug:   "open-chat/open-chat-go",
 			wantReason: trackerRepoReasons["open-chat-go-dev"],
 		},
 		{
@@ -85,7 +85,7 @@ func TestTaskRepoFromTrackerTagsResolvesCodeRepo(t *testing.T) {
 		{
 			name:       "explicit code repo tag wins over an earlier tracker tag",
 			tags:       []string{"repo:msgmate-io/open-chat-go-ci", "repo:msgmate-io/open-chat-go"},
-			wantSlug:   "msgmate-io/open-chat-go",
+			wantSlug:   "open-chat/open-chat-go",
 			wantReason: "explicit code repo tag",
 		},
 	}
@@ -114,6 +114,9 @@ func TestTaskRepoFromBareTrackerName(t *testing.T) {
 		if got != CodeRepoSlug {
 			t.Fatalf("ResolveTaskRepoFromTags(%q) = %q, want %q", tag, got, CodeRepoSlug)
 		}
+		if got != "open-chat/open-chat-go" {
+			t.Fatalf("ResolveTaskRepoFromTags(%q) = %q, want canonical owner open-chat/open-chat-go", tag, got)
+		}
 		if reason == "" {
 			t.Fatalf("ResolveTaskRepoFromTags(%q) returned no reason", tag)
 		}
@@ -128,7 +131,7 @@ func TestReconcileTaskRepoRewritesTrackerPin(t *testing.T) {
 	// ReconcileTaskRepo records the pin in URL form (see
 	// TestReconcileTaskRepoReplacesContradictingPin); the point here is that a
 	// tracker tag must not leave a tracker pin behind.
-	if got, want := pinnedWorkspaceRepo(out), "https://github.com/msgmate-io/open-chat-go"; got != want {
+	if got, want := pinnedWorkspaceRepo(out), "https://git.msgmate.io/open-chat/open-chat-go"; got != want {
 		t.Fatalf("reconciled pin = %q, want %q", got, want)
 	}
 	if got := pinnedWorkspaceRepo(config); got != "msgmate-io/open-chat-go-ci" {
@@ -160,7 +163,7 @@ func TestReconcileTaskRepoReplacesContradictingPin(t *testing.T) {
 	config := storedPinnedConfig("https://github.com/msgmate-io/msgmate-coder-mcp")
 	reconciled := ReconcileTaskRepo(config, []string{"repo:msgmate-io/open-chat-go"}, nil)
 
-	if got, want := pinnedRepoOf(t, reconciled), "https://github.com/msgmate-io/open-chat-go"; got != want {
+	if got, want := pinnedRepoOf(t, reconciled), "https://git.msgmate.io/open-chat/open-chat-go"; got != want {
 		t.Fatalf("reconciled pin = %q, want %q", got, want)
 	}
 	// the sibling keys of the selector survive
@@ -185,8 +188,8 @@ func TestReconcileTaskRepoNoOpCases(t *testing.T) {
 	})
 
 	t.Run("pin already the task repo", func(t *testing.T) {
-		config := storedPinnedConfig("https://github.com/msgmate-io/open-chat-go.git")
-		if got := pinnedRepoOf(t, ReconcileTaskRepo(config, taskTags, nil)); got != "https://github.com/msgmate-io/open-chat-go.git" {
+		config := storedPinnedConfig("https://git.msgmate.io/open-chat/open-chat-go.git")
+		if got := pinnedRepoOf(t, ReconcileTaskRepo(config, taskTags, nil)); got != "https://git.msgmate.io/open-chat/open-chat-go.git" {
 			t.Fatalf("matching pin was rewritten: %q", got)
 		}
 	})
@@ -233,7 +236,7 @@ func TestReconcileTaskRepoDropsStaleWorkspaceIdentity(t *testing.T) {
 
 		reconciled := ReconcileTaskRepo(config, taskTags, nil)
 
-		if got, want := pinnedRepoOf(t, reconciled), "https://github.com/msgmate-io/open-chat-go"; got != want {
+		if got, want := pinnedRepoOf(t, reconciled), "https://git.msgmate.io/open-chat/open-chat-go"; got != want {
 			t.Fatalf("reconciled pin = %q, want %q", got, want)
 		}
 		if got := selectorOf(reconciled)["workspace_uuid"]; got != nil {
@@ -257,7 +260,7 @@ func TestReconcileTaskRepoDropsStaleWorkspaceIdentity(t *testing.T) {
 
 		reconciled := ReconcileTaskRepo(config, taskTags, nil)
 
-		if got, want := pinnedRepoOf(t, reconciled), "https://github.com/msgmate-io/open-chat-go"; got != want {
+		if got, want := pinnedRepoOf(t, reconciled), "https://git.msgmate.io/open-chat/open-chat-go"; got != want {
 			t.Fatalf("reconciled pin = %q, want %q", got, want)
 		}
 		selector := selectorOf(reconciled)
@@ -310,7 +313,7 @@ func TestReconcileTaskRepoDropsStaleWorkspaceIdentity(t *testing.T) {
 
 		// A pin that already names the task repo: without the missing-root
 		// marker reconciliation leaves it alone.
-		liveConfig := storedPinnedConfig("https://github.com/msgmate-io/open-chat-go")
+		liveConfig := storedPinnedConfig("https://git.msgmate.io/open-chat/open-chat-go")
 		selectorOf(liveConfig)["workspace_uuid"] = pinnedUUID
 		if got := ReconcileTaskRepo(liveConfig, taskTags, nil); len(selectorOf(got)) == 0 ||
 			selectorOf(got)["workspace_uuid"] != pinnedUUID {
@@ -329,7 +332,7 @@ func TestReconcileTaskRepoDropsStaleWorkspaceIdentity(t *testing.T) {
 
 		reconciled := ReconcileTaskRepo(config, taskTags, nil)
 
-		if got, want := pinnedRepoOf(t, reconciled), "https://github.com/msgmate-io/open-chat-go"; got != want {
+		if got, want := pinnedRepoOf(t, reconciled), "https://git.msgmate.io/open-chat/open-chat-go"; got != want {
 			t.Fatalf("reconciled pin = %q, want %q", got, want)
 		}
 		selector := selectorOf(reconciled)
@@ -349,7 +352,7 @@ func TestReconcileTaskRepoDropsStaleWorkspaceIdentity(t *testing.T) {
 	// A healthy pin without the marker keeps its explicit identity (the ci#1048
 	// behaviour must not regress into dropping every provisioned workspace).
 	t.Run("unmarked provisioned pin keeps its identity when it names the task repo", func(t *testing.T) {
-		config := storedPinnedConfig("https://github.com/msgmate-io/open-chat-go")
+		config := storedPinnedConfig("https://git.msgmate.io/open-chat/open-chat-go")
 		selectorOf(config)["workspace_uuid"] = "afad9eba-8bab-429d-895a-4da76b1fdc49"
 
 		reconciled := ReconcileTaskRepo(config, taskTags, nil)
@@ -381,9 +384,9 @@ func TestReconcileTaskRepoKeepsConfiguredHost(t *testing.T) {
 		stored string
 		want   string
 	}{
-		{"https", "https://github.com/msgmate-io/msgmate-coder-mcp", "https://github.com/msgmate-io/open-chat-go"},
+		{"https", "https://github.com/msgmate-io/msgmate-coder-mcp", "https://git.msgmate.io/open-chat/open-chat-go"},
 		{"scp like", "git@github.com:msgmate-io/msgmate-coder-mcp.git", "git@github.com:msgmate-io/open-chat-go"},
-		{"bare slug", "msgmate-io/msgmate-coder-mcp", "https://github.com/msgmate-io/open-chat-go"},
+		{"bare slug", "msgmate-io/msgmate-coder-mcp", "https://git.msgmate.io/open-chat/open-chat-go"},
 		{"non github host", "https://gitlab.com/other/repo.git", "https://gitlab.com/msgmate-io/open-chat-go"},
 	}
 	for _, tc := range cases {

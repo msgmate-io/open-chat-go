@@ -50,7 +50,7 @@ absent from the baseline are still being migrated and are not pinned.
 
 Note: the experimental ``msgmate_coder_integration_wt*`` / ``*_ask_wt`` /
 ``*_task_hardening`` / ``*_trust`` directories all declare the *same* module path
-(``github.com/msgmate-io/msgmate-coder-integration``) and must not be added to
+(``git.msgmate.io/msgmate-io/open-chat-go-msgmate-coder``) and must not be added to
 the workspace alongside the canonical checkout, or ``go`` refuses with
 "module ... appears multiple times in workspace". The script skips them.
 """

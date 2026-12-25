@@ -94,7 +94,7 @@ EOF
 
   meta = {
     description = "Open-Chat Go desktop client (core)";
-    homepage = "https://github.com/msgmate-io/open-chat-go";
+    homepage = "https://git.msgmate.io/open-chat/open-chat-go";
     changelog = "https://git.msgmate.io/open-chat/open-chat-go/releases/tag/${releaseTag}";
     mainProgram = "open-chat-desktop";
     platforms = [ "x86_64-linux" ];

@@ -55,6 +55,41 @@ describe("mergeConfirmableAction", () => {
     expect(action?.status).toBe("pending");
   });
 
+  it("carries the admin password policy through the action-task summary merge", () => {
+    const meta = extractConfirmableActionsFromMeta({
+      confirmable_actions: [
+        {
+          action_id: "tc-admin",
+          target_tool_name: "config_update",
+          status: "pending",
+          input: { path: "server.yaml" },
+          requires_admin_password: true,
+          admin_password_prompt: "Confirm with your admin password",
+        },
+      ],
+    });
+
+    const action = mergeConfirmableAction(
+      { action_id: "tc-admin", target_tool_name: "config_update", kind: "confirmable_action" },
+      meta,
+    );
+
+    expect(action?.requires_admin_password).toBe(true);
+    expect(action?.admin_password_prompt).toBe("Confirm with your admin password");
+
+    const summaryOnly = mergeConfirmableAction(
+      {
+        action_id: "tc-admin-2",
+        target_tool_name: "config_update",
+        requires_admin_password: true,
+        admin_password_prompt: "Summary prompt",
+      },
+      extractConfirmableActionsFromMeta({ confirmable_actions: [] }),
+    );
+    expect(summaryOnly?.requires_admin_password).toBe(true);
+    expect(summaryOnly?.admin_password_prompt).toBe("Summary prompt");
+  });
+
   it("returns null when the summary lacks an action id or target tool", () => {
     expect(mergeConfirmableAction({ kind: "confirmable_action" })).toBeNull();
     expect(mergeConfirmableAction({ action_id: "tc-3", kind: "confirmable_action" })).toBeNull();
