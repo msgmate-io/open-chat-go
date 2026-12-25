@@ -10,7 +10,7 @@
     "community_sandboxes": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-community-sandboxes",
       "ref": "main",
-      "commit": "cd2aff4f52cbe7fd5f37a6c92cf84fc7b4496cb7",
+      "commit": "1863bf6b395e78ba67ba0e7aed16d25628859d28",
       "source": "git"
     },
     "community_ssh": {
