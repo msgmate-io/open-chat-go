@@ -7,6 +7,7 @@ import type { ConfirmableAction } from "./ConfirmableActionWidget";
  * the preview widget also needs, mirrored so older/reduced payloads still work.
  */
 export type ActionTaskActionSummary = {
+  kind?: string;
   action_id?: string;
   target_tool_name?: string;
   title?: string;
@@ -15,6 +16,8 @@ export type ActionTaskActionSummary = {
   input?: Record<string, unknown>;
   confirm_label?: string;
   continue_after_execute?: boolean;
+  requires_admin_password?: boolean;
+  admin_password_prompt?: string;
   status?: ConfirmableAction["status"];
 };
 
@@ -62,6 +65,8 @@ export function mergeConfirmableAction(
     input: match?.input ?? task.input,
     confirm_label: match?.confirm_label ?? task.confirm_label,
     continue_after_execute: match?.continue_after_execute ?? task.continue_after_execute,
+    requires_admin_password: match?.requires_admin_password ?? task.requires_admin_password,
+    admin_password_prompt: match?.admin_password_prompt ?? task.admin_password_prompt,
     status: match?.status ?? task.status ?? "pending",
   };
 }

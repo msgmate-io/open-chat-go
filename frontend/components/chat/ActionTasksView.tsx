@@ -38,6 +38,8 @@ type ActionTaskAction = {
   input?: Record<string, unknown>;
   confirm_label?: string;
   continue_after_execute?: boolean;
+  requires_admin_password?: boolean;
+  admin_password_prompt?: string;
   // ci#735: a rejected interaction confirmation stays in the stack so it can be
   // voided and re-dispatched; rejected/rerunnable mark it, rerun_of/rerun_count
   // carry the re-run bookkeeping.

@@ -146,6 +146,128 @@ func TestResolveToolConfirmationHonoursSeparateMessagePolicy(t *testing.T) {
 	}
 }
 
+// Admin-password step-up is a hard confirmation gate: a resolver/handler that
+// would normally auto-approve (or return an autonomous answer) cannot bypass it.
+func TestResolveToolConfirmationAdminPasswordPolicyCannotBeAutoApproved(t *testing.T) {
+	tool := confirmationStubTool{
+		confirmation: false,
+		resolved:     "autonomous answer",
+		policy: &tooldefs.ConfirmationPolicy{
+			RequireAdminPassword: true,
+			AdminPasswordPrompt:  "Confirm with your admin password",
+		},
+	}
+	c, resolved := ResolveToolConfirmation(tool, nil)
+	if c.Outcome != tooldefs.ConfirmationRequired || !c.BlocksExecution() {
+		t.Fatalf("admin-password policy must force confirmation: %+v", c)
+	}
+	if resolved != "" {
+		t.Fatalf("resolved result %q must not bypass admin-password confirmation", resolved)
+	}
+	if !c.RequireAdminPassword {
+		t.Fatalf("contract lost RequireAdminPassword: %+v", c)
+	}
+	if c.AdminPasswordPrompt != "Confirm with your admin password" {
+		t.Fatalf("contract admin password prompt = %q", c.AdminPasswordPrompt)
+	}
+	if c.Reason == "" {
+		t.Fatalf("admin-password confirmation must carry a reason: %+v", c)
+	}
+}
+
+// The tool's definition policy reaches the serialized pause payload and the
+// confirmable action payload that is persisted on the message metadata.
+func TestConfirmationPayloadCarriesAdminPasswordPolicy(t *testing.T) {
+	contract := tooldefs.NewConfirmationContract(true, false, "changes server config", false)
+	contract.RequireAdminPassword = true
+	contract.AdminPasswordPrompt = "Confirm with your admin password"
+	raw := buildConfirmationSuggestionWithContract("config_update", map[string]interface{}{"path": "server.yaml"}, contract, "pending")
+
+	var payload map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatalf("payload is not valid json: %v", err)
+	}
+	if payload["requires_admin_password"] != true {
+		t.Fatalf("payload missing requires_admin_password: %v", payload)
+	}
+	if payload["admin_password_prompt"] != "Confirm with your admin password" {
+		t.Fatalf("payload missing admin_password_prompt: %v", payload)
+	}
+	if got := confirmationContractFromPayload(raw); !got.RequireAdminPassword || got.AdminPasswordPrompt != "Confirm with your admin password" {
+		t.Fatalf("confirmationContractFromPayload lost admin policy: %+v", got)
+	}
+
+	action := buildConfirmableActionFromToolCall(map[string]interface{}{
+		"id":           "call-1",
+		"name":         "config_update",
+		"confirmation": payload,
+	})
+	if action == nil {
+		t.Fatal("no confirmable action was assembled")
+	}
+	if action["requires_admin_password"] != true {
+		t.Fatalf("action missing requires_admin_password: %v", action)
+	}
+	if action["admin_password_prompt"] != "Confirm with your admin password" {
+		t.Fatalf("action missing admin_password_prompt: %v", action)
+	}
+	if _, exists := action["admin_password"]; exists {
+		t.Fatalf("action payload must never contain a password field: %v", action)
+	}
+}
+
+// GenericTool.ResolveConfirmation itself must refuse resolver/trust bypass for an
+// admin-password tool, before ResolveToolConfirmation is even involved.
+func TestGenericToolAdminPasswordPolicyRejectsResolverAutoApproval(t *testing.T) {
+	def := tooldefs.ToolDefinition{
+		Name:                 "config_update",
+		RequiresConfirmation: true,
+		InputType:            map[string]interface{}{},
+		ConfirmationPolicy: &tooldefs.ConfirmationPolicy{
+			RequireAdminPassword: true,
+			AdminPasswordPrompt:  "Admin password required",
+		},
+		ResolveConfirmation: func(input interface{}, init map[string]interface{}) (bool, string) {
+			return false, "auto-approved"
+		},
+		RunFunction: func(input interface{}, init map[string]interface{}) (string, error) {
+			return "ran", nil
+		},
+	}
+	tool := NewToolFromDefinition(def)
+	requires, resolved := tool.ResolveConfirmation(nil)
+	if !requires {
+		t.Fatal("admin-password tool must require confirmation even when resolver returns false")
+	}
+	if resolved != "" {
+		t.Fatalf("admin-password tool must not auto-resolve output, got %q", resolved)
+	}
+}
+
+// A payload written before the contract existed (no contract, no admin fields)
+// still behaves exactly as it used to.
+func TestConfirmationPayloadLegacyHasNoAdminPasswordRequirement(t *testing.T) {
+	legacy := `{"type":"confirm-action","requires_confirmation":true,"tool_name":"coder_write","target_tool_name":"coder_write","tool_input":{"path":"a.go"},"status":"pending_confirmation","continue_after_execute":true}`
+	var payload map[string]interface{}
+	if err := json.Unmarshal([]byte(legacy), &payload); err != nil {
+		t.Fatal(err)
+	}
+	action := buildConfirmableActionFromToolCall(map[string]interface{}{
+		"id":           "call-legacy",
+		"name":         "coder_write",
+		"confirmation": payload,
+	})
+	if action == nil {
+		t.Fatal("legacy payload did not produce an action")
+	}
+	if _, exists := action["requires_admin_password"]; exists {
+		t.Fatalf("legacy action invented an admin password requirement: %v", action)
+	}
+	if _, exists := action["admin_password_prompt"]; exists {
+		t.Fatalf("legacy action invented an admin password prompt: %v", action)
+	}
+}
+
 // ci#1688: the pause payload carries the contract and the model-facing pause
 // result, and still carries every legacy confirm-action key the confirm/reject
 // API and the chat UI read.

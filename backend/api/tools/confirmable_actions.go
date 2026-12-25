@@ -11,6 +11,7 @@ import (
 	"backend/workqueue"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -23,6 +24,63 @@ import (
 type ConfirmableActionExecuteRequest struct {
 	Input                map[string]interface{} `json:"input,omitempty"`
 	ContinueAfterExecute *bool                  `json:"continue_after_execute,omitempty"`
+	// AdminPassword is the current admin user's account password for a
+	// confirmable action whose confirmation policy requires admin-password
+	// step-up (action payload has requires_admin_password=true). It is verified
+	// server-side and is never passed to the tool, model, message metadata,
+	// database rows, logs, error bodies or tool result.
+	AdminPassword string `json:"admin_password,omitempty"`
+}
+
+// Admin-password step-up failure codes returned in ConfirmableActionExecuteResponse.Status.
+const (
+	confirmableAdminPasswordStatusRequired    = "admin_password_required"
+	confirmableAdminPasswordStatusIncorrect   = "admin_password_incorrect"
+	confirmableAdminPasswordStatusForbidden   = "admin_password_forbidden"
+	confirmableAdminPasswordStatusUnavailable = "admin_password_unavailable"
+	confirmableAdminPasswordStatusCheckFailed = "admin_password_check_failed"
+)
+
+// verifyConfirmableActionAdminPassword checks the step-up password against the
+// current user's stored password hash. It returns (0, "", "") on success and a
+// non-zero HTTP status with a safe message and status code on failure. The
+// supplied password is never logged, stored, echoed or included in any error.
+func verifyConfirmableActionAdminPassword(DB *gorm.DB, user *database.User, password string) (int, string, string) {
+	if user == nil || !user.IsAdmin {
+		return http.StatusForbidden, confirmableAdminPasswordStatusForbidden, "Admin privileges required for this action"
+	}
+	if len(password) == 0 {
+		return http.StatusBadRequest, confirmableAdminPasswordStatusRequired, "Admin password is required to execute this action"
+	}
+	var current database.User
+	if err := DB.Select("id, is_admin, password_hash").First(&current, user.ID).Error; err != nil {
+		return http.StatusInternalServerError, confirmableAdminPasswordStatusCheckFailed, "Unable to verify admin password"
+	}
+	if !current.IsAdmin {
+		return http.StatusForbidden, confirmableAdminPasswordStatusForbidden, "Admin privileges required for this action"
+	}
+	if err := database.VerifyUserPassword(&current, password); err != nil {
+		if errors.Is(err, database.ErrAccountHasNoPassword) {
+			return http.StatusForbidden, confirmableAdminPasswordStatusUnavailable, "Current admin account has no password configured"
+		}
+		return http.StatusUnauthorized, confirmableAdminPasswordStatusIncorrect, "Admin password is incorrect"
+	}
+	return 0, "", ""
+}
+
+// writeConfirmableActionError writes a JSON error response consistent with the
+// execute response shape so clients can render a retryable inline error. It
+// carries no secret material.
+func writeConfirmableActionError(w http.ResponseWriter, status int, actionID, targetTool, statusCode, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(ConfirmableActionExecuteResponse{
+		Success:    false,
+		Status:     statusCode,
+		ActionID:   actionID,
+		TargetTool: targetTool,
+		Error:      message,
+	})
 }
 
 // continuation_outcome* label how a card-originated confirmable action continues
@@ -502,6 +560,30 @@ func markSourceMessageToolCallRejected(tx *gorm.DB, sourceMessage database.Messa
 	return tx.Model(&database.Message{}).Where("id = ?", sourceMessage.ID).Update("tool_calls", string(encodedToolCalls)).Error
 }
 
+// ExecuteConfirmableAction executes an approved confirmable action after the
+// user confirms it. When the action's stored confirmation policy carries
+// requires_admin_password=true, the caller must be an authenticated admin and
+// supply that admin account's current password in the request body; the
+// password is verified server-side and is never forwarded to the tool, model,
+// metadata, logs or error response.
+//
+//	@Summary      Execute confirmable action
+//	@Description  Execute an approved confirmable action. Admin-password actions require `admin_password` for the current admin user: missing -> 400, incorrect -> 401, non-admin or account without password -> 403. Failed step-up checks keep the action pending and retryable.
+//	@Tags         tools
+//	@Accept       json
+//	@Produce      json
+//	@Security     SessionAuth
+//	@Param        chat_uuid path string true "Chat UUID"
+//	@Param        message_uuid path string true "Source message UUID"
+//	@Param        action_id path string true "Confirmable action ID"
+//	@Param        request body ConfirmableActionExecuteRequest true "Execution payload (admin_password is required when the action requires admin-password step-up)"
+//	@Success      200 {object} ConfirmableActionExecuteResponse
+//	@Failure      400 {object} ConfirmableActionExecuteResponse "Invalid request or missing admin_password"
+//	@Failure      401 {object} ConfirmableActionExecuteResponse "Incorrect admin_password"
+//	@Failure      403 {object} ConfirmableActionExecuteResponse "Admin privileges required or admin account has no password"
+//	@Failure      404 {string} string "Not found"
+//	@Failure      409 {string} string "Action already handled"
+//	@Router       /api/v1/chats/{chat_uuid}/messages/{message_uuid}/confirm-actions/{action_id}/execute [post]
 func (h *ToolsHandler) ExecuteConfirmableAction(w http.ResponseWriter, r *http.Request) {
 	DB, user, err := util.GetDBAndUser(r)
 	if err != nil {
@@ -582,6 +664,21 @@ func (h *ToolsHandler) ExecuteConfirmableAction(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// Admin-password step-up gate. Check the stored action flag first so a
+	// non-admin or wrong password is rejected before any tool lookup, bot
+	// session creation or action mutation; the target tool's own policy is also
+	// consulted below so a suggestion/older payload cannot bypass it.
+	requiresAdminPassword, _ := selectedAction["requires_admin_password"].(bool)
+	adminPasswordVerified := false
+	if requiresAdminPassword {
+		statusCode, statusLabel, message := verifyConfirmableActionAdminPassword(DB, user, req.AdminPassword)
+		if statusCode != 0 {
+			writeConfirmableActionError(w, statusCode, actionID, targetToolName, statusLabel, message)
+			return
+		}
+		adminPasswordVerified = true
+	}
+
 	inputParams := map[string]interface{}{}
 	if suggested, ok := selectedAction["input"].(map[string]interface{}); ok {
 		inputParams = suggested
@@ -596,6 +693,52 @@ func (h *ToolsHandler) ExecuteConfirmableAction(w http.ResponseWriter, r *http.R
 	}
 	if req.ContinueAfterExecute != nil {
 		continueAfterExecute = *req.ContinueAfterExecute
+	}
+
+	rawToolInitData := getToolInitForChat(DB, chat, targetToolName)
+	dynamicTools := map[string]interface{}{}
+	mcpTools := map[string]interface{}{}
+	if chat.SharedConfig != nil && len(chat.SharedConfig.ConfigData) > 0 {
+		configData := map[string]interface{}{}
+		if err := json.Unmarshal(chat.SharedConfig.ConfigData, &configData); err == nil {
+			if raw, ok := configData["dynamic_tools"].(map[string]interface{}); ok {
+				dynamicTools = raw
+			}
+			if raw, ok := configData["mcp_tools"].(map[string]interface{}); ok {
+				mcpTools = raw
+			}
+		}
+	}
+	toolInstance, dynamicErr := msgmate.GetNewToolInstanceByNameOrSnapshot(targetToolName, rawToolInitData, dynamicTools, mcpTools)
+	if dynamicErr != nil {
+		http.Error(w, fmt.Sprintf("Invalid dynamic tool: %v", dynamicErr), http.StatusBadRequest)
+		return
+	}
+	if toolInstance == nil {
+		http.Error(w, fmt.Sprintf("Tool '%s' not found", targetToolName), http.StatusNotFound)
+		return
+	}
+
+	// The tool's own ConfirmationPolicy is authoritative: even if the stored
+	// action payload omitted requires_admin_password (for example a
+	// create_confirmable_action_suggestion payload), an admin-password tool
+	// must still verify the current admin's password before it can run.
+	if toolRequiresAdmin, prompt := toolAdminPasswordStepUp(toolInstance); toolRequiresAdmin {
+		if !requiresAdminPassword {
+			requiresAdminPassword = true
+			selectedAction["requires_admin_password"] = true
+			if strings.TrimSpace(prompt) != "" {
+				selectedAction["admin_password_prompt"] = prompt
+			}
+		}
+		if !adminPasswordVerified {
+			statusCode, statusLabel, message := verifyConfirmableActionAdminPassword(DB, user, req.AdminPassword)
+			if statusCode != 0 {
+				writeConfirmableActionError(w, statusCode, actionID, targetToolName, statusLabel, message)
+				return
+			}
+			adminPasswordVerified = true
+		}
 	}
 
 	botUserID, _ := findBotAndReceiver(chat, *user)
@@ -624,30 +767,9 @@ func (h *ToolsHandler) ExecuteConfirmableAction(w http.ResponseWriter, r *http.R
 		"api_host":      toolRuntimeSelfHost(r),
 		"session_id":    botSessionToken,
 	}
-
-	rawToolInitData := getToolInitForChat(DB, chat, targetToolName)
 	toolInitData := mergeToolInitWithTrustedRuntime(rawToolInitData, runtime)
-	dynamicTools := map[string]interface{}{}
-	mcpTools := map[string]interface{}{}
-	if chat.SharedConfig != nil && len(chat.SharedConfig.ConfigData) > 0 {
-		configData := map[string]interface{}{}
-		if err := json.Unmarshal(chat.SharedConfig.ConfigData, &configData); err == nil {
-			if raw, ok := configData["dynamic_tools"].(map[string]interface{}); ok {
-				dynamicTools = raw
-			}
-			if raw, ok := configData["mcp_tools"].(map[string]interface{}); ok {
-				mcpTools = raw
-			}
-		}
-	}
-	toolInstance, dynamicErr := msgmate.GetNewToolInstanceByNameOrSnapshot(targetToolName, toolInitData, dynamicTools, mcpTools)
-	if dynamicErr != nil {
-		http.Error(w, fmt.Sprintf("Invalid dynamic tool: %v", dynamicErr), http.StatusBadRequest)
-		return
-	}
-	if toolInstance == nil {
-		http.Error(w, fmt.Sprintf("Tool '%s' not found", targetToolName), http.StatusNotFound)
-		return
+	if toolInstance.GetRequiresInit() {
+		toolInstance.SetInitData(toolInitData)
 	}
 
 	inputBytes, _ := json.Marshal(inputParams)
