@@ -23,7 +23,7 @@ import (
 
 	ufcli "github.com/urfave/cli/v3"
 
-	extiface "github.com/msgmate-io/go-integration-interface/integrationinterface"
+	extiface "git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 
 	goyaml "go.yaml.in/yaml/v3"
 	"golang.org/x/term"

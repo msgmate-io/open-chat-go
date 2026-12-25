@@ -6,7 +6,7 @@
 # the monorepo layout, e.g. for `clients/integrations/<name>`:
 #
 #     replace backend => ../../../backend                        # -> <repo>/backend
-#     replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface
+#     replace git.msgmate.io/open-chat/open-chat-go-integration-interface => ../../go_integration_interface
 #
 # The depth of the module directory is therefore part of its build contract: a
 # module placed at `<repo>/<name>` (one level below the root, which is what

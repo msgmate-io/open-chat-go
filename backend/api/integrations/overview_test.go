@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/msgmate-io/go-tool-interface/toolinterface"
+	"git.msgmate.io/open-chat/open-chat-go-tool-interface/toolinterface"
 )
 
 func TestBuildIntegrationToolOverviewCarriesAdminPasswordPolicy(t *testing.T) {

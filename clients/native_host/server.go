@@ -24,10 +24,10 @@ import (
 	"sync"
 	"time"
 
+	extiface "git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/hibiken/asynq"
 	"github.com/hibiken/asynqmon"
-	extiface "github.com/msgmate-io/go-integration-interface/integrationinterface"
 	"gorm.io/gorm"
 )
 

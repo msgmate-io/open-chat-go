@@ -6,21 +6,21 @@
 # and pinned by `integrations.lock.json`, so this repository cannot fix their
 # metadata - but it can keep one of them from bricking a deploy:
 #
-#     module github.com/msgmate-io/open-chat-go-company-workspace
+#     module git.msgmate.io/msgmate-io/open-chat-go-company-workspace
 #     go 1.26.0
-#     require github.com/msgmate-io/go-integration-interface v0.0.0
+#     require git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0
 #
 # That module has a `require` for a module that is not on the proxy, with **no**
 # sibling `replace` (every other integration pins it twice:
-# `replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface`
+# `replace git.msgmate.io/open-chat/open-chat-go-integration-interface => ../../go_integration_interface`
 # plus a matching `go.sum` entry). It therefore resolves only while
 # `backend/go.work` is in effect. The first standalone build - a `GOWORK=off`
 # integration compile, the deploy image walk, `go mod download` outside the
 # workspace - fails with
 #
 #     missing go.sum entry for module providing package
-#     github.com/msgmate-io/go-integration-interface/integrationinterface
-#      to add: go get github.com/msgmate-io/open-chat-go-company-workspace
+#     git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface
+#      to add: go get git.msgmate.io/msgmate-io/open-chat-go-company-workspace
 #
 # i.e. Go blames the consuming checkout (which has no such problem) instead of
 # the private repository that shipped a bare go.mod. That is the failure class

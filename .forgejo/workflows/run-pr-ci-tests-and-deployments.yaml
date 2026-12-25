@@ -1829,7 +1829,7 @@ jobs:
       # the upload entirely.
       # ci#1223: a green core-only run is not tree coverage. Measure which
       # packages this run could not load - they (transitively) import a private
-      # `github.com/msgmate-io/*` integration module - and say so, naming the
+      # `git.msgmate.io/*` integration module - and say so, naming the
       # authoritative verifier. The compile gap is by design; the silence was not.
       - name: Report core-only coverage narrowing (ci#1223)
         if: always() && steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''

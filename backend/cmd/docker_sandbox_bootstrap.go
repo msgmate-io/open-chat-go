@@ -5,7 +5,7 @@ package cmd
 import (
 	"fmt"
 
-	dockersandboxintegration "github.com/msgmate-io/msgmate-sandboxes"
+	dockersandboxintegration "git.msgmate.io/msgmate-io/open-chat-go-msgmate-sandboxes"
 	"gorm.io/gorm"
 )
 

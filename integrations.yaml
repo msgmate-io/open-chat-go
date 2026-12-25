@@ -83,8 +83,8 @@ profiles:
 
 integrations:
   community_coder:
-    module: github.com/msgmate-io/open-chat-go-community-coder-integration
-    import: github.com/msgmate-io/open-chat-go-community-coder-integration/integration
+    module: git.msgmate.io/open-chat/open-chat-go-community-coder-integration
+    import: git.msgmate.io/open-chat/open-chat-go-community-coder-integration/integration
     source: git
     repo: https://git.msgmate.io/open-chat/open-chat-go-community-coder-integration
     ref: main
@@ -100,8 +100,8 @@ integrations:
   # with them (see the `!community_sandboxes` / `!community_ssh` exclusions in the
   # private profiles and the exclusion test in backend/integrations).
   community_sandboxes:
-    module: github.com/msgmate-io/open-chat-go-community-sandboxes
-    import: github.com/msgmate-io/open-chat-go-community-sandboxes
+    module: git.msgmate.io/open-chat/open-chat-go-community-sandboxes
+    import: git.msgmate.io/open-chat/open-chat-go-community-sandboxes
     source: git
     repo: https://git.msgmate.io/open-chat/open-chat-go-community-sandboxes
     ref: main
@@ -121,8 +121,8 @@ integrations:
   # private deployment), so it is selected in every profile family. See
   # open-chat-go-ci#1826.
   harness_in_harness:
-    module: github.com/msgmate-io/harness-in-harness-integration
-    import: github.com/msgmate-io/harness-in-harness-integration
+    module: git.msgmate.io/open-chat/open-chat-go-harness-in-harness-integration
+    import: git.msgmate.io/open-chat/open-chat-go-harness-in-harness-integration
     source: git
     repo: https://git.msgmate.io/open-chat/open-chat-go-harness-in-harness-integration
     ref: main
@@ -140,8 +140,8 @@ integrations:
     # the community sandboxes/SSH pages, so there is no Vike page set to link.
 
   community_ssh:
-    module: github.com/msgmate-io/open-chat-go-community-ssh-integration
-    import: github.com/msgmate-io/open-chat-go-community-ssh-integration
+    module: git.msgmate.io/open-chat/open-chat-go-community-ssh-integration
+    import: git.msgmate.io/open-chat/open-chat-go-community-ssh-integration
     source: git
     repo: https://git.msgmate.io/open-chat/open-chat-go-community-ssh-integration
     ref: main
@@ -149,8 +149,8 @@ integrations:
     private: false
 
   mcp:
-    module: github.com/msgmate-io/mcp-integration
-    import: github.com/msgmate-io/mcp-integration
+    module: git.msgmate.io/open-chat/open-chat-go-mcp-integration
+    import: git.msgmate.io/open-chat/open-chat-go-mcp-integration
     source: git
     repo: https://git.msgmate.io/open-chat/open-chat-go-mcp-integration
     ref: main
@@ -162,8 +162,8 @@ integrations:
       name: mcp
 
   rest_api_tool:
-    module: github.com/msgmate-io/rest-api-tool-integration
-    import: github.com/msgmate-io/rest-api-tool-integration
+    module: git.msgmate.io/open-chat/open-chat-go-rest-api-tool-integration
+    import: git.msgmate.io/open-chat/open-chat-go-rest-api-tool-integration
     source: git
     repo: https://git.msgmate.io/open-chat/open-chat-go-rest-api-tool-integration
     ref: main
@@ -173,8 +173,8 @@ integrations:
       name: rest_api_tool
 
   go_client:
-    module: github.com/msgmate-io/go-client-integration
-    import: github.com/msgmate-io/go-client-integration
+    module: git.msgmate.io/open-chat/open-chat-go-golang-client
+    import: git.msgmate.io/open-chat/open-chat-go-golang-client
     source: git
     repo: https://git.msgmate.io/open-chat/open-chat-go-golang-client
     ref: main

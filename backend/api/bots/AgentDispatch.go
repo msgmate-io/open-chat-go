@@ -9,7 +9,7 @@ import (
 	"backend/workqueue"
 	"encoding/json"
 	"errors"
-	"github.com/msgmate-io/open-chat-go-community-coder-integration/coder"
+	"git.msgmate.io/open-chat/open-chat-go-community-coder-integration/coder"
 	"net/http"
 	"strconv"
 	"strings"

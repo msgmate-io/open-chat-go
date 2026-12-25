@@ -51,13 +51,13 @@ func TestDecodePostActionPullRequestReview(t *testing.T) {
 }
 
 func TestReviewTargetEndpointPrefersPullURLAndHonoursAPIBase(t *testing.T) {
-	pull := "https://github.com/msgmate-io/open-chat-go/pull/42/"
+	pull := "https://git.msgmate.io/open-chat/open-chat-go/pull/42/"
 	action := postActionPullRequestReview{Repo: "msgmate-io/open-chat-go", Pull: &pull}
 	if got := reviewTargetEndpoint(action, "http://127.0.0.1:9999"); got != "http://127.0.0.1:9999/repos/msgmate-io/open-chat-go/pulls/42/reviews" {
 		t.Fatalf("unexpected endpoint with api base %q", got)
 	}
 	// A URL that is not a pull request URL is ignored in favour of repo+number.
-	junk := "https://github.com/msgmate-io/open-chat-go/issues/7"
+	junk := "https://git.msgmate.io/open-chat/open-chat-go/issues/7"
 	action = postActionPullRequestReview{Repo: "o/n", Number: 3, Pull: &junk}
 	if got := reviewTargetEndpoint(action, ""); got != "https://api.github.com/repos/o/n/pulls/3/reviews" {
 		t.Fatalf("unexpected endpoint %q", got)

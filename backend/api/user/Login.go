@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	integrationinterface "github.com/msgmate-io/go-integration-interface/integrationinterface"
+	integrationinterface "git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
