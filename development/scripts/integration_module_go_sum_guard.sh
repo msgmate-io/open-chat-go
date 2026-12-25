@@ -3,8 +3,8 @@
 # open-chat-go workspace, instead of leaking Go's
 #
 #   missing go.sum entry for module providing package
-#   github.com/msgmate-io/go-integration-interface/integrationinterface
-#    to add: go get github.com/msgmate-io/open-chat-go-company-workspace
+#   git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface
+#    to add: go get git.msgmate.io/msgmate-io/open-chat-go-company-workspace
 #
 # at deploy time.
 #
@@ -12,10 +12,10 @@
 # can fix their module metadata - but the symptom can be made self-explanatory.
 # `open-chat-go-company-workspace` shipped a bare go.mod
 #
-#     module github.com/msgmate-io/open-chat-go-company-workspace
-#     require github.com/msgmate-io/go-integration-interface v0.0.0
+#     module git.msgmate.io/msgmate-io/open-chat-go-company-workspace
+#     require git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0
 #
-# with **no** `replace github.com/msgmate-io/go-integration-interface =>
+# with **no** `replace git.msgmate.io/open-chat/open-chat-go-integration-interface =>
 # ../../go_integration_interface` and no go.sum entry for it (every other
 # integration has both). It therefore resolves only while `backend/go.work` is in
 # effect; the first standalone build (integration module CI, a `GOWORK=off`
@@ -144,7 +144,7 @@ integration_module_go_sum_report() {
 fix in the private integration repository (this checkout is materialized, so no
 change in open-chat-go can fix it): add the sibling replace directives, e.g.
 
-  replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface
+  replace git.msgmate.io/open-chat/open-chat-go-integration-interface => ../../go_integration_interface
 
 and commit the regenerated go.sum (`go mod tidy` inside the open-chat-go
 workspace). Until then every standalone build of the module fails with

@@ -579,7 +579,7 @@ func buildRepoSourceURL(filePath string, line int) string {
 }
 
 func buildRepoSourceURLFromRoot(repoRoot, filePath string, line int) string {
-	const repoSourceBaseURL = "https://github.com/msgmate-io/open-chat-go/blob/main"
+	const repoSourceBaseURL = "https://git.msgmate.io/open-chat/open-chat-go/blob/main"
 	if line <= 0 {
 		line = 1
 	}

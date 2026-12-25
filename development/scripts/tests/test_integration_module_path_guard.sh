@@ -27,15 +27,15 @@ go 1.26.0
 
 require (
 	backend v0.0.0
-	github.com/msgmate-io/go-integration-interface v0.0.0
+	git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0
 )
 
 replace backend => ../../../backend
 
-replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface
+replace git.msgmate.io/open-chat/open-chat-go-integration-interface => ../../go_integration_interface
 
 replace (
-	github.com/msgmate-io/go-client-integration => ../go_client_integration
+	git.msgmate.io/open-chat/open-chat-go-golang-client => ../go_client_integration
 	github.com/msgmate-io/pinned v1.2.3 => github.com/msgmate-io/pinned v1.2.4
 )
 

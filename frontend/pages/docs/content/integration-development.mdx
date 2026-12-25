@@ -58,8 +58,8 @@ An integration registers itself once, from an `init()` function:
 package my_integration
 
 import (
-    "github.com/msgmate-io/go-integration-interface/integrationinterface"
-    "github.com/msgmate-io/go-tool-interface/toolinterface"
+    "git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
+    "git.msgmate.io/open-chat/open-chat-go-tool-interface/toolinterface"
 )
 
 func init() {
@@ -332,6 +332,16 @@ The `/login` form keeps the Google login control collapsed behind the
 with the `OCI_GOOGLE_LOGIN_VISIBLE_BY_DEFAULT` setting (msgmate.io enables it);
 without the key the compact password-first form is rendered, so existing
 deployments are unaffected.
+
+#### Device-code login is enabled and expanded by default
+
+The `/login` form also renders a collapsible "or login with device code" tile
+that navigates to the public `/device_login` page. It only renders when the
+account management integration reports `device_login_enabled` (default true;
+disable with `OCI_DEVICE_LOGIN_ENABLED=false`) and expands by default unless
+`OCI_DEVICE_LOGIN_VISIBLE_BY_DEFAULT=false` is configured. The same frontend is
+bundled by the native mobile/desktop clients, so this default applies there
+too without any client-specific override.
 
 ### Integration documentation pages
 

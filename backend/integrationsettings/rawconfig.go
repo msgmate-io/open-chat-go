@@ -5,9 +5,10 @@ import (
 	"os"
 	"strings"
 
+	"backend/integrationnames"
 	"backend/runtimecfg"
 
-	"github.com/msgmate-io/go-integration-interface/integrationinterface"
+	"git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 )
 
 // RedactedValue is the sentinel written in place of sensitive values in the raw
@@ -209,7 +210,8 @@ func RedactConfig(root map[string]interface{}, values map[string]runtimecfg.Valu
 			if !ok {
 				continue
 			}
-			sensitive := integrationSensitive[strings.ToLower(strings.TrimSpace(name))]
+			canonicalName, _ := integrationnames.Resolve(name)
+			sensitive := integrationSensitive[canonicalName]
 			if len(sensitive) == 0 {
 				continue
 			}
@@ -255,7 +257,8 @@ func RestoreRedactedConfig(original, incoming map[string]interface{}, values map
 			if !ok {
 				continue
 			}
-			sensitive := integrationSensitive[strings.ToLower(strings.TrimSpace(name))]
+			canonicalName, _ := integrationnames.Resolve(name)
+			sensitive := integrationSensitive[canonicalName]
 			if len(sensitive) == 0 {
 				continue
 			}
@@ -318,7 +321,8 @@ func ValidateConfigDocument(root map[string]interface{}, defs []integrationinter
 		return errs
 	}
 	for name, sectionRaw := range integrationsRaw {
-		def, known := byName[strings.ToLower(strings.TrimSpace(name))]
+		canonicalName, _ := integrationnames.Resolve(name)
+		def, known := byName[canonicalName]
 		if !known {
 			errs = append(errs, fmt.Sprintf("integrations.%s: unknown integration", name))
 			continue

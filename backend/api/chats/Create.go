@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	extiface "github.com/msgmate-io/go-integration-interface/integrationinterface"
-	toolinterface "github.com/msgmate-io/go-tool-interface/toolinterface"
-	restapitoolintegration "github.com/msgmate-io/rest-api-tool-integration"
+	extiface "git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
+	restapitoolintegration "git.msgmate.io/open-chat/open-chat-go-rest-api-tool-integration"
+	toolinterface "git.msgmate.io/open-chat/open-chat-go-tool-interface/toolinterface"
 	"gorm.io/gorm"
 
 	"backend/agentdefaults"

@@ -9,7 +9,7 @@ import (
 
 	"backend/api/chats"
 	"backend/database"
-	"github.com/msgmate-io/open-chat-go-community-coder-integration/coder"
+	"git.msgmate.io/open-chat/open-chat-go-community-coder-integration/coder"
 
 	"gorm.io/gorm"
 

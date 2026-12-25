@@ -1,9 +1,11 @@
 name: Build Sandbox Images
 
 # Builds and publishes the per-variant development sandbox images used by the
-# docker_sandbox integration (OCI_DOCKER_SANDBOX_<TEMPLATE>_IMAGE) and by the
-# native msgmate coder auto_sandbox. Each variant maps to a directory under
-# clients/integrations/docker_sandbox_integration/sandboxes/<variant>/ and is
+# MsgMate Sandboxes integration (OCI_MSGMATE_SANDBOXES_<TEMPLATE>_IMAGE; legacy
+# OCI_DOCKER_SANDBOX_* remains a deprecated fallback) and by the native msgmate
+# coder auto_sandbox. Each variant maps to a directory under
+# clients/integrations/msgmate_sandboxes_integration/sandboxes/<variant>/
+# (legacy checkout path: clients/integrations/docker_sandbox_integration) and is
 # published individually as git.msgmate.io/<repo>:sandbox-<variant>-<hash> with a
 # movable git.msgmate.io/<repo>:sandbox-<variant>-latest tag. The full palette of
 # variants is authoritative in backend/nativecoder/sandboxpalette.go (ci#807).
@@ -14,7 +16,7 @@ name: Build Sandbox Images
 # movable community-coding-sandbox-latest tag; deployments consume it through
 # OCI_COMMUNITY_SANDBOXES_IMAGE.
 #
-# The Odoo template image that `integrations.docker_sandbox.odoo_sandbox_image`
+# The Odoo template image that `integrations.msgmate_sandboxes.odoo_sandbox_image`
 # points at (git.msgmate.io/<repo>:sandbox-odoo-latest) and the OpenCode-free `minimal`
 # template image the native msgmate coder auto_sandbox uses
 # (git.msgmate.io/<repo>:sandbox-minimal-latest, ci#465) are produced here as well.
@@ -90,7 +92,11 @@ jobs:
                 *" ${VARIANT} "*) ;;
                 *) echo "::error::unknown sandbox variant ${VARIANT} (expected one of: ${ALL} ${COMMUNITY})"; exit 1 ;;
               esac
-              SANDBOX_DIR="clients/integrations/docker_sandbox_integration/sandboxes/${VARIANT}"
+              SANDBOX_DIR="clients/integrations/msgmate_sandboxes_integration/sandboxes/${VARIANT}"
+              if [ ! -d "${SANDBOX_DIR}" ]; then
+                # Transitional fallback while the private manifest path is renamed.
+                SANDBOX_DIR="clients/integrations/docker_sandbox_integration/sandboxes/${VARIANT}"
+              fi
               IMAGE_NAME="sandbox-${VARIANT}"
             fi
             ENTRY="$(printf '{"variant":"%s","dir":"%s","name":"%s"}' "${VARIANT}" "${SANDBOX_DIR}" "${IMAGE_NAME}")"

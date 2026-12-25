@@ -24,7 +24,7 @@ func TestApplyInteractionConfigOverridesCi1192MergesSelectorDeeply(t *testing.T)
 	// A git trigger forwarding the dispatched repository.
 	trigger := map[string]interface{}{
 		"coder_select_workspace": map[string]interface{}{
-			"git_repo": "https://github.com/msgmate-io/open-chat-go.git",
+			"git_repo": "https://git.msgmate.io/open-chat/open-chat-go.git",
 		},
 	}
 
@@ -37,7 +37,7 @@ func TestApplyInteractionConfigOverridesCi1192MergesSelectorDeeply(t *testing.T)
 	if !ok {
 		t.Fatalf("coder_select_workspace missing after merge: %#v", toolInit)
 	}
-	if selector["git_repo"] != "https://github.com/msgmate-io/open-chat-go.git" {
+	if selector["git_repo"] != "https://git.msgmate.io/open-chat/open-chat-go.git" {
 		t.Fatalf("git_repo = %#v, want the dispatched repository", selector["git_repo"])
 	}
 	// The bot keeps its own mode and interaction.
@@ -140,7 +140,7 @@ func TestApplyInteractionConfigOverridesCi1192NoRepoLeavesSelectorUnchanged(t *t
 
 	// With a git_repo the stale pre-selected identity is dropped (ci#1048).
 	got = applyInteractionConfigOverrides(newEffective(), nil, map[string]interface{}{
-		"coder_select_workspace": map[string]interface{}{"git_repo": "https://github.com/msgmate-io/open-chat-go.git"},
+		"coder_select_workspace": map[string]interface{}{"git_repo": "https://git.msgmate.io/open-chat/open-chat-go.git"},
 	})
 	merged = got["tool_init"].(map[string]interface{})["coder_select_workspace"].(map[string]interface{})
 	if _, exists := merged["workspace"]; exists {

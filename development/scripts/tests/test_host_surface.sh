@@ -20,7 +20,7 @@ const HostVersion = 4
 type Host interface{ Config() Config }
 EOF
   cat > "$dir/clients/go_integration_interface/go.mod" <<'EOF'
-module github.com/msgmate-io/go-integration-interface
+module git.msgmate.io/open-chat/open-chat-go-integration-interface
 
 go 1.23
 

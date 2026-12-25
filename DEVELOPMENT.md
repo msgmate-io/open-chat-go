@@ -394,7 +394,7 @@ python3 -m venv .venv
 - A private integration module must also resolve **outside** that workspace (its
   own module CI, a `GOWORK=off` compile, the deploy image walk): ship the sibling
   `replace` directives (e.g.
-  `replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface`)
+  `replace git.msgmate.io/open-chat/open-chat-go-integration-interface => ../../go_integration_interface`)
   and commit the regenerated `go.sum`. A module that only resolves through
   `backend/go.work` fails standalone with `missing go.sum entry for module
   providing package ...`; integration module CI reports it as a metadata defect
@@ -446,7 +446,7 @@ python3 -m venv .venv
   --folder <path>`) that exposes a local folder without an inbound port. It is
   also the SSH transport the sandbox integration delegates to.
 
-They are the public counterparts of the private `msgmate_coder` / `docker_sandbox`
+They are the public counterparts of the private `msgmate_coder` / `msgmate_sandboxes`
 / `ssh` integrations and are mutually exclusive with them: the private profiles
 exclude the community ids with `!community_coder`, `!community_sandboxes` and
 `!community_ssh`, and
