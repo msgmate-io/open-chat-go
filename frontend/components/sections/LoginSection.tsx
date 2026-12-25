@@ -19,6 +19,7 @@ import {
 import { MobileServerSelector } from "@/components/mobile/MobileServerSelector";
 import { isNativeAppRuntime } from "@open-chat-go/ui";
 import { resolveGoogleLoginURI } from "@/lib/googleLoginURI";
+import { DEVICE_LOGIN_PATH } from "@/lib/accountManagementGate";
 
 
 const formSchema = z.object({
@@ -372,10 +373,10 @@ export function LoginSection({
     signupAvailable = false,
     googleLoginEnabled = false,
     googleLoginVisibleByDefault = false,
-    deviceLoginEnabled = false,
-    deviceLoginVisibleByDefault = false,
     googleClientID,
     googleLoginRedirectURL,
+    deviceLoginEnabled = false,
+    deviceLoginVisibleByDefault = false,
 }: {
     sectionId?: string,
     navigateTo: (to: string) => void,
@@ -383,19 +384,29 @@ export function LoginSection({
     signupAvailable?: boolean,
     googleLoginEnabled?: boolean,
     googleLoginVisibleByDefault?: boolean,
-    deviceLoginEnabled?: boolean,
-    deviceLoginVisibleByDefault?: boolean,
     googleClientID?: string,
     googleLoginRedirectURL?: string,
+    deviceLoginEnabled?: boolean,
+    deviceLoginVisibleByDefault?: boolean,
 }) {
     const googleButtonRef = useRef<HTMLDivElement | null>(null)
     const [googleOpen, setGoogleOpen] = useState(
         googleLoginVisibleByDefault === true,
     )
-    const [deviceOpen, setDeviceOpen] = useState(
+    const [ssoOpen, setSsoOpen] = useState(false)
+    // Device login (ci#1898) is a plain host tile: the user opens
+    // `/device_login` on the device they want to authorize and types the
+    // short-lived code shown on the device that is already signed in.
+    const [deviceLoginOpen, setDeviceLoginOpen] = useState(
         deviceLoginVisibleByDefault === true,
     )
-    const [ssoOpen, setSsoOpen] = useState(false)
+    const deviceLoginAutoOpenedRef = useRef(false)
+    useEffect(() => {
+        if (deviceLoginVisibleByDefault && !deviceLoginAutoOpenedRef.current) {
+            deviceLoginAutoOpenedRef.current = true
+            setDeviceLoginOpen(true)
+        }
+    }, [deviceLoginVisibleByDefault])
     const [ssoConfig, setSsoConfig] = useState<{ enabled?: boolean; login_start_url?: string; provider?: string; preset?: string; name?: string } | null>(null)
 
     // The account management config is fetched asynchronously, so open the
@@ -408,17 +419,6 @@ export function LoginSection({
             setGoogleOpen(true)
         }
     }, [googleLoginVisibleByDefault])
-
-    // Device-code login uses the same async config hand-off: it is expanded by
-    // default once the config reports the (default-on) visible flag, and a
-    // deployment can opt into collapsed mode or disable it entirely.
-    const deviceAutoOpenedRef = useRef(false)
-    useEffect(() => {
-        if (deviceLoginEnabled && deviceLoginVisibleByDefault && !deviceAutoOpenedRef.current) {
-            deviceAutoOpenedRef.current = true
-            setDeviceOpen(true)
-        }
-    }, [deviceLoginEnabled, deviceLoginVisibleByDefault])
 
     useEffect(() => {
         let cancelled = false
@@ -529,16 +529,11 @@ export function LoginSection({
             </Collapsible>
         )}
         {deviceLoginEnabled && (
-            <Collapsible open={deviceOpen} onOpenChange={setDeviceOpen} className="mb-2 [@media(max-height:560px)]:mb-0 flex flex-col items-center">
+            <Collapsible open={deviceLoginOpen} onOpenChange={setDeviceLoginOpen} className="mb-2 [@media(max-height:560px)]:mb-0 flex flex-col items-center">
                 <CollapsibleTrigger asChild>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        className="h-auto px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
-                        data-testid="device-login-toggle"
-                    >
-                        or login with device code
-                        <ChevronDown className={`ml-1 h-3 w-3 transition-transform ${deviceOpen ? "rotate-180" : ""}`} />
+                    <Button type="button" variant="ghost" className="h-auto px-2 py-1 text-xs text-muted-foreground hover:text-foreground">
+                        or login on another device
+                        <ChevronDown className={`ml-1 h-3 w-3 transition-transform ${deviceLoginOpen ? "rotate-180" : ""}`} />
                     </Button>
                 </CollapsibleTrigger>
                 <CollapsibleContent className="CollapsibleContent">
@@ -546,10 +541,12 @@ export function LoginSection({
                         type="button"
                         variant="outline"
                         className="rounded-full"
-                        data-testid="device-login-button"
-                        onClick={() => navigateTo("/device_login")}
+                        data-testid="device-login-tile"
+                        onClick={() => {
+                            navigateTo(DEVICE_LOGIN_PATH)
+                        }}
                     >
-                        Login with device code
+                        Login on this device
                     </Button>
                 </CollapsibleContent>
             </Collapsible>
