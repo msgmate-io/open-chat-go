@@ -793,10 +793,20 @@ func flattenOpenChatConfigEnv(cfg mobileOpenChatConfig) (map[string]string, erro
 		aliasByIntegration[integrationName][strings.ToLower(strings.TrimSpace(decl.JSONKey))] = strings.ToUpper(strings.TrimSpace(decl.EnvKey))
 	}
 
-	for integrationNameRaw, values := range cfg.Integrations {
-		integrationName := strings.ToLower(strings.TrimSpace(integrationNameRaw))
-		if integrationName == "" {
+	integrationNames := make([]string, 0, len(cfg.Integrations))
+	for name := range cfg.Integrations {
+		integrationNames = append(integrationNames, name)
+	}
+	sort.Strings(integrationNames)
+	for _, integrationNameRaw := range integrationNames {
+		values := cfg.Integrations[integrationNameRaw]
+		rawName := strings.ToLower(strings.TrimSpace(integrationNameRaw))
+		if rawName == "" {
 			continue
+		}
+		integrationName, legacyAlias := integrations.ResolveIntegrationNameAlias(rawName)
+		if legacyAlias {
+			log.Printf("config: integrations.%s is deprecated; use integrations.%s", integrationNameRaw, integrationName)
 		}
 		declaredEnv, ok := runtimeEnvByIntegration[integrationName]
 		if !ok {

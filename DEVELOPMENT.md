@@ -446,7 +446,7 @@ python3 -m venv .venv
   --folder <path>`) that exposes a local folder without an inbound port. It is
   also the SSH transport the sandbox integration delegates to.
 
-They are the public counterparts of the private `msgmate_coder` / `docker_sandbox`
+They are the public counterparts of the private `msgmate_coder` / `msgmate_sandboxes`
 / `ssh` integrations and are mutually exclusive with them: the private profiles
 exclude the community ids with `!community_coder`, `!community_sandboxes` and
 `!community_ssh`, and

@@ -26,6 +26,24 @@ func normalizeIntegrationName(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
 }
 
+// legacyIntegrationNameAliases maps deprecated integration names to their
+// canonical identity for compatibility with existing config/bot state. Keep the
+// alias server-side only: aliases are never registered as separate
+// integrations (that would duplicate settings/access rows).
+var legacyIntegrationNameAliases = map[string]string{
+	"docker_sandbox": "msgmate_sandboxes",
+}
+
+// ResolveIntegrationNameAlias resolves a deprecated integration name to its
+// canonical name and reports whether it was a legacy alias.
+func ResolveIntegrationNameAlias(name string) (string, bool) {
+	normalized := normalizeIntegrationName(name)
+	if canonical, ok := legacyIntegrationNameAliases[normalized]; ok {
+		return canonical, true
+	}
+	return normalized, false
+}
+
 func normalizeFrontendRoute(route string) string {
 	route = strings.TrimSpace(route)
 	if route == "" {
@@ -436,7 +454,8 @@ func Has(name string) bool {
 	EnsureLoaded()
 	registryMu.RLock()
 	defer registryMu.RUnlock()
-	_, ok := registry[normalizeIntegrationName(name)]
+	canonical, _ := ResolveIntegrationNameAlias(name)
+	_, ok := registry[canonical]
 	return ok
 }
 
@@ -490,7 +509,8 @@ func Get(name string) (extiface.Definition, bool) {
 	EnsureLoaded()
 	registryMu.RLock()
 	defer registryMu.RUnlock()
-	def, ok := registry[normalizeIntegrationName(name)]
+	canonical, _ := ResolveIntegrationNameAlias(name)
+	def, ok := registry[canonical]
 	return def, ok
 }
 
@@ -498,7 +518,8 @@ func Call(name string, functionName string, ctx context.Context, payload map[str
 	EnsureLoaded()
 	registryMu.RLock()
 	defer registryMu.RUnlock()
-	def, ok := registry[normalizeIntegrationName(name)]
+	canonical, _ := ResolveIntegrationNameAlias(name)
+	def, ok := registry[canonical]
 	if !ok {
 		return nil, fmt.Errorf("integration %q not registered", name)
 	}

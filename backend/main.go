@@ -89,13 +89,13 @@ type openChatProviderConfig struct {
 }
 
 type openChatBootstrapConfig struct {
-	Users         json.RawMessage                       `json:"users,omitempty"`
-	Bots          json.RawMessage                       `json:"bots,omitempty"`
-	SSH           *openChatSSHBootstrapConfig           `json:"ssh,omitempty"`
-	Opencode      *openChatOpencodeBootstrapConfig      `json:"opencode,omitempty"`
-	DockerSandbox *openChatDockerSandboxBootstrapConfig `json:"docker_sandbox,omitempty"`
-	Git           *openChatGitBootstrapConfig           `json:"git,omitempty"`
-	MCP           *openChatMCPBootstrapConfig           `json:"mcp,omitempty"`
+	Users            json.RawMessage                          `json:"users,omitempty"`
+	Bots             json.RawMessage                          `json:"bots,omitempty"`
+	SSH              *openChatSSHBootstrapConfig              `json:"ssh,omitempty"`
+	Opencode         *openChatOpencodeBootstrapConfig         `json:"opencode,omitempty"`
+	MsgmateSandboxes *openChatMsgmateSandboxesBootstrapConfig `json:"msgmate_sandboxes,omitempty"`
+	Git              *openChatGitBootstrapConfig              `json:"git,omitempty"`
+	MCP              *openChatMCPBootstrapConfig              `json:"mcp,omitempty"`
 	// Extra carries integration-owned bootstrap sections (for example
 	// bootstrap.code_factory) verbatim so each integration's Bootstrap hook can
 	// decode them without the core schema knowing every integration.
@@ -109,6 +109,8 @@ func (b *openChatBootstrapConfig) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
+	var msgmateSandboxesSection *openChatMsgmateSandboxesBootstrapConfig
+	var legacyDockerSandboxSection *openChatMsgmateSandboxesBootstrapConfig
 	for key, value := range fields {
 		trimmed := bytes.TrimSpace(value)
 		if len(trimmed) == 0 || string(trimmed) == "null" {
@@ -135,12 +137,18 @@ func (b *openChatBootstrapConfig) UnmarshalJSON(raw []byte) error {
 				return fmt.Errorf("bootstrap.opencode: %w", err)
 			}
 			b.Opencode = &section
+		case "msgmate_sandboxes":
+			var section openChatMsgmateSandboxesBootstrapConfig
+			if err := json.Unmarshal(trimmed, &section); err != nil {
+				return fmt.Errorf("bootstrap.msgmate_sandboxes: %w", err)
+			}
+			msgmateSandboxesSection = &section
 		case "docker_sandbox":
-			var section openChatDockerSandboxBootstrapConfig
+			var section openChatMsgmateSandboxesBootstrapConfig
 			if err := json.Unmarshal(trimmed, &section); err != nil {
 				return fmt.Errorf("bootstrap.docker_sandbox: %w", err)
 			}
-			b.DockerSandbox = &section
+			legacyDockerSandboxSection = &section
 		case "git":
 			var section openChatGitBootstrapConfig
 			if err := json.Unmarshal(trimmed, &section); err != nil {
@@ -164,10 +172,19 @@ func (b *openChatBootstrapConfig) UnmarshalJSON(raw []byte) error {
 			b.Extra[key] = section
 		}
 	}
+	if legacyDockerSandboxSection != nil {
+		log.Printf("config: bootstrap.docker_sandbox is deprecated; use bootstrap.msgmate_sandboxes")
+		if msgmateSandboxesSection == nil {
+			msgmateSandboxesSection = legacyDockerSandboxSection
+		} else {
+			log.Printf("config: bootstrap.docker_sandbox ignored because bootstrap.msgmate_sandboxes is set")
+		}
+	}
+	b.MsgmateSandboxes = msgmateSandboxesSection
 	return nil
 }
 
-type openChatDockerSandboxBootstrapConfig struct {
+type openChatMsgmateSandboxesBootstrapConfig struct {
 	Owner     openChatOwnerList `json:"owner,omitempty"`
 	Owners    []string          `json:"owners,omitempty"`
 	Sandboxes json.RawMessage   `json:"sandboxes,omitempty"`
@@ -1156,10 +1173,20 @@ func flattenConfigEnv(cfg openChatConfig, secretValues map[string]string) (map[s
 		aliasByIntegration[integrationName][strings.ToLower(strings.TrimSpace(decl.JSONKey))] = strings.ToUpper(strings.TrimSpace(decl.EnvKey))
 	}
 
-	for integrationNameRaw, values := range cfg.Integrations {
-		integrationName := strings.ToLower(strings.TrimSpace(integrationNameRaw))
-		if integrationName == "" {
+	integrationNames := make([]string, 0, len(cfg.Integrations))
+	for name := range cfg.Integrations {
+		integrationNames = append(integrationNames, name)
+	}
+	sort.Strings(integrationNames)
+	for _, integrationNameRaw := range integrationNames {
+		values := cfg.Integrations[integrationNameRaw]
+		rawName := strings.ToLower(strings.TrimSpace(integrationNameRaw))
+		if rawName == "" {
 			continue
+		}
+		integrationName, legacyAlias := integrations.ResolveIntegrationNameAlias(rawName)
+		if legacyAlias {
+			log.Printf("config: integrations.%s is deprecated; use integrations.%s", integrationNameRaw, integrationName)
 		}
 		declaredEnv, ok := runtimeEnvByIntegration[integrationName]
 		if !ok {
@@ -1454,8 +1481,8 @@ func collectSecretRefsFromBootstrap(bootstrap *openChatBootstrapConfig, add func
 	if bootstrap.Opencode != nil {
 		collectSecretRefsFromRawJSON(bootstrap.Opencode.Projects, add)
 	}
-	if bootstrap.DockerSandbox != nil {
-		collectSecretRefsFromRawJSON(bootstrap.DockerSandbox.Sandboxes, add)
+	if bootstrap.MsgmateSandboxes != nil {
+		collectSecretRefsFromRawJSON(bootstrap.MsgmateSandboxes.Sandboxes, add)
 	}
 	if bootstrap.Git != nil {
 		for _, raw := range []json.RawMessage{
@@ -1593,8 +1620,8 @@ func resolveBootstrapSecretRefs(bootstrap *openChatBootstrapConfig, secretValues
 			return err
 		}
 	}
-	if bootstrap.DockerSandbox != nil {
-		if err := resolveRaw(&bootstrap.DockerSandbox.Sandboxes); err != nil {
+	if bootstrap.MsgmateSandboxes != nil {
+		if err := resolveRaw(&bootstrap.MsgmateSandboxes.Sandboxes); err != nil {
 			return err
 		}
 	}
@@ -1809,13 +1836,13 @@ func toOpenChatBootstrapRuntime(cfg openChatConfig) runtimecfg.OpenChatBootstrap
 		}
 	}
 
-	if cfg.Bootstrap.DockerSandbox != nil {
-		owners := append([]string{}, cfg.Bootstrap.DockerSandbox.Owners...)
-		owners = append(owners, cfg.Bootstrap.DockerSandbox.Owner...)
-		out.DockerSandboxDefaultOwners = normalizeOwners(owners)
+	if cfg.Bootstrap.MsgmateSandboxes != nil {
+		owners := append([]string{}, cfg.Bootstrap.MsgmateSandboxes.Owners...)
+		owners = append(owners, cfg.Bootstrap.MsgmateSandboxes.Owner...)
+		out.MsgmateSandboxesDefaultOwners = normalizeOwners(owners)
 
-		if len(bytes.TrimSpace(cfg.Bootstrap.DockerSandbox.Sandboxes)) > 0 {
-			out.DockerSandboxSpecs = append(out.DockerSandboxSpecs, string(bytes.TrimSpace(cfg.Bootstrap.DockerSandbox.Sandboxes)))
+		if len(bytes.TrimSpace(cfg.Bootstrap.MsgmateSandboxes.Sandboxes)) > 0 {
+			out.MsgmateSandboxesSpecs = append(out.MsgmateSandboxesSpecs, string(bytes.TrimSpace(cfg.Bootstrap.MsgmateSandboxes.Sandboxes)))
 		}
 	}
 
