@@ -1190,7 +1190,14 @@ func flattenConfigEnv(cfg openChatConfig, secretValues map[string]string) (map[s
 		}
 		declaredEnv, ok := runtimeEnvByIntegration[integrationName]
 		if !ok {
-			return nil, fmt.Errorf("config integrations.%s: integration has no declared runtime env vars or is unknown", integrationNameRaw)
+			// A config written for a newer build must not take an older one
+			// down: an integration section this binary has no compiled support
+			// for is skipped with a warning and the integration keeps its
+			// built-in defaults. (ci.msgmate.io crash-looped on exactly this
+			// when the server config was moved to the canonical
+			// `msgmate_sandboxes` key ahead of the image that declares it.)
+			log.Printf("config: integrations.%s is not compiled into this build (no declared runtime env vars); ignoring its settings", integrationNameRaw)
+			continue
 		}
 
 		aliases := aliasByIntegration[integrationName]
@@ -1214,7 +1221,11 @@ func flattenConfigEnv(cfg openChatConfig, secretValues map[string]string) (map[s
 			}
 
 			if envKey == "" {
-				return nil, fmt.Errorf("config integrations.%s.%s does not map to a declared runtime env var", integrationNameRaw, key)
+				// Same rule as an unknown integration: skip the single key and
+				// keep booting, so a config written for a newer image cannot
+				// fatal-loop the deployment.
+				log.Printf("config: integrations.%s.%s does not map to a declared runtime env var in this build; ignoring it", integrationNameRaw, key)
+				continue
 			}
 			resolved, err := resolveIntegrationSecretValueFor(integrationName, trimmedKey, value, cfg.Secrets, secretValues)
 			if err != nil {
