@@ -10,7 +10,7 @@ import (
 
 	"backend/runtimecfg"
 
-	"github.com/msgmate-io/go-integration-interface/integrationinterface"
+	"git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 )
 
 // ValidationError describes a rejected settings value.

@@ -15,9 +15,9 @@
 #                      are unresolved because the gitignored `backend/go.work`
 #                      profile workspace was never materialised. `go build ./...`
 #                      then dies on `missing go.sum entry for module providing
-#                      package github.com/msgmate-io/go-integration-interface/...`
+#                      package git.msgmate.io/open-chat/open-chat-go-integration-interface/...`
 #                      and `no required module provides package
-#                      github.com/msgmate-io/go-client-integration/goclient`.
+#                      git.msgmate.io/open-chat/open-chat-go-golang-client/goclient`.
 #                      That is a provisioning gap, NOT a code defect, so no agent
 #                      should "fix" it by editing go.mod/go.sum by hand.
 #

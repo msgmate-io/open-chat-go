@@ -66,7 +66,7 @@ grep -q "backend/server/util" <<<"$OUT" || fail "case 2 must name backend/server
 CASE3="$TMP/clean"
 mkdir -p "$CASE3"
 printf 'module example.com/three\n\ngo 1.24\n' > "$CASE3/go.mod"
-export GO_STUB_PACKAGES="example.com/three github.com/msgmate-io/go-integration-interface/integrationinterface"
+export GO_STUB_PACKAGES="example.com/three git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 run_guard "$CASE3"
 [ "$RC" -eq 0 ] || fail "decoupled module must exit 0 (got $RC): $OUT"
 

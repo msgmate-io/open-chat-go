@@ -45,15 +45,15 @@ Private components excluded from the public grant
   Proprietary repositories materialized on demand by the profile setup step
   (they are not git submodules):
 
-    development/helm/            (https://github.com/msgmate-io/open-chat-go-helm-chart)
-    development/ci/              (https://github.com/msgmate-io/open-chat-go-ci)
-    clients/gomobile/            (https://github.com/msgmate-io/open-chat-go-mobile)
-    clients/llm_coding_agents/   (https://github.com/msgmate-io/open-chat-go-llm-coding-context)
+    development/helm/            (https://git.msgmate.io/msgmate-io/open-chat-go-helm-chart)
+    development/ci/              (https://git.msgmate.io/msgmate-io/open-chat-go-ci)
+    clients/gomobile/            (https://git.msgmate.io/msgmate-io/open-chat-go-mobile)
+    clients/llm_coding_agents/   (https://git.msgmate.io/msgmate-io/open-chat-go-llm-coding-context)
 
   Private integrations, fetched on demand by the integration manager
   (integrations.yaml) into clients/integrations/:
 
-    matrix, docker_sandbox, git, kubernetes, opencode, ssh, voice, emails,
+    matrix, msgmate_sandboxes, git, kubernetes, opencode, ssh, voice, emails,
     admin, account_management
     (each at https://github.com/msgmate-io/open-chat-go-<name>-integration)
 

@@ -111,13 +111,19 @@ func (t Target) String() string {
 }
 
 // ThreadURL is the canonical public URL of the thread the agent reports into.
+// The project is self-hosted on Forgejo at git.msgmate.io, so every first-party
+// owner resolves there instead of github.com.
 func (t Target) ThreadURL() string {
 	segment := "issues"
 	if t.Kind == TargetPullRequest {
 		segment = "pull"
 	}
-	return fmt.Sprintf("https://github.com/%s/%s/%d", t.Repo, segment, t.Number)
+	return fmt.Sprintf("https://%s/%s/%s/%d", ForgeHost, t.Repo, segment, t.Number)
 }
+
+// ForgeHost is the self-hosted Forgejo host every first-party repository lives
+// on (public repositories in the `open-chat` org, private ones in `msgmate-io`).
+const ForgeHost = "git.msgmate.io"
 
 // SandboxSpec describes the isolated development sandbox the agent runs in.
 type SandboxSpec struct {

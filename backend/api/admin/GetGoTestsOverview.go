@@ -58,7 +58,7 @@ func collectGoTestsOverview() ([]goTestItem, error) {
 
 	backendDir := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", ".."))
 	repoRoot := filepath.Clean(filepath.Join(backendDir, ".."))
-	repoSourceBaseURL := "https://github.com/msgmate-io/open-chat-go/blob/main"
+	repoSourceBaseURL := "https://git.msgmate.io/open-chat/open-chat-go/blob/main"
 	docIndex := loadTaggedDocs()
 
 	fset := token.NewFileSet()

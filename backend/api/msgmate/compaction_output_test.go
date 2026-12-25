@@ -68,7 +68,7 @@ func TestSanitizeCompactionOutputKeepsProse(t *testing.T) {
 		"prose mentioning": "I put the notes in <analysis> notes.\n\nActually, here is the summary:\n\n- one\n- two",
 		"fenced code":      "Here is the snippet:\n\n```go\nfmt.Println(\"<summary>\")\n```\n\nThat is all.",
 		"empty":            "   \n",
-		"markdown link":    "See [backend/api/metrics/handler.go](https://github.com/msgmate-io/open-chat-go/blob/abc/backend/api/metrics/handler.go).",
+		"markdown link":    "See [backend/api/metrics/handler.go](https://git.msgmate.io/open-chat/open-chat-go/blob/abc/backend/api/metrics/handler.go).",
 	}
 	for name, content := range cases {
 		sanitized, onlyBlob := sanitizeCompactionOutput(content)

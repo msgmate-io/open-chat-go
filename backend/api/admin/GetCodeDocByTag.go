@@ -44,7 +44,7 @@ func loadTaggedDocs() map[string]taggedDoc {
 
 		backendDir := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", ".."))
 		repoRoot := filepath.Clean(filepath.Join(backendDir, ".."))
-		repoSourceBaseURL := "https://github.com/msgmate-io/open-chat-go/blob/main"
+		repoSourceBaseURL := "https://git.msgmate.io/open-chat/open-chat-go/blob/main"
 
 		fset := token.NewFileSet()
 		_ = filepath.WalkDir(backendDir, func(path string, d fs.DirEntry, err error) error {

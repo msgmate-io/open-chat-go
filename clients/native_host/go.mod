@@ -1,4 +1,4 @@
-module github.com/msgmate-io/open-chat-go/clients/native_host
+module git.msgmate.io/open-chat/open-chat-go/clients/native_host
 
 go 1.26.0
 
@@ -7,7 +7,7 @@ require (
 	github.com/alicebob/miniredis/v2 v2.38.0
 	github.com/hibiken/asynq v0.26.0
 	github.com/hibiken/asynqmon v0.7.2
-	github.com/msgmate-io/go-integration-interface v0.0.0
+	git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0
 	gorm.io/gorm v1.31.2
 )
 
@@ -120,30 +120,30 @@ require (
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee // indirect
 	github.com/monochromegane/go-gitignore v0.0.0-20200626010858-205db1a8cc00 // indirect
-	github.com/msgmate-io/account-management-integration v0.0.0 // indirect
-	github.com/msgmate-io/admin-db-managemnt-integration v0.0.0 // indirect
-	github.com/msgmate-io/builders-toolbox-integration v0.0.0 // indirect
-	github.com/msgmate-io/msgmate-sandboxes v0.0.0 // indirect
-	github.com/msgmate-io/email-integration v0.0.0 // indirect
-	github.com/msgmate-io/git-integration v0.0.0 // indirect
-	github.com/msgmate-io/go-client-integration v0.0.0 // indirect
-	github.com/msgmate-io/go-tool-interface v0.0.0 // indirect
-	github.com/msgmate-io/hive-mind-integration v0.0.0-00010101000000-000000000000 // indirect
-	github.com/msgmate-io/internal-automations-integration v0.0.0 // indirect
-	github.com/msgmate-io/kubernetes-integration v0.0.0 // indirect
-	github.com/msgmate-io/mcp-integration v0.0.0 // indirect
-	github.com/msgmate-io/msgmate-coder-integration v0.0.0 // indirect
-	github.com/msgmate-io/msgmate-tvault-integration v0.0.0 // indirect
-	github.com/msgmate-io/notifications-integration v0.0.0 // indirect
-	github.com/msgmate-io/opencode-integration v0.0.0 // indirect
-	github.com/msgmate-io/rest-api-tool-integration v0.0.0 // indirect
-	github.com/msgmate-io/signal-integration v0.0.0 // indirect
-	github.com/msgmate-io/slack-integration v0.0.0 // indirect
-	github.com/msgmate-io/ssh-integration v0.0.0 // indirect
-	github.com/msgmate-io/stats-and-usage-integration v0.0.0 // indirect
-	github.com/msgmate-io/tailscale-integration v0.0.0-00010101000000-000000000000 // indirect
-	github.com/msgmate-io/tui-integration v0.0.0 // indirect
-	github.com/msgmate-io/voice-integration v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-account-management-integration v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-admin-db-management-integration v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-builders-toolbox-integration v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-msgmate-sandboxes v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-email-integration v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-git-integration v0.0.0 // indirect
+	git.msgmate.io/open-chat/open-chat-go-golang-client v0.0.0 // indirect
+	git.msgmate.io/open-chat/open-chat-go-tool-interface v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-hive-mind v0.0.0-00010101000000-000000000000 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-internal-automations v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-kubernetes-integration v0.0.0 // indirect
+	git.msgmate.io/open-chat/open-chat-go-mcp-integration v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-msgmate-coder v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-msgmate-tvault v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-notifications v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-opencode-integration v0.0.0 // indirect
+	git.msgmate.io/open-chat/open-chat-go-rest-api-tool-integration v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-signal-integration v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-slack-integration v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-ssh-integration v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-stats-and-usage v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-tailscale-integration v0.0.0-00010101000000-000000000000 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-tui-integration v0.0.0 // indirect
+	git.msgmate.io/msgmate-io/open-chat-go-voice-integration v0.0.0 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/ncruces/go-strftime v1.0.0 // indirect
 	github.com/oapi-codegen/runtime v1.6.0 // indirect
@@ -258,65 +258,65 @@ require (
 
 replace backend => ../../backend
 
-replace github.com/msgmate-io/go-tool-interface => ../go_tool_interface
+replace git.msgmate.io/open-chat/open-chat-go-tool-interface => ../go_tool_interface
 
-replace github.com/msgmate-io/go-integration-interface => ../go_integration_interface
+replace git.msgmate.io/open-chat/open-chat-go-integration-interface => ../go_integration_interface
 
-replace github.com/msgmate-io/account-management-integration => ../integrations/account_management
+replace git.msgmate.io/msgmate-io/open-chat-go-account-management-integration => ../integrations/account_management
 
-replace github.com/msgmate-io/admin-db-managemnt-integration => ../integrations/admin_db_managemnt_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-admin-db-management-integration => ../integrations/admin_db_managemnt_integration
 
-replace github.com/msgmate-io/email-integration => ../integrations/email_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-email-integration => ../integrations/email_integration
 
-replace github.com/msgmate-io/mcp-integration => ../integrations/mcp_integration
+replace git.msgmate.io/open-chat/open-chat-go-mcp-integration => ../integrations/mcp_integration
 
-replace github.com/msgmate-io/opencode-integration => ../integrations/opencode_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-opencode-integration => ../integrations/opencode_integration
 
-replace github.com/msgmate-io/rest-api-tool-integration => ../integrations/rest_api_tool_integration
+replace git.msgmate.io/open-chat/open-chat-go-rest-api-tool-integration => ../integrations/rest_api_tool_integration
 
-replace github.com/msgmate-io/ssh-integration => ../integrations/ssh_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-ssh-integration => ../integrations/ssh_integration
 
-replace github.com/msgmate-io/voice-integration => ../integrations/voice_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-voice-integration => ../integrations/voice_integration
 
-replace github.com/msgmate-io/go-client-integration => ../integrations/go_client_integration
+replace git.msgmate.io/open-chat/open-chat-go-golang-client => ../integrations/go_client_integration
 
-replace github.com/msgmate-io/hive-mind-integration => ../integrations/hive_mind_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-hive-mind => ../integrations/hive_mind_integration
 
-replace github.com/msgmate-io/msgmate-sandboxes => ../integrations/docker_sandbox_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-msgmate-sandboxes => ../integrations/docker_sandbox_integration
 
-replace github.com/msgmate-io/git-integration => ../integrations/git_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-git-integration => ../integrations/git_integration
 
-replace github.com/msgmate-io/kubernetes-integration => ../integrations/kubernetes_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-kubernetes-integration => ../integrations/kubernetes_integration
 
 
-replace github.com/msgmate-io/builders-toolbox-integration => ../integrations/builders_toolbox_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-builders-toolbox-integration => ../integrations/builders_toolbox_integration
 
-replace github.com/msgmate-io/internal-automations-integration => ../integrations/internal_automations_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-internal-automations => ../integrations/internal_automations_integration
 
-replace github.com/msgmate-io/notifications-integration => ../integrations/notifications_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-notifications => ../integrations/notifications_integration
 
-replace github.com/msgmate-io/stats-and-usage-integration => ../integrations/stats_and_usage_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-stats-and-usage => ../integrations/stats_and_usage_integration
 
-replace github.com/msgmate-io/msgmate-coder-integration => ../integrations/msgmate_coder_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-msgmate-coder => ../integrations/msgmate_coder_integration
 
-replace github.com/msgmate-io/signal-integration => ../integrations/signal_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-signal-integration => ../integrations/signal_integration
 
-replace github.com/msgmate-io/slack-integration => ../integrations/slack_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-slack-integration => ../integrations/slack_integration
 
-replace github.com/msgmate-io/msgmate-tvault-integration => ../integrations/tvault_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-msgmate-tvault => ../integrations/tvault_integration
 
-replace github.com/msgmate-io/tailscale-integration => ../integrations/tailscale_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-tailscale-integration => ../integrations/tailscale_integration
 
-replace github.com/msgmate-io/tui-integration => ../integrations/tui_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-tui-integration => ../integrations/tui_integration
 
 
 require (
-	github.com/msgmate-io/open-chat-go-community-coder-integration v0.0.0
-	github.com/msgmate-io/open-chat-go-product-landing-pages v0.0.0
+	git.msgmate.io/open-chat/open-chat-go-community-coder-integration v0.0.0
+	git.msgmate.io/msgmate-io/open-chat-go-product-landing-pages v0.0.0
 )
 
-replace github.com/msgmate-io/open-chat-go-community-coder-integration => ../integrations/community_coder_integration
+replace git.msgmate.io/open-chat/open-chat-go-community-coder-integration => ../integrations/community_coder_integration
 
-replace github.com/msgmate-io/open-chat-go-product-landing-pages => ../integrations/product_landing_pages
+replace git.msgmate.io/msgmate-io/open-chat-go-product-landing-pages => ../integrations/product_landing_pages
 
-replace github.com/msgmate-io/open-chat-go-intentity-provider-integration => ../integrations/intentity_provider_integration
+replace git.msgmate.io/msgmate-io/open-chat-go-intentity-provider-integration => ../integrations/intentity_provider_integration

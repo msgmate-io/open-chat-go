@@ -56,6 +56,7 @@ describe("normalizeIntegrationPath", () => {
 describe("titles", () => {
   it("humanizes integration and page segments", () => {
     expect(readableIntegrationTitle("kubernetes_dashboard")).toBe("Kubernetes Dashboard")
+    expect(readableIntegrationTitle("msgmate_sandboxes")).toBe("MsgMate Sandboxes")
     expect(derivePinnedPageTitle({ integration: "k8s", rest: "cluster-overview" })).toBe(
       "K8s Cluster Overview",
     )

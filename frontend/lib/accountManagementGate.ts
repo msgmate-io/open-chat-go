@@ -28,6 +28,9 @@ export type AccountManagementPublicConfig = {
   google_signup_start_url?: string
   require_email_verification?: boolean
   google_login_visible_by_default?: boolean
+  device_login_enabled?: boolean
+  device_login_visible_by_default?: boolean
+  device_login_ttl_seconds?: number
 }
 
 export type AccountManagementIntegrationStatus = "loading" | "present" | "absent"
@@ -118,4 +121,28 @@ export function isGoogleLoginVisibleByDefault(
   config: AccountManagementPublicConfig | null | undefined,
 ): boolean {
   return config?.google_login_visible_by_default === true
+}
+
+// Public path of the device login page contributed by the account_management
+// integration (ci#1898). A user opens it on the device they want to authorize
+// and enters the short-lived code shown on the device that is already signed
+// in.
+export const DEVICE_LOGIN_PATH = "/device_login"
+
+// Device login is only offered when the integration reports it as enabled
+// (`OCI_DEVICE_LOGIN_ENABLED`). Unlike the Google button this is a plain host
+// tile, so an absent integration simply hides it.
+export function isDeviceLoginEnabled(
+  config: AccountManagementPublicConfig | null | undefined,
+): boolean {
+  return config?.device_login_enabled === true
+}
+
+// Whether the host login screen should expand the device login tile by default
+// (`OCI_DEVICE_LOGIN_VISIBLE_BY_DEFAULT`). Defaults to collapsed so existing
+// deployments keep the compact password-first form.
+export function isDeviceLoginVisibleByDefault(
+  config: AccountManagementPublicConfig | null | undefined,
+): boolean {
+  return config?.device_login_visible_by_default === true
 }

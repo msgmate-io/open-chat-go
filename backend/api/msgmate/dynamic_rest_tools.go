@@ -4,8 +4,8 @@ import (
 	tooldefs "backend/api/msgmate/tools"
 	"backend/database"
 
-	"github.com/msgmate-io/go-tool-interface/toolinterface"
-	restapitoolintegration "github.com/msgmate-io/rest-api-tool-integration"
+	restapitoolintegration "git.msgmate.io/open-chat/open-chat-go-rest-api-tool-integration"
+	"git.msgmate.io/open-chat/open-chat-go-tool-interface/toolinterface"
 	"gorm.io/gorm"
 )
 
