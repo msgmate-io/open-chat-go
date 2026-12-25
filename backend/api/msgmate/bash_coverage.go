@@ -92,7 +92,7 @@ var BashCategoryTypedTools = map[BashCategory][]string{
 	BashCategoryBuildTestRun:   {"coder_run", "coder_install"},
 	BashCategoryScaffold:       {"coder_write", "coder_edit", "coder_install"},
 	BashCategoryEnvProbe:       {"coder_env"},
-	BashCategoryIntegrationCLI: {"kubernetes_describe", "docker_sandbox_status", "coder_env"},
+	BashCategoryIntegrationCLI: {"kubernetes_describe", "msgmate_sandboxes_status", "coder_env"},
 }
 
 // ClassifyBashCommand classifies one shell command line into its dominant bucket.

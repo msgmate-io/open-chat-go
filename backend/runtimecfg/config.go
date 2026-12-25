@@ -27,25 +27,25 @@ func Version() uint64 {
 }
 
 type OpenChatBootstrap struct {
-	UserSpecs                  []string
-	BotSpecs                   []string
-	SSHDefaultOwners           []string
-	SSHKeySpecs                []string
-	SSHServerSpecs             []string
-	SSHKeyGrantSpecs           []string
-	SSHServerGrantSpecs        []string
-	OpencodeDefaultOwners      []string
-	OpencodeProjectSpecs       []string
-	DockerSandboxDefaultOwners []string
-	DockerSandboxSpecs         []string
-	GitDefaultOwners           []string
-	GitTokenSpecs              []string
-	GitRepositorySpecs         []string
-	GitWorkspaceSpecs          []string
-	GitWorkspaceGrantSpecs     []string
-	GitTriggerSpecs            []string
-	MCPDefaultOwners           []string
-	MCPServerSpecs             []string
+	UserSpecs                     []string
+	BotSpecs                      []string
+	SSHDefaultOwners              []string
+	SSHKeySpecs                   []string
+	SSHServerSpecs                []string
+	SSHKeyGrantSpecs              []string
+	SSHServerGrantSpecs           []string
+	OpencodeDefaultOwners         []string
+	OpencodeProjectSpecs          []string
+	MsgmateSandboxesDefaultOwners []string
+	MsgmateSandboxesSpecs         []string
+	GitDefaultOwners              []string
+	GitTokenSpecs                 []string
+	GitRepositorySpecs            []string
+	GitWorkspaceSpecs             []string
+	GitWorkspaceGrantSpecs        []string
+	GitTriggerSpecs               []string
+	MCPDefaultOwners              []string
+	MCPServerSpecs                []string
 	// IntegrationBootstrap holds raw `bootstrap.<integration>` sections that
 	// are not core-owned typed specs (e.g. bootstrap.code_factory). Passing
 	// them through lets integrations own their bootstrap decoding.
@@ -168,27 +168,27 @@ func SetOpenChatBootstrap(next OpenChatBootstrap) {
 	mu.Lock()
 	defer mu.Unlock()
 	openChatBootstrap = OpenChatBootstrap{
-		UserSpecs:                  append([]string(nil), next.UserSpecs...),
-		BotSpecs:                   append([]string(nil), next.BotSpecs...),
-		SSHDefaultOwners:           append([]string(nil), next.SSHDefaultOwners...),
-		SSHKeySpecs:                append([]string(nil), next.SSHKeySpecs...),
-		SSHServerSpecs:             append([]string(nil), next.SSHServerSpecs...),
-		SSHKeyGrantSpecs:           append([]string(nil), next.SSHKeyGrantSpecs...),
-		SSHServerGrantSpecs:        append([]string(nil), next.SSHServerGrantSpecs...),
-		OpencodeDefaultOwners:      append([]string(nil), next.OpencodeDefaultOwners...),
-		OpencodeProjectSpecs:       append([]string(nil), next.OpencodeProjectSpecs...),
-		DockerSandboxDefaultOwners: append([]string(nil), next.DockerSandboxDefaultOwners...),
-		DockerSandboxSpecs:         append([]string(nil), next.DockerSandboxSpecs...),
-		GitDefaultOwners:           append([]string(nil), next.GitDefaultOwners...),
-		GitTokenSpecs:              append([]string(nil), next.GitTokenSpecs...),
-		GitRepositorySpecs:         append([]string(nil), next.GitRepositorySpecs...),
-		GitWorkspaceSpecs:          append([]string(nil), next.GitWorkspaceSpecs...),
-		GitWorkspaceGrantSpecs:     append([]string(nil), next.GitWorkspaceGrantSpecs...),
-		GitTriggerSpecs:            append([]string(nil), next.GitTriggerSpecs...),
-		MCPDefaultOwners:           append([]string(nil), next.MCPDefaultOwners...),
-		MCPServerSpecs:             append([]string(nil), next.MCPServerSpecs...),
-		IntegrationBootstrap:       cloneSectionMap(next.IntegrationBootstrap),
-		IntegrationConfig:          cloneSectionMap(next.IntegrationConfig),
+		UserSpecs:                     append([]string(nil), next.UserSpecs...),
+		BotSpecs:                      append([]string(nil), next.BotSpecs...),
+		SSHDefaultOwners:              append([]string(nil), next.SSHDefaultOwners...),
+		SSHKeySpecs:                   append([]string(nil), next.SSHKeySpecs...),
+		SSHServerSpecs:                append([]string(nil), next.SSHServerSpecs...),
+		SSHKeyGrantSpecs:              append([]string(nil), next.SSHKeyGrantSpecs...),
+		SSHServerGrantSpecs:           append([]string(nil), next.SSHServerGrantSpecs...),
+		OpencodeDefaultOwners:         append([]string(nil), next.OpencodeDefaultOwners...),
+		OpencodeProjectSpecs:          append([]string(nil), next.OpencodeProjectSpecs...),
+		MsgmateSandboxesDefaultOwners: append([]string(nil), next.MsgmateSandboxesDefaultOwners...),
+		MsgmateSandboxesSpecs:         append([]string(nil), next.MsgmateSandboxesSpecs...),
+		GitDefaultOwners:              append([]string(nil), next.GitDefaultOwners...),
+		GitTokenSpecs:                 append([]string(nil), next.GitTokenSpecs...),
+		GitRepositorySpecs:            append([]string(nil), next.GitRepositorySpecs...),
+		GitWorkspaceSpecs:             append([]string(nil), next.GitWorkspaceSpecs...),
+		GitWorkspaceGrantSpecs:        append([]string(nil), next.GitWorkspaceGrantSpecs...),
+		GitTriggerSpecs:               append([]string(nil), next.GitTriggerSpecs...),
+		MCPDefaultOwners:              append([]string(nil), next.MCPDefaultOwners...),
+		MCPServerSpecs:                append([]string(nil), next.MCPServerSpecs...),
+		IntegrationBootstrap:          cloneSectionMap(next.IntegrationBootstrap),
+		IntegrationConfig:             cloneSectionMap(next.IntegrationConfig),
 	}
 }
 
@@ -196,26 +196,26 @@ func GetOpenChatBootstrap() OpenChatBootstrap {
 	mu.RLock()
 	defer mu.RUnlock()
 	return OpenChatBootstrap{
-		UserSpecs:                  append([]string(nil), openChatBootstrap.UserSpecs...),
-		BotSpecs:                   append([]string(nil), openChatBootstrap.BotSpecs...),
-		SSHDefaultOwners:           append([]string(nil), openChatBootstrap.SSHDefaultOwners...),
-		SSHKeySpecs:                append([]string(nil), openChatBootstrap.SSHKeySpecs...),
-		SSHServerSpecs:             append([]string(nil), openChatBootstrap.SSHServerSpecs...),
-		SSHKeyGrantSpecs:           append([]string(nil), openChatBootstrap.SSHKeyGrantSpecs...),
-		SSHServerGrantSpecs:        append([]string(nil), openChatBootstrap.SSHServerGrantSpecs...),
-		OpencodeDefaultOwners:      append([]string(nil), openChatBootstrap.OpencodeDefaultOwners...),
-		OpencodeProjectSpecs:       append([]string(nil), openChatBootstrap.OpencodeProjectSpecs...),
-		DockerSandboxDefaultOwners: append([]string(nil), openChatBootstrap.DockerSandboxDefaultOwners...),
-		DockerSandboxSpecs:         append([]string(nil), openChatBootstrap.DockerSandboxSpecs...),
-		GitDefaultOwners:           append([]string(nil), openChatBootstrap.GitDefaultOwners...),
-		GitTokenSpecs:              append([]string(nil), openChatBootstrap.GitTokenSpecs...),
-		GitRepositorySpecs:         append([]string(nil), openChatBootstrap.GitRepositorySpecs...),
-		GitWorkspaceSpecs:          append([]string(nil), openChatBootstrap.GitWorkspaceSpecs...),
-		GitWorkspaceGrantSpecs:     append([]string(nil), openChatBootstrap.GitWorkspaceGrantSpecs...),
-		GitTriggerSpecs:            append([]string(nil), openChatBootstrap.GitTriggerSpecs...),
-		MCPDefaultOwners:           append([]string(nil), openChatBootstrap.MCPDefaultOwners...),
-		MCPServerSpecs:             append([]string(nil), openChatBootstrap.MCPServerSpecs...),
-		IntegrationBootstrap:       cloneSectionMap(openChatBootstrap.IntegrationBootstrap),
-		IntegrationConfig:          cloneSectionMap(openChatBootstrap.IntegrationConfig),
+		UserSpecs:                     append([]string(nil), openChatBootstrap.UserSpecs...),
+		BotSpecs:                      append([]string(nil), openChatBootstrap.BotSpecs...),
+		SSHDefaultOwners:              append([]string(nil), openChatBootstrap.SSHDefaultOwners...),
+		SSHKeySpecs:                   append([]string(nil), openChatBootstrap.SSHKeySpecs...),
+		SSHServerSpecs:                append([]string(nil), openChatBootstrap.SSHServerSpecs...),
+		SSHKeyGrantSpecs:              append([]string(nil), openChatBootstrap.SSHKeyGrantSpecs...),
+		SSHServerGrantSpecs:           append([]string(nil), openChatBootstrap.SSHServerGrantSpecs...),
+		OpencodeDefaultOwners:         append([]string(nil), openChatBootstrap.OpencodeDefaultOwners...),
+		OpencodeProjectSpecs:          append([]string(nil), openChatBootstrap.OpencodeProjectSpecs...),
+		MsgmateSandboxesDefaultOwners: append([]string(nil), openChatBootstrap.MsgmateSandboxesDefaultOwners...),
+		MsgmateSandboxesSpecs:         append([]string(nil), openChatBootstrap.MsgmateSandboxesSpecs...),
+		GitDefaultOwners:              append([]string(nil), openChatBootstrap.GitDefaultOwners...),
+		GitTokenSpecs:                 append([]string(nil), openChatBootstrap.GitTokenSpecs...),
+		GitRepositorySpecs:            append([]string(nil), openChatBootstrap.GitRepositorySpecs...),
+		GitWorkspaceSpecs:             append([]string(nil), openChatBootstrap.GitWorkspaceSpecs...),
+		GitWorkspaceGrantSpecs:        append([]string(nil), openChatBootstrap.GitWorkspaceGrantSpecs...),
+		GitTriggerSpecs:               append([]string(nil), openChatBootstrap.GitTriggerSpecs...),
+		MCPDefaultOwners:              append([]string(nil), openChatBootstrap.MCPDefaultOwners...),
+		MCPServerSpecs:                append([]string(nil), openChatBootstrap.MCPServerSpecs...),
+		IntegrationBootstrap:          cloneSectionMap(openChatBootstrap.IntegrationBootstrap),
+		IntegrationConfig:             cloneSectionMap(openChatBootstrap.IntegrationConfig),
 	}
 }

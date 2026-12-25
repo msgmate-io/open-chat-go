@@ -25,3 +25,17 @@ func TestEncryptedConfigSupportDeclarations(t *testing.T) {
 		t.Fatalf("unexpected declarations: %#v", decls)
 	}
 }
+
+func TestEncryptedConfigSupportCanonicalAndLegacyAlias(t *testing.T) {
+	ClearEncryptedConfigSupportForTests()
+	t.Cleanup(ClearEncryptedConfigSupportForTests)
+
+	RegisterEncryptedConfigSupport("msgmate_sandboxes", "kubeconfig")
+	RegisterEncryptedConfigSupport("docker_sandbox", "kubeconfig")
+	if !IntegrationSupportsEncryptedConfigKey("msgmate_sandboxes", "kubeconfig") {
+		t.Fatal("canonical msgmate_sandboxes.kubeconfig must be declared")
+	}
+	if !IntegrationSupportsEncryptedConfigKey("docker_sandbox", "kubeconfig") {
+		t.Fatal("legacy docker_sandbox.kubeconfig alias must stay declared")
+	}
+}
