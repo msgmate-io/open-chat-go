@@ -7,7 +7,12 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("vike-react/usePageContext", () => ({ usePageContext: () => ({}) }));
 vi.mock("vike/client/router", () => ({ navigate: vi.fn() }));
 
-import { ConfirmableActionWidget, type ConfirmableAction } from "./ConfirmableActionWidget";
+import {
+  ConfirmableActionWidget,
+  buildConfirmableActionExecuteBody,
+  postConfirmableActionExecute,
+  type ConfirmableAction,
+} from "./ConfirmableActionWidget";
 
 // The msgmate coder renders its confirmable actions inline (one widget per
 // confirmed tool call) instead of letting the core draw a separate widget plus
@@ -171,5 +176,122 @@ describe("ConfirmableActionWidget phase rendering", () => {
     );
 
     expect(html).not.toContain("Switch to autonomous");
+  });
+
+  it("renders an admin password prompt and password input for a pending admin-password action", () => {
+    const html = renderToStaticMarkup(
+      <ConfirmableActionWidget
+        {...baseProps}
+        action={makeAction({
+          requires_admin_password: true,
+          admin_password_prompt: "Confirm this server config change with your admin password",
+        })}
+      />,
+    );
+
+    expect(html).toContain("Confirm this server config change with your admin password");
+    expect(html).toContain('type="password"');
+    expect(html).toMatch(/autocomplete="current-password"/i);
+    expect(html).toContain("Admin account password");
+    expect(html).toContain("Confirm and execute");
+  });
+
+  it("keeps normal actions free of an admin password input", () => {
+    const html = renderToStaticMarkup(
+      <ConfirmableActionWidget {...baseProps} action={makeAction()} />,
+    );
+
+    expect(html).not.toContain('type="password"');
+    expect(html).not.toContain("admin password");
+  });
+});
+
+describe("confirmable action execute request", () => {
+  it("requires a non-empty admin password for an admin-password action", () => {
+    const action = makeAction({ requires_admin_password: true });
+    const missing = buildConfirmableActionExecuteBody(action, { path: "a" }, true, "");
+    expect(missing.body).toBeNull();
+    expect(missing.error).toContain("Admin password is required");
+
+    const whitespace = buildConfirmableActionExecuteBody(action, { path: "a" }, true, "   ");
+    expect(whitespace.body).toBeNull();
+
+    const valid = buildConfirmableActionExecuteBody(action, { path: "a" }, true, "AdminPassw0rd!");
+    expect(valid.error).toBeUndefined();
+    expect(valid.body).toEqual({
+      input: { path: "a" },
+      continue_after_execute: true,
+      admin_password: "AdminPassw0rd!",
+    });
+  });
+
+  it("leaves normal action execute bodies unchanged", () => {
+    const action = makeAction();
+    const built = buildConfirmableActionExecuteBody(action, { command: "ls" }, false, "ignored");
+    expect(built.body).toEqual({
+      input: { command: "ls" },
+      continue_after_execute: false,
+    });
+    expect("admin_password" in (built.body ?? {})).toBe(false);
+  });
+
+  it("posts the password in the JSON body and surfaces a retryable wrong-password error", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      new Response(
+        JSON.stringify({ success: false, status: "admin_password_incorrect", error: "Admin password is incorrect" }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const built = buildConfirmableActionExecuteBody(
+        makeAction({ action_id: "act-pw", requires_admin_password: true }),
+        { path: "server.yaml" },
+        true,
+        "AdminPassw0rd!",
+      );
+      if (!built.body) {
+        throw new Error("expected an execute body");
+      }
+      const result = await postConfirmableActionExecute("chat-1", "msg-1", "act-pw", built.body);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe("/api/v1/chats/chat-1/messages/msg-1/confirm-actions/act-pw/execute");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toEqual({
+        input: { path: "server.yaml" },
+        continue_after_execute: true,
+        admin_password: "AdminPassw0rd!",
+      });
+      expect(result.response.ok).toBe(false);
+      expect(result.response.status).toBe(401);
+      expect(result.failureMessage).toBe("Admin password is incorrect");
+      expect(result.payload?.status).toBe("admin_password_incorrect");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("normalizes a successful execute response", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      new Response(JSON.stringify({ success: true, status: "executed", action_id: "act-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const built = buildConfirmableActionExecuteBody(makeAction({ action_id: "act-1" }), { command: "ls" }, false, "");
+      if (!built.body) {
+        throw new Error("expected an execute body");
+      }
+      const result = await postConfirmableActionExecute("chat-1", "msg-1", "act-1", built.body);
+      expect(result.response.ok).toBe(true);
+      expect(result.payload?.success).toBe(true);
+      const [, init] = fetchMock.mock.calls[0];
+      expect(JSON.parse(String(init?.body))).toEqual({ input: { command: "ls" }, continue_after_execute: false });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

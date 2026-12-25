@@ -17,11 +17,28 @@ type ToolTypeDefinition struct {
 	Type                   string                 `json:"type"`
 	RequiresInit           bool                   `json:"requires_init"`
 	RequiresConfirmation   bool                   `json:"requires_confirmation"`
+	RequiresAdminPassword  bool                   `json:"requires_admin_password,omitempty"`
+	AdminPasswordPrompt    string                 `json:"admin_password_prompt,omitempty"`
 	CallTypeName           string                 `json:"call_type_name"`
 	InitTypeName           string                 `json:"init_type_name,omitempty"`
 	CallSchema             map[string]interface{} `json:"call_schema"`
 	InitSchema             map[string]interface{} `json:"init_schema,omitempty"`
 	ToolInitConfigPathHint string                 `json:"tool_init_config_path_hint,omitempty"`
+}
+
+// toolAdminPasswordStepUp reads the optional admin-password step-up policy a
+// tool declares. It mirrors the fields that travel to confirmable action
+// payloads and the integration overview, so the tools catalog can show them too.
+func toolAdminPasswordStepUp(tool msgmate.Tool) (bool, string) {
+	if tool == nil {
+		return false, ""
+	}
+	if provider, ok := tool.(msgmate.ConfirmationPolicyProvider); ok {
+		if policy := provider.GetConfirmationPolicy(); policy != nil && policy.RequireAdminPassword {
+			return true, strings.TrimSpace(policy.AdminPasswordPrompt)
+		}
+	}
+	return false, ""
 }
 
 type ToolsTypingResponse struct {
@@ -129,16 +146,19 @@ func toToolTypeDefinition(tool msgmate.Tool) ToolTypeDefinition {
 		initSchema = addSchemaTitle(resolved, initTypeName)
 	}
 
+	requiresAdminPassword, adminPasswordPrompt := toolAdminPasswordStepUp(tool)
 	def := ToolTypeDefinition{
-		Name:                 tool.GetToolName(),
-		FunctionName:         tool.GetToolFunctionName(),
-		Type:                 strings.TrimSpace(tool.GetToolType()),
-		RequiresInit:         tool.GetRequiresInit(),
-		RequiresConfirmation: tool.GetRequiresConfirmation(),
-		CallTypeName:         callTypeName,
-		InitTypeName:         initTypeName,
-		CallSchema:           callSchema,
-		InitSchema:           initSchema,
+		Name:                  tool.GetToolName(),
+		FunctionName:          tool.GetToolFunctionName(),
+		Type:                  strings.TrimSpace(tool.GetToolType()),
+		RequiresInit:          tool.GetRequiresInit(),
+		RequiresConfirmation:  tool.GetRequiresConfirmation(),
+		RequiresAdminPassword: requiresAdminPassword,
+		AdminPasswordPrompt:   adminPasswordPrompt,
+		CallTypeName:          callTypeName,
+		InitTypeName:          initTypeName,
+		CallSchema:            callSchema,
+		InitSchema:            initSchema,
 	}
 	if def.RequiresInit {
 		def.ToolInitConfigPathHint = "shared_config.tool_init." + def.Name
