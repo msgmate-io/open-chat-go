@@ -29,6 +29,21 @@ func TestEnsureDefaultServersAddsBuiltins(t *testing.T) {
 	}
 }
 
+// Bundled native/desktop clients serve the same frontend and rely on the
+// account-management integration's defaults: device login is enabled and its
+// login tile is expanded unless the user/deployment explicitly configures it.
+// The built-in server entries must therefore not inject a disabling override.
+func TestDefaultServersDoNotDisableDeviceLogin(t *testing.T) {
+	cfg := EnsureDefaultServers(Config{})
+	for _, server := range cfg.Servers {
+		for _, key := range []string{"OCI_DEVICE_LOGIN_ENABLED", "OCI_DEVICE_LOGIN_VISIBLE_BY_DEFAULT"} {
+			if _, exists := server.RuntimeEnv[key]; exists {
+				t.Fatalf("default server %q unexpectedly overrides %s", server.ID, key)
+			}
+		}
+	}
+}
+
 func TestEnsureDefaultServersPreservesCustomEntries(t *testing.T) {
 	cfg := EnsureDefaultServers(Config{
 		Servers: []ServerConfig{

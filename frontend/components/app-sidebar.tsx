@@ -105,11 +105,18 @@ export function AppSidebar({
     user?.is_admin ? "/api/v1/integrations/list" : null,
     fetcher,
   );
+  const { data: accountManagementConfig } = useSWR<{ device_login_enabled?: boolean }>(
+    user ? "/api/v1/integrations/account_management/config" : null,
+    fetcher,
+  );
   const isAdminIntegrationActive = Boolean(
     integrations?.rows?.some((integration) => integration.name === "admin"),
   );
   const hasAccountManagement = Boolean(
     integrations?.rows?.some((integration) => integration.name === "account_management"),
+  );
+  const deviceLoginAvailable = Boolean(
+    user && accountManagementConfig && accountManagementConfig.device_login_enabled !== false,
   );
   // ci#1143: model management moved out of the private `admin` integration into
   // the dedicated `model_selector` integration; prefer it when it is active.
@@ -159,6 +166,12 @@ export function AppSidebar({
         url: "/integrations/account_management/impersonation",
       });
     }
+    if (deviceLoginAvailable) {
+      profileItems.push({
+        title: "Devices",
+        url: "/integrations/account_management/devices",
+      });
+    }
     const items = [
       {
         ...profileNavItem,
@@ -175,7 +188,7 @@ export function AppSidebar({
       },
     ];
     return items;
-  }, [isAdminIntegrationActive, hasAccountManagement, user?.is_admin]);
+  }, [isAdminIntegrationActive, hasAccountManagement, deviceLoginAvailable, user?.is_admin]);
 
   return (
     <Sidebar collapsible="icon" {...props}>
