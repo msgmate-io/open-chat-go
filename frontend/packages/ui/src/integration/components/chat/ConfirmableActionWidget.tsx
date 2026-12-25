@@ -29,6 +29,8 @@ export type ConfirmableAction = {
   result?: unknown;
   execution_error?: string;
   continue_after_execute?: boolean;
+  requires_admin_password?: boolean;
+  admin_password_prompt?: string;
 };
 
 type ConfirmableActionExecuteResponse = {
@@ -36,6 +38,82 @@ type ConfirmableActionExecuteResponse = {
   status?: string;
   error?: string;
 };
+
+export type ConfirmableActionExecuteBody = {
+  input: Record<string, unknown>;
+  continue_after_execute: boolean;
+  admin_password?: string;
+};
+
+/**
+ * Build the execute request body. For an action whose confirmation policy
+ * requires admin-password step-up, the password must be non-empty and is sent
+ * only as the top-level admin_password field; normal actions never gain that
+ * field, keeping their request byte-compatible.
+ */
+export function buildConfirmableActionExecuteBody(
+  action: ConfirmableAction,
+  input: Record<string, unknown>,
+  continueAfterExecute: boolean,
+  adminPassword: string,
+): { body: ConfirmableActionExecuteBody | null; error?: string } {
+  if (action.requires_admin_password && adminPassword.trim() === "") {
+    return { body: null, error: "Admin password is required to execute this action." };
+  }
+  const body: ConfirmableActionExecuteBody = {
+    input,
+    continue_after_execute: continueAfterExecute,
+  };
+  if (action.requires_admin_password) {
+    body.admin_password = adminPassword;
+  }
+  return { body };
+}
+
+/**
+ * POST the execute request and normalize the server response into a retryable
+ * failure message. A wrong admin password returns 401 JSON with an `error`
+ * field; the response is passed back so the widget can keep the action pending
+ * and show the inline error.
+ */
+export async function postConfirmableActionExecute(
+  chatUUID: string,
+  messageUUID: string,
+  actionID: string,
+  body: ConfirmableActionExecuteBody,
+): Promise<{
+  response: Response;
+  payload?: ConfirmableActionExecuteResponse;
+  failureMessage: string;
+}> {
+  const response = await fetch(
+    `/api/v1/chats/${chatUUID}/messages/${messageUUID}/confirm-actions/${actionID}/execute`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+  let payload: ConfirmableActionExecuteResponse | undefined;
+  let failureMessage = "Execution failed.";
+  const contentType = (response.headers.get("content-type") || "").toLowerCase();
+  if (contentType.includes("application/json")) {
+    try {
+      payload = (await response.json()) as ConfirmableActionExecuteResponse;
+      if (payload?.error) {
+        failureMessage = payload.error;
+      }
+    } catch {
+      // Keep the generic failure message when the body is not valid JSON.
+    }
+  } else {
+    const textMessage = await response.text();
+    if (textMessage.trim() !== "") {
+      failureMessage = textMessage;
+    }
+  }
+  return { response, payload, failureMessage };
+}
 
 /**
  * The control object handed to `extraActions` so an integration can offer a
@@ -193,6 +271,7 @@ export function ConfirmableActionWidget({
     autoExpandRef.current = autoExpand;
   }, [autoExpand]);
   const [continueAfterExecute, setContinueAfterExecute] = useState(Boolean(action.continue_after_execute));
+  const [adminPassword, setAdminPassword] = useState("");
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [unlockPassphrase, setUnlockPassphrase] = useState("");
   const [unlockBusy, setUnlockBusy] = useState(false);
@@ -269,35 +348,32 @@ export function ConfirmableActionWidget({
       setError(executionBlockedReason || "Action cannot be executed yet.");
       return;
     }
+    const built = buildConfirmableActionExecuteBody(
+      action,
+      parsedInput,
+      continueAfterExecute,
+      adminPassword,
+    );
+    if (!built.body) {
+      setError(built.error || "Admin password is required to execute this action.");
+      if (action.requires_admin_password) {
+        setAdminPassword("");
+      }
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch(
-        `/api/v1/chats/${chatUUID}/messages/${messageUUID}/confirm-actions/${action.action_id}/execute`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ input: parsedInput, continue_after_execute: continueAfterExecute }),
-        }
+      const { response, payload, failureMessage } = await postConfirmableActionExecute(
+        chatUUID,
+        messageUUID,
+        action.action_id,
+        built.body,
       );
-      let failureMessage = "Execution failed.";
-      const contentType = (response.headers.get("content-type") || "").toLowerCase();
-      if (contentType.includes("application/json")) {
-        const payload = (await response.json()) as ConfirmableActionExecuteResponse;
-        if (response.ok && payload.success) {
-          onExecuted?.();
-          return;
-        }
-        if (payload.error) {
-          failureMessage = payload.error;
-        }
-      } else {
-        const textMessage = await response.text();
-        if (textMessage.trim() !== "") {
-          failureMessage = textMessage;
-        }
+      if (response.ok && payload?.success) {
+        onExecuted?.();
+        return;
       }
-
       setError(failureMessage);
       if (serverUUID && isUnlockRequiredError(failureMessage)) {
         setUnlockOpen(true);
@@ -312,6 +388,10 @@ export function ConfirmableActionWidget({
       setError(err instanceof Error ? err.message : "Execution failed");
     } finally {
       setBusy(false);
+      if (action.requires_admin_password) {
+        // Clear the step-up password after every attempt; never persist it.
+        setAdminPassword("");
+      }
     }
   };
 
@@ -438,6 +518,32 @@ export function ConfirmableActionWidget({
                     </div>
                   </CollapsibleContent>
                 </Collapsible>
+
+                {action.requires_admin_password ? (
+                  <div className="space-y-1 rounded-md border border-amber-500/30 bg-amber-500/5 p-2">
+                    <label
+                      htmlFor={`confirmable-action-admin-password-${action.action_id}`}
+                      className="block"
+                    >
+                      <Text type={TextTypes.Body7} color="muted">
+                        {action.admin_password_prompt ||
+                          "Enter your admin account password to confirm this action."}
+                      </Text>
+                    </label>
+                    <Input
+                      id={`confirmable-action-admin-password-${action.action_id}`}
+                      type="password"
+                      autoComplete="current-password"
+                      placeholder="Admin account password"
+                      value={adminPassword}
+                      onChange={(event) => setAdminPassword(event.target.value)}
+                      disabled={busy || executionBlocked}
+                    />
+                    <Text type={TextTypes.Body7} color="muted" className="text-[11px]">
+                      Verified by the server for this action only; never sent to the model or stored in the chat.
+                    </Text>
+                  </div>
+                ) : null}
 
                 {executionBlocked ? (
                   <Text type={TextTypes.Body7} color="destructive">{executionBlockedReason}</Text>

@@ -33,6 +33,33 @@ prompt. The client approves or rejects it and, on approval, executes it with:
 POST /api/v1/chats/{chat_uuid}/messages/{message_uuid}/confirm-actions/{action_id}/execute
 ```
 
+For a tool whose confirmation policy requires admin-password step-up, the
+confirmable action payload carries `requires_admin_password: true` (plus an
+optional `admin_password_prompt`). Executing it requires an authenticated admin
+session and the admin account's current password in the request body:
+
+```json
+{
+  "input": { "...": "proposed tool parameters" },
+  "continue_after_execute": true,
+  "admin_password": "current admin account password"
+}
+```
+
+The server verifies the password against the current admin user's stored hash
+before running the tool. The password is never passed to the tool, model,
+message metadata, tool result or logs. Failure statuses keep the action pending
+and retryable:
+
+| Status | Meaning |
+| --- | --- |
+| `400` | `admin_password` is missing for an admin-password action |
+| `401` | `admin_password` is incorrect |
+| `403` | the caller is not an admin, or the admin account has no password configured |
+
+Admin-password actions always pause for confirmation; trust/autonomous approval
+cannot auto-approve them.
+
 ## Turn timeline and tool-call widgets
 
 A tool-using agent produces an interleaved stream: it reasons, calls a tool,
