@@ -44,10 +44,14 @@ if git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
   if [ -n "$source_sha" ]; then
     subject="$(git -C "$repo" log -1 --format=%s HEAD 2>/dev/null || true)"
     case "$subject" in
-      '[Dev promotion] Promote dev -> main'*)
-        # Read the raw commit header rather than `HEAD^2` so this also works in
-        # a shallow (depth=1) checkout where the parent object itself is absent.
-        # A promotion merge commit has two parent lines: old main, then dev tip.
+      *'[Dev promotion] Promote dev -> main'*)
+        # Forgejo wraps a merged promotion PR's subject as
+        # "Merge pull request '[Dev promotion] Promote dev -> main ...' (#N)
+        # from dev into main", while some hosts keep the marker directly as the
+        # subject; match the marker anywhere. Read the raw commit header rather
+        # than `HEAD^2` so this also works in a shallow (depth=1) checkout where
+        # the parent object itself is absent. A promotion merge commit has two
+        # parent lines: old main, then dev tip.
         promoted_sha="$(git -C "$repo" cat-file -p HEAD 2>/dev/null \
           | awk '/^parent / { n++; if (n == 2) { print $2; exit } }')"
         if [ -n "$promoted_sha" ]; then
