@@ -91,6 +91,16 @@ else
 fi
 rm -rf "$fixture"
 
+# 7. Dropping the GO_REF build-arg must trip the guard (ci#1914).
+fixture="$(make_fixture)"
+sed -i -E 's#--build-arg "?GO_REF=[^"[:space:]]*"?##g' "$fixture/$workflow_rel"
+if bash "$guard" --root "$fixture" >/dev/null 2>&1; then
+  failed "guard accepts a workflow that warms the Go cache without a GO_REF build-arg"
+else
+  pass "guard rejects a workflow without the GO_REF build-arg"
+fi
+rm -rf "$fixture"
+
 if [ "$failures" -ne 0 ]; then
   echo "FAILED: ${failures} assertion(s)" >&2
   exit 1
