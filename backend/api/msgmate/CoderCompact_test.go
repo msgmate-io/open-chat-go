@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/msgmate-io/open-chat-go-community-coder-integration/coder"
+	"git.msgmate.io/open-chat/open-chat-go-community-coder-integration/coder"
 )
 
 // ci#394 gap 7 (ticket ci#957): the coder_compact runner folds a transcript

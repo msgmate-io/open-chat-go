@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	client "github.com/msgmate-io/go-client-integration/goclient"
+	client "git.msgmate.io/open-chat/open-chat-go-golang-client/goclient"
 	"gorm.io/gorm"
 )
 

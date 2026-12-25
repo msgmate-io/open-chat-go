@@ -13,7 +13,7 @@ import (
 	// Definition hooks (backend/agentdefaults). The production binary links it
 	// via the generated side-effect imports, but this package's test binary
 	// does not, so register it explicitly or ApplyAgentChatSetup is a no-op.
-	_ "github.com/msgmate-io/open-chat-go-community-coder-integration/integration"
+	_ "git.msgmate.io/open-chat/open-chat-go-community-coder-integration/integration"
 )
 
 // ci#756: a chat created directly against a repository must receive the same
@@ -33,7 +33,7 @@ func TestCreateChatAppliesNativeCoderDevSetupFromRepoTags(t *testing.T) {
 		"backend": "litellm",
 		"tool_init": map[string]interface{}{
 			"coder_select_workspace": map[string]interface{}{
-				"git_repo": "https://github.com/msgmate-io/open-chat-go.git",
+				"git_repo": "https://git.msgmate.io/open-chat/open-chat-go.git",
 			},
 		},
 	}

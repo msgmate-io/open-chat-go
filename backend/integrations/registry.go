@@ -13,7 +13,9 @@ import (
 	"strings"
 	"sync"
 
-	extiface "github.com/msgmate-io/go-integration-interface/integrationinterface"
+	"backend/integrationnames"
+
+	extiface "git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 )
 
 var (
@@ -24,6 +26,12 @@ var (
 
 func normalizeIntegrationName(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
+}
+
+// ResolveIntegrationNameAlias resolves a deprecated integration name to its
+// canonical name and reports whether it was a legacy alias.
+func ResolveIntegrationNameAlias(name string) (string, bool) {
+	return integrationnames.Resolve(name)
 }
 
 func normalizeFrontendRoute(route string) string {
@@ -436,7 +444,8 @@ func Has(name string) bool {
 	EnsureLoaded()
 	registryMu.RLock()
 	defer registryMu.RUnlock()
-	_, ok := registry[normalizeIntegrationName(name)]
+	canonical, _ := ResolveIntegrationNameAlias(name)
+	_, ok := registry[canonical]
 	return ok
 }
 
@@ -490,7 +499,8 @@ func Get(name string) (extiface.Definition, bool) {
 	EnsureLoaded()
 	registryMu.RLock()
 	defer registryMu.RUnlock()
-	def, ok := registry[normalizeIntegrationName(name)]
+	canonical, _ := ResolveIntegrationNameAlias(name)
+	def, ok := registry[canonical]
 	return def, ok
 }
 
@@ -498,7 +508,8 @@ func Call(name string, functionName string, ctx context.Context, payload map[str
 	EnsureLoaded()
 	registryMu.RLock()
 	defer registryMu.RUnlock()
-	def, ok := registry[normalizeIntegrationName(name)]
+	canonical, _ := ResolveIntegrationNameAlias(name)
+	def, ok := registry[canonical]
 	if !ok {
 		return nil, fmt.Errorf("integration %q not registered", name)
 	}

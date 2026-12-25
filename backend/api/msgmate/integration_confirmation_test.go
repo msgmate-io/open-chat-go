@@ -6,7 +6,7 @@ import (
 
 	tooldefs "backend/api/msgmate/tools"
 	"backend/database"
-	integrationinterface "github.com/msgmate-io/go-integration-interface/integrationinterface"
+	integrationinterface "git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 )
 
 type integrationConfirmationSessionAlias struct {

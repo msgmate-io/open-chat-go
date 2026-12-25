@@ -42,7 +42,7 @@ func TestWorkspaceRootPlanNonTempHasNoGitStep(t *testing.T) {
 // A repository-backed temp workspace clones only when no checkout is present, so
 // double provisioning of the same root is safe.
 func TestTempWorkspaceRootPlanRepoLeavesExistingRootAlone(t *testing.T) {
-	const repo = "https://github.com/msgmate-io/open-chat-go.git"
+	const repo = "https://git.msgmate.io/open-chat/open-chat-go.git"
 	plan, err := NewWorkspaceRootPlan(TempWorkspaceRootSpec("ws-temp", tempRootTestRoot, repo))
 	if err != nil {
 		t.Fatalf("plan: %v", err)
@@ -165,7 +165,7 @@ func TestOpenAutoSandboxPlansTempRoot(t *testing.T) {
 		Provider:    "coder",
 		OwnerUUID:   "owner-1",
 		AutoSandbox: true,
-		Repo:        "https://github.com/msgmate-io/open-chat-go.git",
+		Repo:        "https://git.msgmate.io/open-chat/open-chat-go.git",
 		Shell:       ShellSpec{WorkDir: tempRootTestRoot},
 	}); err != nil {
 		t.Fatalf("open: %v", err)
@@ -173,7 +173,7 @@ func TestOpenAutoSandboxPlansTempRoot(t *testing.T) {
 	if !root.gotSpec.Temp {
 		t.Fatalf("provisioner spec = %#v, want Temp=true", root.gotSpec)
 	}
-	if root.gotSpec.Repo != "https://github.com/msgmate-io/open-chat-go.git" {
+	if root.gotSpec.Repo != "https://git.msgmate.io/open-chat/open-chat-go.git" {
 		t.Fatalf("provisioner spec repo = %q", root.gotSpec.Repo)
 	}
 }

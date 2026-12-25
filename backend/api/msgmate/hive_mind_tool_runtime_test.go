@@ -9,7 +9,7 @@ import (
 	wsapi "backend/api/websocket"
 	"backend/database"
 
-	client "github.com/msgmate-io/go-client-integration/goclient"
+	client "git.msgmate.io/open-chat/open-chat-go-golang-client/goclient"
 )
 
 // hiveMindLookupTestToolName is a stand-in for the hive-mind integration's

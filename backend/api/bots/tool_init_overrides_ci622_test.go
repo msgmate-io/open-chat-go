@@ -19,7 +19,7 @@ func TestApplyInteractionConfigOverridesCi622SelectorOverride(t *testing.T) {
 	}
 	selector := map[string]interface{}{
 		"auto_sandbox": true,
-		"git_repo":     "https://github.com/msgmate-io/open-chat-go.git",
+		"git_repo":     "https://git.msgmate.io/open-chat/open-chat-go.git",
 		"mode":         "plan",
 		"interaction":  "autonomous",
 	}

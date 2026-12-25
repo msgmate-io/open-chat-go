@@ -5,7 +5,7 @@ package cmd
 import (
 	"fmt"
 
-	sshintegration "github.com/msgmate-io/ssh-integration"
+	sshintegration "git.msgmate.io/msgmate-io/open-chat-go-ssh-integration"
 	"gorm.io/gorm"
 )
 

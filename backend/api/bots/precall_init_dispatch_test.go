@@ -2,11 +2,11 @@ package bots
 
 import (
 	"backend/database"
-	"github.com/msgmate-io/open-chat-go-community-coder-integration/coder"
 	"encoding/json"
+	"git.msgmate.io/open-chat/open-chat-go-community-coder-integration/coder"
 	"testing"
 
-	toolinterface "github.com/msgmate-io/go-tool-interface/toolinterface"
+	toolinterface "git.msgmate.io/open-chat/open-chat-go-tool-interface/toolinterface"
 )
 
 // The real `coder_bash` / `coder_select_workspace` definitions are shipped by

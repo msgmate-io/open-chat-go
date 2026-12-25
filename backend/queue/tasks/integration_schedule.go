@@ -8,8 +8,8 @@ import (
 
 	"backend/workqueue"
 
+	"git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 	"github.com/hibiken/asynq"
-	"github.com/msgmate-io/go-integration-interface/integrationinterface"
 )
 
 // HandleIntegrationSchedule runs an integration-owned scheduled task. It is

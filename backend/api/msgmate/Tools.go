@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	extiface "github.com/msgmate-io/go-tool-interface/toolinterface"
+	extiface "git.msgmate.io/open-chat/open-chat-go-tool-interface/toolinterface"
 )
 
 type Tool interface {

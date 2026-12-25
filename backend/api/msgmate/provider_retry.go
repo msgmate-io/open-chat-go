@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	client "github.com/msgmate-io/go-client-integration/goclient"
+	client "git.msgmate.io/open-chat/open-chat-go-golang-client/goclient"
 )
 
 // Cap on provider retry attempts so a misconfigured chat can never spin an

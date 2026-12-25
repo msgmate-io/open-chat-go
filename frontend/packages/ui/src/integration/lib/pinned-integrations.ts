@@ -44,7 +44,13 @@ export function readableIntegrationTitle(name: string): string {
   return raw
     .split(/[_\-./\s]+/)
     .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .map((part) => {
+      const lower = part.toLowerCase();
+      if (lower === "msgmate") {
+        return "MsgMate";
+      }
+      return part.charAt(0).toUpperCase() + part.slice(1);
+    })
     .join(" ");
 }
 

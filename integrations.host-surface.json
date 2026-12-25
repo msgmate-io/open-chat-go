@@ -25,7 +25,7 @@
   },
   "host_version": 6,
   "requirements": [
-    "github.com/msgmate-io/go-tool-interface v0.0.0",
+    "git.msgmate.io/open-chat/open-chat-go-tool-interface v0.0.0",
     "github.com/urfave/cli/v3 v3.11.0",
     "gorm.io/gorm v1.25.12"
   ],

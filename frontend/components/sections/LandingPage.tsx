@@ -39,6 +39,8 @@ import { MobileServerSelector } from "@/components/mobile/MobileServerSelector";
 import { isMobileAppRuntime } from "@open-chat-go/ui";
 import {
     SIGNUP_UNAVAILABLE_INTEGRATION_ABSENT_MESSAGE,
+    isDeviceLoginEnabled,
+    isDeviceLoginVisibleByDefault,
     landingTabForPathname,
     useAccountManagementGate,
     type AccountManagementPublicConfig,
@@ -451,6 +453,10 @@ export function LandingHero({
                             googleLoginEnabled={Boolean(accountManagementConfig?.google_signup_enabled)}
                             googleLoginVisibleByDefault={
                                 accountManagementConfig?.google_login_visible_by_default === true
+                            }
+                            deviceLoginEnabled={isDeviceLoginEnabled(accountManagementConfig)}
+                            deviceLoginVisibleByDefault={
+                                isDeviceLoginVisibleByDefault(accountManagementConfig)
                             }
                             googleClientID={accountManagementConfig?.google_client_id}
                             googleLoginRedirectURL={accountManagementConfig?.google_signup_redirect_url}
