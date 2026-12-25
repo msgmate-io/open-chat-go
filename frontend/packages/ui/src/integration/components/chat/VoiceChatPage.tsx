@@ -8,6 +8,18 @@ import { MessagesView } from "./MessagesView";
 import { usePartialMessageStore } from "./PartialMessages";
 import { fetcher } from "../../lib/utils";
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@open-chat-go/ui";
+import {
+  buildAudioConfigMessage,
+  computeRmsLevel,
+  decodeBase64Audio,
+  encodePcm16le,
+  parseAudioChunkPayload,
+  parseInputLevelPayload,
+  parseTranscriptPayload,
+  normaliseVoiceSessionState,
+  voiceStatusLabel,
+  rmsToDisplayLevel,
+} from "./voiceStream";
 
 type VoiceSessionResponse = {
   session_uuid: string;
@@ -71,19 +83,6 @@ function VoiceLevelIndicator({ level, connected }: { level: number; connected: b
       </div>
     </div>
   );
-}
-
-function decodeBase64Audio(encoded: string): ArrayBuffer | null {
-  try {
-    const binary = window.atob(encoded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return bytes.buffer as ArrayBuffer;
-  } catch {
-    return null;
-  }
 }
 
 function VoiceComposer({ chatUUID }: { chatUUID: string }) {
@@ -318,17 +317,15 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
     }
     switch (payload?.type) {
       case "voice_input_level": {
-        const parsedLevel = Number(content?.level);
-        if (Number.isFinite(parsedLevel)) {
-          setLevel(Math.max(0, Math.min(1, parsedLevel)));
+        const parsedLevel = parseInputLevelPayload(content);
+        if (parsedLevel !== null) {
+          setLevel(parsedLevel);
         }
         return;
       }
       case "voice_session_state": {
-        const nextState = String(content?.state || "").trim();
-        if (nextState) {
-          setSessionState(nextState);
-        }
+        const nextState = normaliseVoiceSessionState(content?.state);
+        setSessionState(nextState);
         const error = String(content?.last_error || "").trim();
         if (error) {
           setLastError(error);
@@ -337,13 +334,13 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
         return;
       }
       case "voice_transcript_partial": {
-        const text = String(content?.text || "").trim();
+        const text = parseTranscriptPayload(content);
         setPartialTranscript(text);
         upsertVoiceDraft(text, scopedSessionUUID);
         return;
       }
       case "voice_transcript_committed": {
-        const text = String(content?.text || "").trim();
+        const text = parseTranscriptPayload(content);
         if (text) {
           setCommittedTranscript(text);
           upsertVoiceDraft(text, scopedSessionUUID);
@@ -353,7 +350,7 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
         return;
       }
       case "voice_audio_chunk": {
-        const encoded = String(content?.audio_base64 || "");
+        const encoded = parseAudioChunkPayload(content);
         if (encoded) {
           enqueueAssistantAudio(encoded);
         }
@@ -465,7 +462,7 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
     const sampleRate = Math.round(context.sampleRate || 16000);
 
     if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "audio_config", encoding: "pcm_s16le", sample_rate: sampleRate }));
+      ws.send(JSON.stringify(buildAudioConfigMessage(sampleRate)));
     }
 
     const source = context.createMediaStreamSource(stream);
@@ -474,18 +471,11 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
     captureProcessorRef.current = processor;
     processor.onaudioprocess = (event) => {
       const input = event.inputBuffer.getChannelData(0);
-      const pcm = new Int16Array(input.length);
-      let sumSquares = 0;
-      for (let i = 0; i < input.length; i += 1) {
-        const sample = Math.max(-1, Math.min(1, input[i]));
-        pcm[i] = sample < 0 ? Math.round(sample * 32768) : Math.round(sample * 32767);
-        sumSquares += sample * sample;
-      }
-      const localRms = input.length > 0 ? Math.sqrt(sumSquares / input.length) : 0;
-      setLocalLevel(Math.min(1, localRms * 4));
+      const pcm = encodePcm16le(input);
+      setLocalLevel(rmsToDisplayLevel(computeRmsLevel(input)));
       const socket = eventsSocketRef.current;
       if (socket && socket.readyState === WebSocket.OPEN) {
-        socket.send(pcm.buffer);
+        socket.send(pcm);
       }
     };
     const silentGain = context.createGain();
@@ -719,7 +709,7 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
             {connectionLabel}
           </Badge>
           <Badge data-testid="voice-session-state" variant="outline">
-            State: {sessionState}
+            {voiceStatusLabel(normaliseVoiceSessionState(sessionState))}
           </Badge>
           {sessionUUID ? <Badge variant="outline">Session {sessionUUID.slice(0, 8)}</Badge> : null}
           {live ? (
