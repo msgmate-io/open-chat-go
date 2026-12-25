@@ -372,6 +372,8 @@ export function LoginSection({
     signupAvailable = false,
     googleLoginEnabled = false,
     googleLoginVisibleByDefault = false,
+    deviceLoginEnabled = false,
+    deviceLoginVisibleByDefault = false,
     googleClientID,
     googleLoginRedirectURL,
 }: {
@@ -381,12 +383,17 @@ export function LoginSection({
     signupAvailable?: boolean,
     googleLoginEnabled?: boolean,
     googleLoginVisibleByDefault?: boolean,
+    deviceLoginEnabled?: boolean,
+    deviceLoginVisibleByDefault?: boolean,
     googleClientID?: string,
     googleLoginRedirectURL?: string,
 }) {
     const googleButtonRef = useRef<HTMLDivElement | null>(null)
     const [googleOpen, setGoogleOpen] = useState(
         googleLoginVisibleByDefault === true,
+    )
+    const [deviceOpen, setDeviceOpen] = useState(
+        deviceLoginVisibleByDefault === true,
     )
     const [ssoOpen, setSsoOpen] = useState(false)
     const [ssoConfig, setSsoConfig] = useState<{ enabled?: boolean; login_start_url?: string; provider?: string; preset?: string; name?: string } | null>(null)
@@ -401,6 +408,17 @@ export function LoginSection({
             setGoogleOpen(true)
         }
     }, [googleLoginVisibleByDefault])
+
+    // Device-code login uses the same async config hand-off: it is expanded by
+    // default once the config reports the (default-on) visible flag, and a
+    // deployment can opt into collapsed mode or disable it entirely.
+    const deviceAutoOpenedRef = useRef(false)
+    useEffect(() => {
+        if (deviceLoginEnabled && deviceLoginVisibleByDefault && !deviceAutoOpenedRef.current) {
+            deviceAutoOpenedRef.current = true
+            setDeviceOpen(true)
+        }
+    }, [deviceLoginEnabled, deviceLoginVisibleByDefault])
 
     useEffect(() => {
         let cancelled = false
@@ -507,6 +525,32 @@ export function LoginSection({
                 </CollapsibleTrigger>
                 <CollapsibleContent className="CollapsibleContent">
                     <div ref={googleButtonRef} />
+                </CollapsibleContent>
+            </Collapsible>
+        )}
+        {deviceLoginEnabled && (
+            <Collapsible open={deviceOpen} onOpenChange={setDeviceOpen} className="mb-2 [@media(max-height:560px)]:mb-0 flex flex-col items-center">
+                <CollapsibleTrigger asChild>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-auto px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+                        data-testid="device-login-toggle"
+                    >
+                        or login with device code
+                        <ChevronDown className={`ml-1 h-3 w-3 transition-transform ${deviceOpen ? "rotate-180" : ""}`} />
+                    </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="CollapsibleContent">
+                    <Button
+                        type="button"
+                        variant="outline"
+                        className="rounded-full"
+                        data-testid="device-login-button"
+                        onClick={() => navigateTo("/device_login")}
+                    >
+                        Login with device code
+                    </Button>
                 </CollapsibleContent>
             </Collapsible>
         )}
