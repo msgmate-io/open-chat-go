@@ -460,10 +460,6 @@ export function LandingHero({
                             }
                             googleClientID={accountManagementConfig?.google_client_id}
                             googleLoginRedirectURL={accountManagementConfig?.google_signup_redirect_url}
-                            deviceLoginEnabled={accountManagementConfig?.device_login_enabled === true}
-                            deviceLoginVisibleByDefault={
-                                accountManagementConfig?.device_login_visible_by_default === true
-                            }
                         />}
                         {tab === "register" && <RegisterTab signupAvailable={signupAvailable} integrationPresent={integrationPresent} config={accountManagementConfig} navigateTo={navigateTo} />}
                         {tab === "signup-request-send" && <SignupRequestTab navigateTo={navigateTo} />}
