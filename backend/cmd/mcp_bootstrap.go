@@ -3,7 +3,7 @@ package cmd
 import (
 	"fmt"
 
-	mcpintegration "github.com/msgmate-io/mcp-integration"
+	mcpintegration "git.msgmate.io/open-chat/open-chat-go-mcp-integration"
 	"gorm.io/gorm"
 )
 

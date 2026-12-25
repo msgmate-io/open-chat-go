@@ -1,6 +1,6 @@
 package agentdefaults
 
-import "github.com/msgmate-io/go-integration-interface/integrationinterface"
+import "git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 
 // Agent-default hooks (ci#394): the coder integration owns the config defaults
 // that used to be hardcoded in the core, exposed through the integration

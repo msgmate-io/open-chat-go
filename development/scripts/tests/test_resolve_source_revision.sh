@@ -88,6 +88,32 @@ assert_eq "$SOURCE_TREE" "$merge_tree" "promotion merge keeps tree"
 [ "$SOURCE_SHA" != "$merge_sha" ] && pass "promotion merge source_sha differs from merge commit" \
   || fail "promotion merge source_sha must not be the merge commit"
 
+# 1b. Forgejo-wrapped promotion subject: a promotion PR merged through
+# Forgejo gives HEAD the subject
+#   Merge pull request '[Dev promotion] Promote dev -> main - dev @ ...' (#N) from dev into main
+# The resolver must still select the second parent as the promoted dev tip.
+wrapped="$work/wrapped"
+mkdir -p "$wrapped"
+git -C "$wrapped" init -q
+git -C "$wrapped" config user.email test@example.com
+git -C "$wrapped" config user.name Test
+printf 'base\n' > "$wrapped/file.txt"
+git -C "$wrapped" add file.txt
+git -C "$wrapped" commit -q -m 'base'
+git -C "$wrapped" branch -M main
+git -C "$wrapped" checkout -q -b dev
+printf 'dev\n' >> "$wrapped/file.txt"
+git -C "$wrapped" commit -q -am 'dev change (ci#1890 wrapped)'
+wrapped_dev_sha="$(git -C "$wrapped" rev-parse HEAD)"
+git -C "$wrapped" checkout -q main
+git -C "$wrapped" merge -q --no-ff dev -m "Merge pull request '[Dev promotion] Promote dev -> main - dev @ ${wrapped_dev_sha:0:7} (ci#833)' (#494) from dev into main"
+wrapped_merge_sha="$(git -C "$wrapped" rev-parse HEAD)"
+out="$(bash "$resolver" --repo "$wrapped")"
+eval "$out"
+assert_eq "$SOURCE_SHA" "$wrapped_dev_sha" "Forgejo-wrapped promotion merge stamps promoted dev tip"
+[ "$SOURCE_SHA" != "$wrapped_merge_sha" ] && pass "Forgejo-wrapped promotion source_sha differs from merge commit" \
+  || fail "Forgejo-wrapped promotion source_sha must not be the merge commit"
+
 # 2. Normal non-promotion merge: HEAD is still stamped.
 git -C "$repo" checkout -q main
 printf 'side\n' > "$repo/side.txt"

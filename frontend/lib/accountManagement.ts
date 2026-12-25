@@ -14,6 +14,8 @@ export {
   ACCOUNT_MANAGEMENT_CONFIG_PATH,
   SIGNUP_UNAVAILABLE_INTEGRATION_ABSENT_MESSAGE,
   SIGN_UP_PATH,
+  isDeviceLoginEnabled,
+  isDeviceLoginVisibleByDefault,
   isSignUpPathname,
   landingTabForPathname,
   normalizePathname,

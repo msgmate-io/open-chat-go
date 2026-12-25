@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"backend/logging"
-	"github.com/msgmate-io/open-chat-go-community-coder-integration/coder"
+	"git.msgmate.io/open-chat/open-chat-go-community-coder-integration/coder"
 )
 
 // FunctionType represents the type of function

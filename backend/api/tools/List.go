@@ -28,6 +28,8 @@ type ToolListItem struct {
 	SourceURL                      string                 `json:"source_url,omitempty"`
 	RequiresInit                   bool                   `json:"requires_init,omitempty"`
 	RequiresConfirmation           bool                   `json:"requires_confirmation,omitempty"`
+	RequiresAdminPassword          bool                   `json:"requires_admin_password,omitempty"`
+	AdminPasswordPrompt            string                 `json:"admin_password_prompt,omitempty"`
 	StopOnFirstConfirmableToolCall bool                   `json:"stop_on_first_confirmable_tool_call,omitempty"`
 	ConfirmationBlockMessage       string                 `json:"confirmation_block_message,omitempty"`
 	Parameters                     map[string]interface{} `json:"parameters,omitempty"`
@@ -189,8 +191,11 @@ func (h *ToolsHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if isAuthenticated {
+			requiresAdminPassword, adminPasswordPrompt := toolAdminPasswordStepUp(tool)
 			item.RequiresInit = requiresInit
 			item.RequiresConfirmation = requiresConfirmation
+			item.RequiresAdminPassword = requiresAdminPassword
+			item.AdminPasswordPrompt = adminPasswordPrompt
 			item.StopOnFirstConfirmableToolCall = tool.GetStopOnFirstConfirmableToolCall()
 			item.ConfirmationBlockMessage = strings.TrimSpace(tool.GetConfirmationBlockMessage())
 			item.CallSchema = tool.GetToolInputSchema()
@@ -334,8 +339,11 @@ func (h *ToolsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if isAuthenticated {
+			requiresAdminPassword, adminPasswordPrompt := toolAdminPasswordStepUp(tool)
 			item.RequiresInit = requiresInit
 			item.RequiresConfirmation = requiresConfirmation
+			item.RequiresAdminPassword = requiresAdminPassword
+			item.AdminPasswordPrompt = adminPasswordPrompt
 			item.StopOnFirstConfirmableToolCall = tool.GetStopOnFirstConfirmableToolCall()
 			item.ConfirmationBlockMessage = strings.TrimSpace(tool.GetConfirmationBlockMessage())
 			item.CallSchema = tool.GetToolInputSchema()
@@ -571,7 +579,7 @@ func buildRepoSourceURL(filePath string, line int) string {
 }
 
 func buildRepoSourceURLFromRoot(repoRoot, filePath string, line int) string {
-	const repoSourceBaseURL = "https://github.com/msgmate-io/open-chat-go/blob/main"
+	const repoSourceBaseURL = "https://git.msgmate.io/open-chat/open-chat-go/blob/main"
 	if line <= 0 {
 		line = 1
 	}

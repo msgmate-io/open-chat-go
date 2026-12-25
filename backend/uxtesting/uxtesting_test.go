@@ -11,7 +11,7 @@ import (
 func testTarget() Target {
 	return Target{
 		Kind:    TargetPullRequest,
-		Repo:    "msgmate-io/open-chat-go",
+		Repo:    "open-chat/open-chat-go",
 		Number:  1051,
 		Ref:     "feat/ux-testing-agent",
 		Feature: "open the bot settings page and switch the model",
@@ -81,16 +81,16 @@ func TestTargetValidateAndRender(t *testing.T) {
 	if err := target.Validate(); err != nil {
 		t.Fatalf("valid target rejected: %v", err)
 	}
-	if got, want := target.String(), "msgmate-io/open-chat-go#1051"; got != want {
+	if got, want := target.String(), "open-chat/open-chat-go#1051"; got != want {
 		t.Fatalf("String() = %q, want %q", got, want)
 	}
-	if got, want := target.ThreadURL(), "https://github.com/msgmate-io/open-chat-go/pull/1051"; got != want {
+	if got, want := target.ThreadURL(), "https://git.msgmate.io/open-chat/open-chat-go/pull/1051"; got != want {
 		t.Fatalf("ThreadURL() = %q, want %q", got, want)
 	}
 
 	issue := testTarget()
 	issue.Kind = TargetIssue
-	if got, want := issue.ThreadURL(), "https://github.com/msgmate-io/open-chat-go/issues/1051"; got != want {
+	if got, want := issue.ThreadURL(), "https://git.msgmate.io/open-chat/open-chat-go/issues/1051"; got != want {
 		t.Fatalf("issue ThreadURL() = %q, want %q", got, want)
 	}
 
@@ -174,7 +174,7 @@ func TestSessionCommentEmbedsStandaloneVideo(t *testing.T) {
 	}
 	for _, want := range []string{
 		"UX testing session",
-		"msgmate-io/open-chat-go#1051",
+		"open-chat/open-chat-go#1051",
 		"**failed**",
 		"`feat/ux-testing-agent`",
 		`<video src="https://cdn.example.test/ux-testing-session.webm" controls width="100%"></video>`,

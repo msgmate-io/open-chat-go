@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	tooldefs "backend/api/msgmate/tools"
-	"github.com/msgmate-io/open-chat-go-community-coder-integration/coder"
+	"git.msgmate.io/open-chat/open-chat-go-community-coder-integration/coder"
 )
 
 // coderCompactRunner is the core-side runner behind the `coder_compact` tool

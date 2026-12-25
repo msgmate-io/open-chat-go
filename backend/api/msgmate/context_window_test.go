@@ -3,7 +3,7 @@ package msgmate
 import (
 	"testing"
 
-	client "github.com/msgmate-io/go-client-integration/goclient"
+	client "git.msgmate.io/open-chat/open-chat-go-golang-client/goclient"
 )
 
 func listedMessage(dataType, text string, meta *map[string]interface{}) client.ListedMessage {

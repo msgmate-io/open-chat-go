@@ -6,8 +6,8 @@
 # of only
 #
 #   missing go.sum entry for module providing package
-#   github.com/msgmate-io/go-integration-interface/integrationinterface
-#    to add: go get github.com/msgmate-io/open-chat-go-company-workspace
+#   git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface
+#    to add: go get git.msgmate.io/msgmate-io/open-chat-go-company-workspace
 #
 # This test pins the helper behaviour hermetically: no Go toolchain, no network,
 # no monorepo materialization - just fixture modules and go.sum files.
@@ -36,18 +36,18 @@ trap 'rm -rf "$TMP"' EXIT
 # `require` on the interface with neither a `replace` nor a go.sum entry.
 mkdir -p "$TMP/bare"
 cat > "$TMP/bare/go.mod" <<'MOD'
-module github.com/msgmate-io/open-chat-go-company-workspace
+module git.msgmate.io/msgmate-io/open-chat-go-company-workspace
 
 go 1.26.0
 
-require github.com/msgmate-io/go-integration-interface v0.0.0
+require git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0
 MOD
 cat > "$TMP/bare/go.sum" <<'SUM'
 github.com/stretchr/testify v1.9.0 h1:0000000000000000000000000000000000000000000=
 SUM
 
 issues="$(integration_module_go_sum_issues "$TMP/bare")"
-[ "$issues" = "github.com/msgmate-io/go-integration-interface" ] ||
+[ "$issues" = "git.msgmate.io/open-chat/open-chat-go-integration-interface" ] ||
   fail "bare module did not report the unresolved interface require (got: '$issues')"
 
 report="$(integration_module_go_sum_report "$TMP/bare")"
@@ -65,22 +65,22 @@ printf '%s\n' "$report" | grep -qi 'go.sum' ||
 # even without a matching go.sum line (the replacement pins the module).
 mkdir -p "$TMP/replaced"
 cat > "$TMP/replaced/go.mod" <<'MOD'
-module github.com/msgmate-io/hive-mind-integration
+module git.msgmate.io/msgmate-io/open-chat-go-hive-mind
 
 go 1.26.0
 
 require (
 	backend v0.0.0
-	github.com/msgmate-io/go-integration-interface v0.0.0
-	github.com/msgmate-io/go-client-integration v0.0.0
+	git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0
+	git.msgmate.io/open-chat/open-chat-go-golang-client v0.0.0
 )
 
 replace backend => ../../../backend
 
-replace github.com/msgmate-io/go-integration-interface => ../../go_integration_interface
+replace git.msgmate.io/open-chat/open-chat-go-integration-interface => ../../go_integration_interface
 
 replace (
-	github.com/msgmate-io/go-client-integration => ../go_client_integration
+	git.msgmate.io/open-chat/open-chat-go-golang-client => ../go_client_integration
 )
 MOD
 : > "$TMP/replaced/go.sum"
@@ -99,10 +99,10 @@ module github.com/msgmate-io/pinned-integration
 
 go 1.26.0
 
-require github.com/msgmate-io/go-integration-interface v1.2.3
+require git.msgmate.io/open-chat/open-chat-go-integration-interface v1.2.3
 MOD
 printf '%s\n' \
-  'github.com/msgmate-io/go-integration-interface v1.2.3 h1:1111111111111111111111111111111111111111111=' \
+  'git.msgmate.io/open-chat/open-chat-go-integration-interface v1.2.3 h1:1111111111111111111111111111111111111111111=' \
   > "$TMP/pinned/go.sum"
 
 [ -z "$(integration_module_go_sum_issues "$TMP/pinned")" ] ||
@@ -111,7 +111,7 @@ printf '%s\n' \
 # `/go.mod`-only entries count as well (that is what `go mod download` writes for
 # a module that is required but not yet imported).
 printf '%s\n' \
-  'github.com/msgmate-io/go-integration-interface v1.2.3/go.mod h1:2222222222222222222222222222222222222222222=' \
+  'git.msgmate.io/open-chat/open-chat-go-integration-interface v1.2.3/go.mod h1:2222222222222222222222222222222222222222222=' \
   > "$TMP/pinned/go.sum"
 [ -z "$(integration_module_go_sum_issues "$TMP/pinned")" ] ||
   fail "a module with a /go.mod go.sum entry was reported"
@@ -120,7 +120,7 @@ printf '%s\n' \
 printf '%s\n' \
   'github.com/other/dependency v1.0.0 h1:3333333333333333333333333333333333333333333=' \
   > "$TMP/pinned/go.sum"
-[ "$(integration_module_go_sum_issues "$TMP/pinned")" = "github.com/msgmate-io/go-integration-interface" ] ||
+[ "$(integration_module_go_sum_issues "$TMP/pinned")" = "git.msgmate.io/open-chat/open-chat-go-integration-interface" ] ||
   fail "a go.sum without the required module was not reported"
 
 # --- part 4: malformed / absent input is never a hard error ------------------
@@ -144,7 +144,7 @@ printf 'module example.com/norequire\n\ngo 1.26.0\n' > "$TMP/norequire/go.mod"
 
 mkdir -p "$TMP/nosum"
 cp "$TMP/bare/go.mod" "$TMP/nosum/go.mod"
-[ "$(integration_module_go_sum_issues "$TMP/nosum")" = "github.com/msgmate-io/go-integration-interface" ] ||
+[ "$(integration_module_go_sum_issues "$TMP/nosum")" = "git.msgmate.io/open-chat/open-chat-go-integration-interface" ] ||
   fail "a module without go.sum did not report its require"
 
 # `// indirect` rows are not imported by the module itself, so they must not be
@@ -156,12 +156,12 @@ module github.com/msgmate-io/indirect-integration
 go 1.26.0
 
 require (
-	github.com/msgmate-io/go-integration-interface v0.0.0
+	git.msgmate.io/open-chat/open-chat-go-integration-interface v0.0.0
 	github.com/stretchr/testify v1.9.0 // indirect
 )
 MOD
 : > "$TMP/indirect/go.sum"
-[ "$(integration_module_go_sum_issues "$TMP/indirect")" = "github.com/msgmate-io/go-integration-interface" ] ||
+[ "$(integration_module_go_sum_issues "$TMP/indirect")" = "git.msgmate.io/open-chat/open-chat-go-integration-interface" ] ||
   fail "indirect requires leaked into the report: $(integration_module_go_sum_issues "$TMP/indirect")"
 
 echo "test_integration_module_go_sum_guard: ok"

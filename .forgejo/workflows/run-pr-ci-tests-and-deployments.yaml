@@ -1829,7 +1829,7 @@ jobs:
       # the upload entirely.
       # ci#1223: a green core-only run is not tree coverage. Measure which
       # packages this run could not load - they (transitively) import a private
-      # `github.com/msgmate-io/*` integration module - and say so, naming the
+      # `git.msgmate.io/*` integration module - and say so, naming the
       # authoritative verifier. The compile gap is by design; the silence was not.
       - name: Report core-only coverage narrowing (ci#1223)
         if: always() && steps.guard.outputs.should_run == 'true' && steps.context.outputs.should_test != ''
@@ -2621,7 +2621,7 @@ jobs:
                 clients/integrations/git_integration/*) add_tag forgejo ;;
                 clients/integrations/kubernetes_integration/*) add_tag kubernetes ;;
                 clients/integrations/opencode_integration/*) add_tag opencode ;;
-                clients/integrations/docker_sandbox_integration/*) add_tag sandbox ;;
+                clients/integrations/msgmate_sandboxes_integration/*|clients/integrations/docker_sandbox_integration/*) add_tag sandbox ;;
                 clients/integrations/hive_mind_integration/*) add_tag hive_mind ;;
                 clients/integrations/*playwright*) add_tag playwright ;;
                 backend/*) core=1 ;;
@@ -4336,7 +4336,9 @@ jobs:
       # missing CLI / unreachable daemon reports guidance and exits 3 instead of
       # a raw docker error, the command's own exit status survives the output
       # capping, output stays bounded, `run` always passes --rm, and the wrapper
-      # subcommands stay in sync with the typed docker_sandbox_* registry.
+      # subcommands stay in sync with the typed docker_sandbox_* coder registry
+      # (community_coder DockerTool surface; the MsgMate Sandboxes lifecycle
+      # integration tools are msgmate_sandboxes_* with deprecated aliases).
       - name: Coder docker tooling wrapper unit tests
         run: |
           set -euo pipefail

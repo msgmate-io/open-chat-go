@@ -6,8 +6,8 @@
 # monorepo layout through relative `replace` directives
 #
 #     replace backend                                          => ../../../backend
-#     replace github.com/msgmate-io/go-integration-interface   => ../../go_integration_interface
-#     replace github.com/msgmate-io/go-client-integration     => ../go_client_integration
+#     replace git.msgmate.io/open-chat/open-chat-go-integration-interface   => ../../go_integration_interface
+#     replace git.msgmate.io/open-chat/open-chat-go-golang-client     => ../go_client_integration
 #
 # Those only resolve while the module sits at `<workspace>/clients/integrations/<name>`.
 # When development/scripts/integration_module_ci.sh collapsed that path to its

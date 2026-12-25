@@ -64,7 +64,7 @@ type Block struct {
 	Scope     string `json:"scope,omitempty"`
 	Label     string `json:"label,omitempty"`
 	// Location is the logical config location the sealed value belongs to
-	// (for example "config:integrations.docker_sandbox.kubeconfig"). It is
+	// (for example "config:integrations.msgmate_sandboxes.kubeconfig"). It is
 	// bound into the v3 associated data and surfaced in the tvault overview.
 	Location string `json:"location,omitempty"`
 	// KeyRef optionally binds the block to a named encryption key. Blocks

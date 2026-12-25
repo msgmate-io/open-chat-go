@@ -5,7 +5,7 @@ import (
 
 	"backend/api/msgmate"
 
-	"github.com/msgmate-io/go-integration-interface/integrationinterface"
+	"git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 )
 
 // agentAdapter implements the HostVersion 5 Agent surface: it bridges an

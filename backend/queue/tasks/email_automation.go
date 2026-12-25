@@ -8,8 +8,8 @@ import (
 
 	"backend/workqueue"
 
+	"git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationinterface"
 	"github.com/hibiken/asynq"
-	"github.com/msgmate-io/go-integration-interface/integrationinterface"
 )
 
 func HandleEmailAutomation(_ context.Context, task *asynq.Task, deps Deps) error {

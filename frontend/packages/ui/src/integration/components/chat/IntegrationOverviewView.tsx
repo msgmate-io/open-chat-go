@@ -29,7 +29,7 @@ import {
 } from "@open-chat-go/ui";
 import { fetcher } from "../../lib/utils";
 import { IntegrationMarkdown } from "../IntegrationMarkdown";
-import { trimTrailingSlashes } from "../../lib/pinned-integrations";
+import { readableIntegrationTitle, trimTrailingSlashes } from "../../lib/pinned-integrations";
 import {
   findOverviewBot,
   overviewBotChatPath,
@@ -85,6 +85,8 @@ type IntegrationToolOverview = {
   admin_only: boolean;
   requires_init: boolean;
   requires_confirmation: boolean;
+  requires_admin_password?: boolean;
+  admin_password_prompt?: string;
   required_params?: string[];
   parameters?: string[];
 };
@@ -583,7 +585,8 @@ export function IntegrationOverviewView({
     }
   };
 
-  const initial = (data.name || integrationName || "?").charAt(0).toUpperCase();
+  const displayTitle = readableIntegrationTitle(data.name || integrationName || "?");
+  const initial = displayTitle.charAt(0).toUpperCase();
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -606,7 +609,7 @@ export function IntegrationOverviewView({
             {initial}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-foreground">{data.name || integrationName}</p>
+            <p className="truncate text-sm font-semibold text-foreground">{displayTitle}</p>
             <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5">
               <Text type={TextTypes.Body7} color="muted" className="truncate">
                 Compiled integration module
@@ -892,6 +895,11 @@ export function IntegrationOverviewView({
                     {tool.requires_confirmation ? (
                       <Badge variant="outline" className="font-normal">
                         confirmation
+                      </Badge>
+                    ) : null}
+                    {tool.requires_admin_password ? (
+                      <Badge variant="outline" className="font-normal" title={tool.admin_password_prompt}>
+                        admin password
                       </Badge>
                     ) : null}
                     {tool.requires_init ? (

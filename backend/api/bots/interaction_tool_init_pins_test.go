@@ -56,7 +56,7 @@ func TestToolInitPinsFromTriggerFallsBackToPostActionIssueURL(t *testing.T) {
 		"post_actions": []interface{}{
 			map[string]interface{}{
 				"type":  "github_issue_comment",
-				"issue": "https://github.com/msgmate-io/open-chat-go-ci/issues/1049",
+				"issue": "https://git.msgmate.io/msgmate-io/open-chat-go-ci/issues/1049",
 			},
 		},
 	}

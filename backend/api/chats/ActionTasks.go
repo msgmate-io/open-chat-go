@@ -104,6 +104,11 @@ type ActionTaskAction struct {
 	Input                map[string]interface{} `json:"input,omitempty"`
 	ConfirmLabel         string                 `json:"confirm_label,omitempty"`
 	ContinueAfterExecute bool                   `json:"continue_after_execute,omitempty"`
+	// RequiresAdminPassword/AdminPasswordPrompt carry the confirmation policy's
+	// admin step-up requirement into the action-task view so the actions
+	// required stack renders the same password prompt as the inline widget.
+	RequiresAdminPassword bool   `json:"requires_admin_password,omitempty"`
+	AdminPasswordPrompt   string `json:"admin_password_prompt,omitempty"`
 	// ci#735: re-run affordance for a rejected interaction confirmation. A
 	// rejected gate stays in the stack (instead of being silently dropped) so
 	// the user can undo the rejection; Rejected/Rerunnable mark it and

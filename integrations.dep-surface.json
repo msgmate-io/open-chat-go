@@ -1,6 +1,6 @@
 {
   "integrations": {
-    "github.com/msgmate-io/go-client-integration": {
+    "git.msgmate.io/open-chat/open-chat-go-golang-client": {
       "backend": 0,
       "backend_packages": [],
       "directory": "go_client_integration",
@@ -8,7 +8,7 @@
       "test_backend": 0,
       "test_packages": 239
     },
-    "github.com/msgmate-io/rest-api-tool-integration": {
+    "git.msgmate.io/open-chat/open-chat-go-rest-api-tool-integration": {
       "backend": 0,
       "backend_packages": [],
       "directory": "rest_api_tool_integration",

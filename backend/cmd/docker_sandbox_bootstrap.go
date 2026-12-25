@@ -1,27 +1,32 @@
-//go:build docker_sandbox
+//go:build msgmate_sandboxes || docker_sandbox
 
 package cmd
 
 import (
 	"fmt"
 
-	dockersandboxintegration "github.com/msgmate-io/msgmate-sandboxes"
+	dockersandboxintegration "git.msgmate.io/msgmate-io/open-chat-go-msgmate-sandboxes"
 	"gorm.io/gorm"
 )
 
-// applyDockerSandboxBootstrapSources applies the docker_sandbox integration's
-// bootstrap spec (bootstrap.docker_sandbox.sandboxes): each declared sandbox is
-// upserted by (owner, name) and, when requested, started asynchronously.
-func applyDockerSandboxBootstrapSources(DB *gorm.DB, fallbackOwner string, defaultOwners []string, sandboxSpecs []string) error {
+// applyMsgmateSandboxesBootstrapSources applies the MsgMate Sandboxes
+// integration's bootstrap spec (bootstrap.msgmate_sandboxes.sandboxes; the
+// legacy bootstrap.docker_sandbox key is accepted as a deprecated alias): each
+// declared sandbox is upserted by (owner, name) and, when requested, started
+// asynchronously.
+//
+// The build tag accepts the legacy docker_sandbox manifest tag during the
+// rename transition (the canonical manifest tag is msgmate_sandboxes).
+func applyMsgmateSandboxesBootstrapSources(DB *gorm.DB, fallbackOwner string, defaultOwners []string, sandboxSpecs []string) error {
 	all := make([]dockersandboxintegration.BootstrapSandboxSpec, 0)
 	for idx, spec := range sandboxSpecs {
 		raw, source, err := resolveBootstrapSpecBytes(spec)
 		if err != nil {
-			return fmt.Errorf("add-docker-sandboxes-from-config[%d]: %w", idx, err)
+			return fmt.Errorf("add-msgmate-sandboxes-from-config[%d]: %w", idx, err)
 		}
 		decoded, err := dockersandboxintegration.DecodeBootstrapSandboxes(raw)
 		if err != nil {
-			return fmt.Errorf("add-docker-sandboxes-from-config[%d] (%s): %w", idx, source, err)
+			return fmt.Errorf("add-msgmate-sandboxes-from-config[%d] (%s): %w", idx, source, err)
 		}
 		all = append(all, decoded...)
 	}
