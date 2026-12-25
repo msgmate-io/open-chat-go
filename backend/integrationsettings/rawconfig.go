@@ -131,7 +131,62 @@ func BuildRuntimeConfigDocument(defs []integrationinterface.Definition, values m
 	if len(integrations) > 0 {
 		root["integrations"] = integrations
 	}
+	if models := runtimeModelDefaultsDocument(); models != nil {
+		root["models"] = models
+	}
 	return root
+}
+
+// runtimeModelDefaultsDocument renders the effective `models:` section from the
+// runtime model defaults so a synthesized config document (inline/read-only
+// source fallback) preserves it on save instead of dropping it.
+func runtimeModelDefaultsDocument() map[string]interface{} {
+	defaults := runtimecfg.GetModelDefaults()
+	if !defaults.ExtraConfigured && len(defaults.Extra) == 0 && len(defaults.Allowlist) == 0 {
+		return nil
+	}
+	models := map[string]interface{}{}
+	if defaults.ExtraConfigured || len(defaults.Extra) > 0 {
+		entries := make([]interface{}, 0, len(defaults.Extra))
+		for _, entry := range defaults.Extra {
+			row := map[string]interface{}{}
+			if entry.Title != "" {
+				row["title"] = entry.Title
+			}
+			if entry.Description != "" {
+				row["description"] = entry.Description
+			}
+			if entry.ModelID != "" {
+				row["model_id"] = entry.ModelID
+			}
+			if len(entry.BotUsernames) > 0 {
+				botUsernames := make([]interface{}, len(entry.BotUsernames))
+				for idx, username := range entry.BotUsernames {
+					botUsernames[idx] = username
+				}
+				row["bot_usernames"] = botUsernames
+			}
+			if entry.IsPublic != nil {
+				row["is_public"] = *entry.IsPublic
+			}
+			if entry.Configuration != nil {
+				row["configuration"] = entry.Configuration
+			}
+			entries = append(entries, row)
+		}
+		models["extra"] = entries
+	}
+	if len(defaults.Allowlist) > 0 {
+		allowlist := make([]interface{}, len(defaults.Allowlist))
+		for idx, modelID := range defaults.Allowlist {
+			allowlist[idx] = modelID
+		}
+		models["allowlist"] = allowlist
+	}
+	if len(models) == 0 {
+		return nil
+	}
+	return models
 }
 
 // RedactConfig returns a deep copy of root with sensitive env values and
@@ -231,15 +286,18 @@ func ValidateConfigDocument(root map[string]interface{}, defs []integrationinter
 
 	for key := range root {
 		switch key {
-		case "env", "integrations", "bootstrap", "anchors", "providers":
+		case "env", "integrations", "bootstrap", "anchors", "providers", "models", "secrets":
 		default:
-			errs = append(errs, fmt.Sprintf("unknown top-level key %q (allowed: env, integrations, bootstrap, anchors, providers)", key))
+			errs = append(errs, fmt.Sprintf("unknown top-level key %q (allowed: env, integrations, bootstrap, anchors, providers, models, secrets)", key))
 		}
 	}
 
-	for _, section := range []string{"env", "integrations", "bootstrap", "providers"} {
+	for _, section := range []string{"env", "integrations", "bootstrap", "providers", "models", "secrets"} {
 		raw, ok := root[section]
 		if !ok || raw == nil {
+			continue
+		}
+		if isConfigIncludeMarker(raw) {
 			continue
 		}
 		if _, ok := raw.(map[string]interface{}); !ok {
@@ -248,6 +306,7 @@ func ValidateConfigDocument(root map[string]interface{}, defs []integrationinter
 	}
 
 	errs = append(errs, validateProviderRegistrations(root)...)
+	errs = append(errs, validateModelDefaults(root)...)
 
 	byName := map[string]integrationinterface.Definition{}
 	for _, def := range defs {
@@ -282,6 +341,123 @@ func ValidateConfigDocument(root map[string]interface{}, defs []integrationinter
 		}
 	}
 
+	return errs
+}
+
+// isConfigIncludeMarker reports whether a raw config value is an
+// "$include.<path>" config-fragment marker. The raw document editor preserves
+// such markers verbatim instead of rejecting the section as the wrong shape.
+func isConfigIncludeMarker(value interface{}) bool {
+	text, ok := value.(string)
+	if !ok {
+		return false
+	}
+	trimmed := strings.TrimSpace(text)
+	return strings.HasPrefix(trimmed, "$include.") && len(trimmed) > len("$include.")
+}
+
+// modelDefaultEntryKeys lists the fields a `models.extra` entry may set. Keep
+// in sync with runtimecfg.ModelConfigEntry / backend/main.go.
+var modelDefaultEntryKeys = map[string]struct{}{
+	"title":         {},
+	"description":   {},
+	"model_id":      {},
+	"bot_usernames": {},
+	"is_public":     {},
+	"configuration": {},
+}
+
+func validateModelStringList(path string, value interface{}) []string {
+	if value == nil {
+		return nil
+	}
+	if isConfigIncludeMarker(value) {
+		return nil
+	}
+	switch typed := value.(type) {
+	case []interface{}:
+		errs := []string{}
+		for idx, item := range typed {
+			if _, ok := item.(string); !ok {
+				errs = append(errs, fmt.Sprintf("%s[%d] must be a string", path, idx))
+			}
+		}
+		return errs
+	case []string:
+		return nil
+	default:
+		return []string{fmt.Sprintf("%s must be a list of strings", path)}
+	}
+}
+
+// validateModelDefaults checks the shape of the first-class `models:` section
+// (models.extra entries and models.allowlist) so the raw config editor accepts
+// and preserves it instead of rejecting or dropping the section.
+func validateModelDefaults(root map[string]interface{}) []string {
+	raw, ok := root["models"]
+	if !ok || raw == nil || isConfigIncludeMarker(raw) {
+		return nil
+	}
+	models, ok := raw.(map[string]interface{})
+	if !ok {
+		return nil // section-level mapping check already reports this
+	}
+	errs := []string{}
+	for key := range models {
+		switch key {
+		case "extra", "allowlist":
+		default:
+			errs = append(errs, fmt.Sprintf("models.%s: unknown field (allowed: extra, allowlist)", key))
+		}
+	}
+	if extraRaw, exists := models["extra"]; exists && extraRaw != nil && !isConfigIncludeMarker(extraRaw) {
+		switch typed := extraRaw.(type) {
+		case []interface{}:
+			for idx, item := range typed {
+				entry, ok := item.(map[string]interface{})
+				if !ok {
+					errs = append(errs, fmt.Sprintf("models.extra[%d] must be a mapping", idx))
+					continue
+				}
+				for key, value := range entry {
+					if _, known := modelDefaultEntryKeys[key]; !known {
+						errs = append(errs, fmt.Sprintf("models.extra[%d].%s: unknown field", idx, key))
+						continue
+					}
+					switch key {
+					case "title", "description", "model_id":
+						if value != nil {
+							if _, ok := value.(string); !ok {
+								errs = append(errs, fmt.Sprintf("models.extra[%d].%s must be a string", idx, key))
+							}
+						}
+					case "bot_usernames":
+						errs = append(errs, validateModelStringList(fmt.Sprintf("models.extra[%d].bot_usernames", idx), value)...)
+					case "is_public":
+						if value != nil {
+							if _, ok := value.(bool); !ok {
+								errs = append(errs, fmt.Sprintf("models.extra[%d].is_public must be a boolean", idx))
+							}
+						}
+					case "configuration":
+						if value != nil && !isConfigIncludeMarker(value) {
+							if _, ok := value.(map[string]interface{}); !ok {
+								errs = append(errs, fmt.Sprintf("models.extra[%d].configuration must be a mapping", idx))
+							}
+						}
+					}
+				}
+			}
+		case map[string]interface{}:
+			// allow-list? no: extra must be a list.
+			errs = append(errs, "models.extra must be a list")
+		default:
+			errs = append(errs, "models.extra must be a list")
+		}
+	}
+	if allowlistRaw, exists := models["allowlist"]; exists && allowlistRaw != nil {
+		errs = append(errs, validateModelStringList("models.allowlist", allowlistRaw)...)
+	}
 	return errs
 }
 

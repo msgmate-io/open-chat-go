@@ -30,6 +30,11 @@ import {
 import { fetcher } from "../../lib/utils";
 import { IntegrationMarkdown } from "../IntegrationMarkdown";
 import { trimTrailingSlashes } from "../../lib/pinned-integrations";
+import {
+  findOverviewBot,
+  overviewBotChatPath,
+  type OverviewBotListRow,
+} from "./integrationOverviewBots";
 
 type IntegrationModelFieldOverview = {
   name: string;
@@ -423,12 +428,22 @@ export function IntegrationOverviewView({
   showBackButton?: boolean;
 }) {
   const [activeTab, setActiveTab] = useState<OverviewTab>("readme");
+  const [openingBotKey, setOpeningBotKey] = useState<string | null>(null);
+  const [botErrors, setBotErrors] = useState<Record<string, string>>({});
   const encodedName = encodeURIComponent(integrationName);
   const { data, isLoading, error } = useSWR<IntegrationOverviewResponse>(
     encodedName ? `/api/v1/integrations/${encodedName}/overview` : null,
     fetcher,
   );
   const { data: openapi } = useSWR<OpenAPIDocument>("/api/openapi.json", fetcher);
+  const {
+    data: botsList,
+    isLoading: botsLoading,
+    error: botsError,
+  } = useSWR<{ rows?: OverviewBotListRow[] }>(
+    activeTab === "bots" ? "/api/v1/bots/list?page=1&limit=100&include_public=true" : null,
+    fetcher,
+  );
 
   if (isLoading) {
     return (
@@ -522,6 +537,51 @@ export function IntegrationOverviewView({
       if (orderDiff !== 0) return orderDiff;
       return a.route.localeCompare(b.route);
     });
+
+  const openDefaultBotChat = (
+    bot: IntegrationDefaultBotOverview,
+    key: string,
+  ) => {
+    const fail = (message: string) => {
+      setBotErrors((previous) => ({ ...previous, [key]: message }));
+    };
+    if (botsError) {
+      const detail =
+        botsError instanceof Error && botsError.message.trim().length > 0
+          ? ` ${botsError.message.trim()}`
+          : "";
+      fail(`Could not load readable bots.${detail}`);
+      return;
+    }
+    if (botsLoading) {
+      fail("The bot list is still loading — try again in a moment.");
+      return;
+    }
+    const resolved = findOverviewBot(
+      botsList?.rows,
+      { username: bot.username, name: bot.name },
+      data.name || integrationName,
+    );
+    const chatPath = overviewBotChatPath(resolved);
+    if (!resolved || !chatPath) {
+      fail(
+        `No readable chat bot found for "${bot.username || bot.name}". It may be private, inactive, or not created yet; ask an administrator to make it public.`,
+      );
+      return;
+    }
+    setBotErrors((previous) => {
+      if (!(key in previous)) return previous;
+      const next = { ...previous };
+      delete next[key];
+      return next;
+    });
+    setOpeningBotKey(key);
+    try {
+      navigateTo(chatPath);
+    } finally {
+      setOpeningBotKey(null);
+    }
+  };
 
   const initial = (data.name || integrationName || "?").charAt(0).toUpperCase();
 
@@ -865,27 +925,74 @@ export function IntegrationOverviewView({
 
       {activeTab === "bots" ? (
         <section className="space-y-2">
-          <SectionHeader icon={Bot} title="Bots" count={bots.length} />
+          <SectionHeader
+            icon={Bot}
+            title="Bots"
+            count={bots.length}
+            action={
+              botsLoading ? (
+                <Badge variant="outline" className="font-normal">
+                  Loading bots…
+                </Badge>
+              ) : null
+            }
+          />
           {bots.length ? (
             <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
               {bots.map((bot, index) => {
                 const sharedConfig = bot.default_shared_config ?? {};
                 const hasSharedConfig = Object.keys(sharedConfig).length > 0;
+                const botKey = `${bot.username}-${index}`;
+                const botError = botErrors[botKey];
+                const isOpening = openingBotKey === botKey;
+                const isDisabled = botsLoading || isOpening;
+                const botLabel = bot.name || bot.username || "Bot";
+                const openChat = () => {
+                  if (isDisabled) return;
+                  openDefaultBotChat(bot, botKey);
+                };
+                const openChatTitle = botsLoading
+                  ? "Loading available bots…"
+                  : botError
+                    ? botError
+                    : `Open a chat with ${botLabel}`;
                 return (
-                  <Card key={`${bot.username}-${index}`} className="overflow-hidden border-border/70 bg-card/90">
+                  <Card
+                    key={botKey}
+                    onClick={openChat}
+                    className={cn(
+                      "overflow-hidden border-border/70 bg-card/90 transition-colors",
+                      isDisabled
+                        ? "opacity-80"
+                        : "cursor-pointer hover:border-primary/50 hover:bg-muted/20 hover:shadow-sm",
+                    )}
+                  >
                     <CardContent className="space-y-2 p-3">
                       <div className="flex min-w-0 items-center gap-2">
-                        <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
-                          <Bot className="size-3.5" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold text-foreground">
-                            {bot.name || bot.username || "Bot"}
-                          </p>
-                          <Text type={TextTypes.Body7} color="muted" className="truncate font-mono">
-                            {bot.username || bot.email || "-"}
-                          </Text>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openChat();
+                          }}
+                          onKeyDown={(event) => event.stopPropagation()}
+                          disabled={isDisabled}
+                          aria-label={`Open chat with ${botLabel}`}
+                          title={openChatTitle}
+                          className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
+                        >
+                          <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-secondary text-secondary-foreground">
+                            <Bot className="size-3.5" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-foreground">
+                              {botLabel}
+                            </p>
+                            <Text type={TextTypes.Body7} color="muted" className="truncate font-mono">
+                              {bot.username || bot.email || "-"}
+                            </Text>
+                          </div>
+                        </button>
                         <div className="flex shrink-0 flex-wrap justify-end gap-1">
                           {bot.is_public ? <Badge variant="secondary">public</Badge> : null}
                           {bot.is_active ? (
@@ -917,26 +1024,53 @@ export function IntegrationOverviewView({
                           {bot.overwrite_if_exists ? <Badge variant="outline">overwrite if exists</Badge> : null}
                         </div>
                       </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <Text type={TextTypes.Body7} color={botError ? "destructive" : "muted"} className="min-w-0 flex-1">
+                          {botError
+                            ? botError
+                            : botsError
+                              ? "Could not load readable bots; retry after reopening this tab."
+                              : "Open a chat with this pre-configured bot."}
+                        </Text>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isDisabled}
+                          title={openChatTitle}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openChat();
+                          }}
+                        >
+                          {isOpening ? "Opening…" : botsLoading ? "Loading…" : "Open chat"}
+                        </Button>
+                      </div>
                       {hasSharedConfig ? (
-                        <Collapsible>
-                          <CollapsibleTrigger asChild>
-                            <button
-                              type="button"
-                              className="group flex w-full items-center gap-1.5 rounded-md border border-border/60 bg-muted/20 px-2.5 py-1.5 text-left transition-colors hover:bg-muted/40"
-                            >
-                              <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
-                              <Text type={TextTypes.Body7} bold className="flex-1">
-                                Default shared config
-                              </Text>
-                              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
-                            </button>
-                          </CollapsibleTrigger>
-                          <CollapsibleContent>
-                            <pre className="mt-1.5 max-h-56 overflow-auto rounded-md border border-border/60 bg-muted/30 p-2.5 text-[11px] leading-5">
-                              {JSON.stringify(sharedConfig, null, 2)}
-                            </pre>
-                          </CollapsibleContent>
-                        </Collapsible>
+                        <div
+                          onClick={(event) => event.stopPropagation()}
+                          onKeyDown={(event) => event.stopPropagation()}
+                        >
+                          <Collapsible>
+                            <CollapsibleTrigger asChild>
+                              <button
+                                type="button"
+                                className="group flex w-full items-center gap-1.5 rounded-md border border-border/60 bg-muted/20 px-2.5 py-1.5 text-left transition-colors hover:bg-muted/40"
+                              >
+                                <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
+                                <Text type={TextTypes.Body7} bold className="flex-1">
+                                  Default shared config
+                                </Text>
+                                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
+                              </button>
+                            </CollapsibleTrigger>
+                            <CollapsibleContent>
+                              <pre className="mt-1.5 max-h-56 overflow-auto rounded-md border border-border/60 bg-muted/30 p-2.5 text-[11px] leading-5">
+                                {JSON.stringify(sharedConfig, null, 2)}
+                              </pre>
+                            </CollapsibleContent>
+                          </Collapsible>
+                        </div>
                       ) : null}
                     </CardContent>
                   </Card>
