@@ -1392,6 +1392,13 @@ export function BotMessageItem({
       confirm_label: toolCall?.confirmation?.confirm_label,
       danger_level: toolCall?.confirmation?.danger_level,
       continue_after_execute: toolCall?.confirmation?.continue_after_execute,
+      requires_admin_password: Boolean(
+        toolCall?.confirmation?.requires_admin_password ||
+          toolCall?.confirmation?.confirmation_contract?.require_admin_password,
+      ),
+      admin_password_prompt:
+        toolCall?.confirmation?.admin_password_prompt ||
+        toolCall?.confirmation?.confirmation_contract?.admin_password_prompt,
     }));
 
   const confirmableActions = (message.meta_data?.confirmable_actions || fallbackConfirmableActions).filter(

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/msgmate-io/go-integration-interface/integrationinterface"
+	"github.com/msgmate-io/go-tool-interface/toolinterface"
 )
 
 func cloneDefaultSharedConfigMap(input map[string]interface{}) map[string]interface{} {
@@ -99,14 +100,47 @@ type IntegrationDefaultBotOverview struct {
 // is exposed here: the JSON schema of the arguments, the run function and the
 // init schema are deliberately not part of the overview.
 type IntegrationToolOverview struct {
-	Name                 string   `json:"name"`
-	FunctionName         string   `json:"function_name,omitempty"`
-	Description          string   `json:"description,omitempty"`
-	AdminOnly            bool     `json:"admin_only"`
-	RequiresInit         bool     `json:"requires_init"`
-	RequiresConfirmation bool     `json:"requires_confirmation"`
-	RequiredParams       []string `json:"required_params,omitempty"`
-	Parameters           []string `json:"parameters,omitempty"`
+	Name                 string `json:"name"`
+	FunctionName         string `json:"function_name,omitempty"`
+	Description          string `json:"description,omitempty"`
+	AdminOnly            bool   `json:"admin_only"`
+	RequiresInit         bool   `json:"requires_init"`
+	RequiresConfirmation bool   `json:"requires_confirmation"`
+	// RequiresAdminPassword mirrors the tool's ConfirmationPolicy step-up
+	// requirement so an integration overview can show that confirming this
+	// tool also needs the current admin's account password.
+	RequiresAdminPassword bool     `json:"requires_admin_password,omitempty"`
+	AdminPasswordPrompt   string   `json:"admin_password_prompt,omitempty"`
+	RequiredParams        []string `json:"required_params,omitempty"`
+	Parameters            []string `json:"parameters,omitempty"`
+}
+
+func buildIntegrationToolOverview(toolDef toolinterface.Definition) IntegrationToolOverview {
+	requiredParams := append([]string(nil), toolDef.RequiredParams...)
+	sort.Strings(requiredParams)
+	parameters := make([]string, 0, len(toolDef.Parameters))
+	for name := range toolDef.Parameters {
+		parameters = append(parameters, name)
+	}
+	sort.Strings(parameters)
+	requiresAdminPassword := false
+	adminPasswordPrompt := ""
+	if toolDef.ConfirmationPolicy != nil && toolDef.ConfirmationPolicy.RequireAdminPassword {
+		requiresAdminPassword = true
+		adminPasswordPrompt = strings.TrimSpace(toolDef.ConfirmationPolicy.AdminPasswordPrompt)
+	}
+	return IntegrationToolOverview{
+		Name:                  strings.TrimSpace(toolDef.Name),
+		FunctionName:          strings.TrimSpace(toolDef.FunctionName),
+		Description:           strings.TrimSpace(toolDef.Description),
+		AdminOnly:             toolDef.AdminOnly,
+		RequiresInit:          toolDef.RequiresInit,
+		RequiresConfirmation:  toolDef.RequiresConfirmation,
+		RequiresAdminPassword: requiresAdminPassword,
+		AdminPasswordPrompt:   adminPasswordPrompt,
+		RequiredParams:        requiredParams,
+		Parameters:            parameters,
+	}
 }
 
 type IntegrationOverviewResponse struct {
@@ -446,23 +480,7 @@ func (h *IntegrationsHandler) Overview(w http.ResponseWriter, r *http.Request) {
 
 	tools := make([]IntegrationToolOverview, 0, len(def.ToolDefinitions))
 	for _, toolDef := range def.ToolDefinitions {
-		requiredParams := append([]string(nil), toolDef.RequiredParams...)
-		sort.Strings(requiredParams)
-		parameters := make([]string, 0, len(toolDef.Parameters))
-		for name := range toolDef.Parameters {
-			parameters = append(parameters, name)
-		}
-		sort.Strings(parameters)
-		tools = append(tools, IntegrationToolOverview{
-			Name:                 strings.TrimSpace(toolDef.Name),
-			FunctionName:         strings.TrimSpace(toolDef.FunctionName),
-			Description:          strings.TrimSpace(toolDef.Description),
-			AdminOnly:            toolDef.AdminOnly,
-			RequiresInit:         toolDef.RequiresInit,
-			RequiresConfirmation: toolDef.RequiresConfirmation,
-			RequiredParams:       requiredParams,
-			Parameters:           parameters,
-		})
+		tools = append(tools, buildIntegrationToolOverview(toolDef))
 	}
 	sort.Slice(tools, func(i, j int) bool {
 		if tools[i].Name == tools[j].Name {

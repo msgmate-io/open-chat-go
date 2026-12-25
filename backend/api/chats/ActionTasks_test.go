@@ -88,6 +88,27 @@ func TestPendingActionsForMessageRecognizesKinds(t *testing.T) {
 	}
 }
 
+func TestPendingConfirmableActionCarriesAdminPasswordPolicy(t *testing.T) {
+	message := database.Message{MetaData: database.JSONRaw(`{"confirmable_actions":[{
+		"action_id":"a2","status":"pending","target_tool_name":"config_update",
+		"requires_confirmation":true,"requires_admin_password":true,
+		"admin_password_prompt":"Confirm with your admin password",
+		"input":{"path":"config.yaml","value":"next"}
+	}]}`)}
+
+	actions := pendingActionsForMessage(message)
+	if len(actions) != 1 {
+		t.Fatalf("expected exactly one action, got %d (%+v)", len(actions), actions)
+	}
+	got := actions[0]
+	if !got.RequiresAdminPassword {
+		t.Fatalf("expected requires_admin_password to be carried on the action task")
+	}
+	if got.AdminPasswordPrompt != "Confirm with your admin password" {
+		t.Fatalf("expected admin_password_prompt to be carried, got %q", got.AdminPasswordPrompt)
+	}
+}
+
 func TestPendingConfirmableActionCarriesProposedParams(t *testing.T) {
 	message := database.Message{MetaData: database.JSONRaw(`{"confirmable_actions":[{
 		"action_id":"a1","status":"pending","target_tool_name":"coder_write",

@@ -57,6 +57,13 @@ func (t *GenericTool) RunToolContext(ctx context.Context, input interface{}) (st
 // of parking the turn on a confirmation nobody will approve.
 func (t *GenericTool) ResolveConfirmation(input interface{}) (bool, string) {
 	initData, _ := t.ToolInit.(map[string]interface{})
+	// Admin-password step-up is a hard policy gate: neither a code resolver nor
+	// the chat's trust/autonomous approval may auto-approve it. The call must
+	// pause for the admin's confirmation so the execute endpoint can verify the
+	// admin password server-side.
+	if t.ConfirmationPolicy != nil && t.ConfirmationPolicy.RequireAdminPassword {
+		return true, ""
+	}
 	if t.Definition.ResolveConfirmation != nil {
 		return t.Definition.ResolveConfirmation(input, initData)
 	}

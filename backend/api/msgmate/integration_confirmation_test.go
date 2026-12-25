@@ -137,6 +137,45 @@ func TestGenericToolConfirmableIntegrationToolHonoursSessionTrust(t *testing.T) 
 	}
 }
 
+// Admin-password tools must pause even in an autonomous/trusted integration
+// chat: trust/autonomous approval may skip the ordinary confirmation prompt but
+// can never skip the admin-password step-up gate.
+func TestGenericToolAdminPasswordPolicyOverridesAutonomyAndTrust(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		config map[string]interface{}
+	}{
+		{name: "autonomous chat", config: map[string]interface{}{"coder_interaction": "autonomous"}},
+		{name: "approve confirmations dispatch", config: map[string]interface{}{"agent_dispatch": map[string]interface{}{"approve_confirmations": true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chat := setupIntegrationConfirmationChat(t, tc.config)
+			def := confirmableIntegrationDefinition(func(interface{}, map[string]interface{}) (string, error) {
+				return "ran", nil
+			})
+			def.ConfirmationPolicy = &tooldefs.ConfirmationPolicy{
+				RequireAdminPassword: true,
+				AdminPasswordPrompt:  "Confirm config edit with admin password",
+			}
+			tool := integrationConfirmationTool(def, chat.UUID)
+			requires, resolved := tool.ResolveConfirmation(nil)
+			if !requires {
+				t.Fatalf("admin-password tool must require confirmation despite %s", tc.name)
+			}
+			if resolved != "" {
+				t.Fatalf("admin-password tool must not auto-resolve, got %q", resolved)
+			}
+			contract, _ := ResolveToolConfirmation(tool, nil)
+			if contract.Outcome != tooldefs.ConfirmationRequired || !contract.RequireAdminPassword {
+				t.Fatalf("admin-password contract = %+v, want required with admin step-up", contract)
+			}
+			if contract.AdminPasswordPrompt != "Confirm config edit with admin password" {
+				t.Fatalf("admin password prompt lost: %+v", contract)
+			}
+		})
+	}
+}
+
 func TestGenericToolExplicitResolverStillWinsOverAutonomyFallback(t *testing.T) {
 	chat := setupIntegrationConfirmationChat(t, map[string]interface{}{"coder_interaction": "autonomous"})
 	def := confirmableIntegrationDefinition(func(interface{}, map[string]interface{}) (string, error) { return "ran", nil })

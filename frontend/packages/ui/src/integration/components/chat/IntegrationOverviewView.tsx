@@ -85,6 +85,8 @@ type IntegrationToolOverview = {
   admin_only: boolean;
   requires_init: boolean;
   requires_confirmation: boolean;
+  requires_admin_password?: boolean;
+  admin_password_prompt?: string;
   required_params?: string[];
   parameters?: string[];
 };
@@ -893,6 +895,11 @@ export function IntegrationOverviewView({
                     {tool.requires_confirmation ? (
                       <Badge variant="outline" className="font-normal">
                         confirmation
+                      </Badge>
+                    ) : null}
+                    {tool.requires_admin_password ? (
+                      <Badge variant="outline" className="font-normal" title={tool.admin_password_prompt}>
+                        admin password
                       </Badge>
                     ) : null}
                     {tool.requires_init ? (
