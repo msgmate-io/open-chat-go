@@ -168,16 +168,23 @@ jobs:
           SANDBOX_DIR: ${{ matrix.dir }}
           IMAGE_NAME: ${{ matrix.name }}
           DRY_RUN: ${{ inputs.dry_run }}
+          SOURCE_REF: ${{ github.ref_name || github.sha }}
         run: |
           set -euo pipefail
           test -f "${SANDBOX_DIR}/Dockerfile" || { echo "::error::no Dockerfile for template ${TEMPLATE} (${SANDBOX_DIR})"; exit 1; }
+          # Warm the Go module cache from the revision this run builds from
+          # (the branch/sha of the dispatch), never an implicit Dockerfile
+          # default (ci#1914). Fall back to sha, then the dev trunk.
+          GO_REF="${SOURCE_REF:-${GITHUB_SHA:-dev}}"
+          echo "Warming sandbox image Go cache from GO_REF=${GO_REF}"
           if [ "${DRY_RUN}" = "true" ]; then
-            echo "DRY_RUN: would build ${SANDBOX_DIR} -> ${IMAGE_URL} (+ ${LATEST_URL})"
+            echo "DRY_RUN: would build ${SANDBOX_DIR} -> ${IMAGE_URL} (+ ${LATEST_URL}) with GO_REF=${GO_REF}"
             exit 0
           fi
           attempt=0
           until docker buildx build \
             --push \
+            --build-arg "GO_REF=${GO_REF}" \
             -f "${SANDBOX_DIR}/Dockerfile" \
             -t "${IMAGE_URL}" \
             -t "${LATEST_URL}" \
