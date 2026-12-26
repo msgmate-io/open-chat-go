@@ -1,6 +1,9 @@
 import Markdown from "react-markdown";
 import type { ComponentProps } from "react";
+import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import "katex/dist/katex.min.css";
 import { cn } from "../lib/utils";
 import { rehypeHeadingIds } from "../../lib/heading-slug";
 import {
@@ -51,8 +54,8 @@ export function IntegrationMarkdown({ children, className }: IntegrationMarkdown
   return (
     <div className={cn("chat-markdown break-words", className)}>
       <Markdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeHeadingIds]}
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeKatex, rehypeHeadingIds]}
         components={{
           h2: headingAnchor("h2"),
           h3: headingAnchor("h3"),
