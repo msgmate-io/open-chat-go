@@ -4,19 +4,18 @@ import "git.msgmate.io/open-chat/open-chat-go-integration-interface/integrationi
 
 // Agent-default hooks (ci#394): the coder integration owns the config defaults
 // that used to be hardcoded in the core, exposed through the integration
-// Definition. The core consults the first Definition that declares an
-// agent-default hook; a build without such an integration (eg the public
-// core-only profile) applies none of them.
+// Definition. A build without such an integration (eg the public core-only
+// profile) applies none of them.
+//
+// Look up each hook independently: integrations can declare different subsets
+// of the agent hooks, and Definitions are ordered by name. A definition that
+// only implements AgentConfig (for example harness_in_harness) must not shadow
+// the coder integration's AgentDefaults / AgentInteractionDefaults /
+// AgentChatSetup / AgentInteractionTags hooks (ci#1931).
 
-// agentDefinition returns the first registered Definition that declares any
-// agent-default hook.
-func agentDefinition() (integrationinterface.Definition, bool) {
+func definitionWith(match func(integrationinterface.Definition) bool) (integrationinterface.Definition, bool) {
 	for _, def := range integrationinterface.List() {
-		if def.AgentConfig != nil ||
-			def.AgentDefaults != nil ||
-			def.AgentInteractionDefaults != nil ||
-			def.AgentChatSetup != nil ||
-			def.AgentInteractionTags != nil {
+		if match(def) {
 			return def, true
 		}
 	}
@@ -26,15 +25,25 @@ func agentDefinition() (integrationinterface.Definition, bool) {
 // AgentConfig reports whether config declares an integration agent, and whether
 // an integration declares the predicate at all.
 func AgentConfig(config map[string]interface{}) (bool, bool) {
-	if def, ok := agentDefinition(); ok && def.AgentConfig != nil {
-		return def.AgentConfig(config), true
+	declared := false
+	for _, def := range integrationinterface.List() {
+		if def.AgentConfig == nil {
+			continue
+		}
+		declared = true
+		if def.AgentConfig(config) {
+			return true, true
+		}
 	}
-	return false, false
+	return false, declared
 }
 
 // ApplyAgentDefaults merges the integration's bot-level defaults.
 func ApplyAgentDefaults(config map[string]interface{}) (map[string]interface{}, bool) {
-	if def, ok := agentDefinition(); ok && def.AgentDefaults != nil {
+	def, ok := definitionWith(func(def integrationinterface.Definition) bool {
+		return def.AgentDefaults != nil
+	})
+	if ok {
 		return def.AgentDefaults(config), true
 	}
 	return config, false
@@ -43,7 +52,10 @@ func ApplyAgentDefaults(config map[string]interface{}) (map[string]interface{}, 
 // ApplyAgentInteractionDefaults merges the integration's interaction-time
 // defaults.
 func ApplyAgentInteractionDefaults(config map[string]interface{}, tools, tags []string, toolInit, overrides map[string]interface{}) (map[string]interface{}, bool) {
-	if def, ok := agentDefinition(); ok && def.AgentInteractionDefaults != nil {
+	def, ok := definitionWith(func(def integrationinterface.Definition) bool {
+		return def.AgentInteractionDefaults != nil
+	})
+	if ok {
 		merged := def.AgentInteractionDefaults(config, tools, tags, toolInit, overrides)
 		return ReconcileTaskRepo(merged, tags, toolInit), true
 	}
@@ -52,7 +64,10 @@ func ApplyAgentInteractionDefaults(config map[string]interface{}, tools, tags []
 
 // ApplyAgentChatSetup applies the integration's chat-create-time defaults.
 func ApplyAgentChatSetup(config map[string]interface{}, tags []string, toolInit map[string]interface{}) (map[string]interface{}, bool) {
-	if def, ok := agentDefinition(); ok && def.AgentChatSetup != nil {
+	def, ok := definitionWith(func(def integrationinterface.Definition) bool {
+		return def.AgentChatSetup != nil
+	})
+	if ok {
 		merged := def.AgentChatSetup(config, tags, toolInit)
 		return ReconcileTaskRepo(merged, tags, toolInit), true
 	}
@@ -62,7 +77,10 @@ func ApplyAgentChatSetup(config map[string]interface{}, tags []string, toolInit 
 // ApplyAgentInteractionTags returns the tags the integration adds to an
 // interaction.
 func ApplyAgentInteractionTags(config map[string]interface{}, botName string, explicit []string) ([]string, bool) {
-	if def, ok := agentDefinition(); ok && def.AgentInteractionTags != nil {
+	def, ok := definitionWith(func(def integrationinterface.Definition) bool {
+		return def.AgentInteractionTags != nil
+	})
+	if ok {
 		return def.AgentInteractionTags(config, botName, explicit), true
 	}
 	return explicit, false
