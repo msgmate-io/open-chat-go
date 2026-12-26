@@ -219,6 +219,27 @@ describe("markdownToHtml", () => {
     expect(html).toContain("\\[\\sum_{i=1}^{n} i\\]");
   });
 
+  // ci#1929: LaTeX \\[ ... \\] / \\( ... \\) delimiters must render in exports too.
+  it("handles classic LaTeX delimiters in the PDF print document and markdown export", () => {
+    const message = "\\[\n\\boxed{\\Delta\\log|\\Xi(z)| = 2\\pi}\n\\]\n\nand \\(S^2 \\cong \\mathbb{CP}^1\\) inline";
+    const markdown = messagesToMarkdown([{ uuid: "m-1", text: message }], { chatTitle: "Math", exportedAt: EXPORTED_AT });
+    expect(markdown).toContain("$$");
+    expect(markdown).toContain("$S^2 \\cong \\mathbb{CP}^1$");
+    const html = markdownToHtml(message);
+    expect(html).toContain("\\[\\boxed{");
+    expect(html).toContain("\\(S^2 \\cong \\mathbb{CP}^1\\)");
+  });
+
+  it("renders a multi-line bracketed boxed formula as its own display block in PDF and markdown", () => {
+    const formula = "[ \\boxed{\n\\Delta\\log|\\Xi(z)|\n=\n2\\pi\\sum_{\\rho_{\\Xi}} m_{\\rho_{\\Xi}}\\delta_{\\rho_{\\Xi}}\n} ]";
+    const markdown = messagesToMarkdown([{ uuid: "m-1", text: formula }], { chatTitle: "Math", exportedAt: EXPORTED_AT });
+    expect(markdown).toContain("$$");
+    expect(markdown).toContain("\\boxed{");
+    const html = markdownToHtml(formula);
+    expect(html).toContain("\\[\\boxed{");
+    expect(html).toContain("\\sum_{\\rho_{\\Xi}}");
+  });
+
   it("renders links, quotes and tables", () => {
     const html = markdownToHtml(
       [

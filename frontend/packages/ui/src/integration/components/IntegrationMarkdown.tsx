@@ -4,6 +4,7 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
+import { normalizeLatexMathDelimiters } from "../../lib/latex-math";
 import { cn } from "../lib/utils";
 import { rehypeHeadingIds } from "../../lib/heading-slug";
 import {
@@ -71,7 +72,7 @@ export function IntegrationMarkdown({ children, className }: IntegrationMarkdown
           ),
         }}
       >
-        {text}
+        {normalizeLatexMathDelimiters(text, { blockifyExistingDisplay: true })}
       </Markdown>
     </div>
   );
