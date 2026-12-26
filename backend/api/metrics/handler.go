@@ -2,7 +2,7 @@ package metrics
 
 type MetricsHandler struct{}
 
-var VERSION = "0.0.913"
+var VERSION = "0.0.914"
 
 // Build provenance (ci#1771).
 //
