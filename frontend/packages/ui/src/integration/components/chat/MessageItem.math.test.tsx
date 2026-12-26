@@ -39,4 +39,53 @@ describe("MessageItem LaTeX math rendering", () => {
     expect(html).toContain("<table");
     expect(html).toContain("katex");
   });
+
+  // ci#1929: classic LaTeX delimiters (\[ ... \] / \( ... \)) and
+  // escaped-bracket display formulas must render as KaTeX blocks too.
+  it("renders \\[ ... \\] display formulas as individual KaTeX blocks", () => {
+    const html = render(
+      "\\[\n\\boxed{\n\\Delta\\log|\\Xi(z)| = 2\\pi\\sum_{\\rho_{\\Xi}} m_{\\rho_{\\Xi}}\\delta_{\\rho_{\\Xi}}\n}\n\\]",
+    );
+    expect(html).toContain("katex-display");
+    expect(html).toContain("fbox");
+    expect(html).not.toContain("\\[");
+    expect(html).not.toContain("\\]");
+  });
+
+  it("renders \\( ... \\) inline formulas as KaTeX", () => {
+    const html = render("Under stereographic projection \\(S^2 \\cong \\mathbb{CP}^1\\) we get roots.");
+    expect(html).toContain("katex");
+    expect(html).not.toContain("\\(");
+    expect(html).not.toContain("\\)");
+    expect(html).toContain("we get roots");
+  });
+
+  it("renders a display formula written inline inside a sentence as its own block", () => {
+    const html = render("Consider \\[ E = mc^2 \\] in physics.");
+    expect(html).toContain("katex-display");
+    expect(html).not.toContain("\\[");
+  });
+
+  it("renders a standalone [ \\boxed{...} ] paragraph whose backslashes were lost", () => {
+    const html = render("[ \\boxed{\\Delta\\log|\\Xi(z)|} ]");
+    expect(html).toContain("katex-display");
+    expect(html).toContain("fbox");
+    expect(html).not.toContain("\\[");
+  });
+
+  it("renders a multi-line [ \\boxed{...} ] formula block whose delimiters lost their backslashes", () => {
+    const html = render(
+      "[ \\boxed{\n\\Delta\\log|\\Xi(z)|\n=\n2\\pi\\sum_{\\rho_{\\Xi}} m_{\\rho_{\\Xi}}\\delta_{\\rho_{\\Xi}}\n} ]",
+    );
+    expect(html).toContain("katex-display");
+    expect(html).toContain("fbox");
+    expect(html).not.toContain("\\[");
+  });
+
+  it("leaves LaTeX-looking text inside code blocks and inline code untouched", () => {
+    const html = render("```\n\\[ x^2 \\]\n```\n\nand `\\(y\\)` inline");
+    expect(html).not.toContain("katex");
+    expect(html).toContain("\\[ x^2 \\]");
+    expect(html).toContain("\\(y\\)");
+  });
 });
