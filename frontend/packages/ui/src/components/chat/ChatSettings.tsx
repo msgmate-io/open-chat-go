@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentProps, type ComponentType, type ReactNode } from "react"
 import { mutate } from "swr"
-import { Pin, PinOff, Plus, Share2, Trash2, X } from "lucide-react"
+import { Download, Pin, PinOff, Plus, Share2, Trash2, X } from "lucide-react"
 import { Button } from "../button"
 import {
   DropdownMenu,
@@ -15,6 +15,7 @@ import {
 } from "../dialog"
 import { Input } from "../input"
 import { Icon } from "../icon"
+import { ExportChatModal } from "./ExportChatModal"
 import { ShareChatModal } from "./ShareChatModal"
 import { useIsSmallScreen } from "../../hooks/use-mobile"
 import { fetcher as apiFetch } from "../../integration/lib/utils"
@@ -80,6 +81,7 @@ export function ChatSettings({
   const [deleting, setDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
   const [editTitleOpen, setEditTitleOpen] = useState(false)
   const pinned = chat?.pinned === true
 
@@ -335,6 +337,19 @@ export function ChatSettings({
         <Share2 className="size-4" />
         Share chat
       </button>
+      <button
+        type="button"
+        data-testid="chat-settings-export"
+        disabled={!chat?.uuid}
+        onClick={() => {
+          setExportOpen(true)
+          handleOpenChange(false)
+        }}
+        className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-50"
+      >
+        <Download className="size-4" />
+        Export chat
+      </button>
       <SettingsSeparator />
       {chat?.partner?.is_bot && (
         <>
@@ -466,6 +481,7 @@ export function ChatSettings({
           </DialogContent>
         </Dialog>
         {editTitleDialog}
+        <ExportChatModal chat={chat} open={exportOpen} setOpen={setExportOpen} />
         <ShareChatModal chat={chat} open={shareOpen} setOpen={setShareOpen} />
       </>
     )
@@ -480,6 +496,7 @@ export function ChatSettings({
         </DropdownMenuContent>
       </DropdownMenu>
       {editTitleDialog}
+      <ExportChatModal chat={chat} open={exportOpen} setOpen={setExportOpen} />
       <ShareChatModal chat={chat} open={shareOpen} setOpen={setShareOpen} />
     </>
   )
