@@ -7109,6 +7109,63 @@ jobs:
 
           github_api_get() { forgejo_api_get_url "$1"; }
 
+          # msgmate-io/open-chat-go-ci#1924: bounded self-healing. A dispatched
+          # deploy run can fail on a transient flake inside the CI repo (observed:
+          # the "Deploy Staging" job hit a Bitwarden CLI lock error, `bw status`
+          # failed with ELOCKED on /root/.config/Bitwarden CLI/data.json, while
+          # https://ci.msgmate.io/api/version already reported the correct
+          # source_sha). Treating any non-success conclusion as a hard failure
+          # reddened dev and blocked the automatic [Dev promotion] PR. So re-dispatch
+          # the same payload with a fresh DISPATCH_RUN_ID suffix and wait again,
+          # bounded to 2 dispatch attempts in total; after that fail exactly as
+          # before.
+          # The dispatch step above already made attempt 1, so this counter starts
+          # at 1 and the bound below allows exactly one re-dispatch (2 in total).
+          dispatch_attempts=1
+          max_dispatch_attempts=2
+          redispatch_ci_deploy() {
+            # Reuse the dispatch step's payload shape verbatim (same inputs, same
+            # ref) so the CI repo's per-deployment concurrency group and approval
+            # marker still key on the same deployment; only the run id suffix is
+            # fresh, so the matcher below picks the new run up cleanly.
+            local payload status_code
+            payload="$(
+              jq -n \
+                --arg ref "$CI_REF" \
+                --arg mergeTarget "${{ needs.resolve-merged-deployment.outputs.merge_target }}" \
+                --arg targetRef "${{ needs.resolve-merged-deployment.outputs.target_ref }}" \
+                --arg sourceRepository "${{ github.repository }}" \
+                --arg botUser "$DEPLOY_BOT_USER" \
+                --arg dispatchRunId "$DISPATCH_RUN_ID" \
+                '{
+                  ref: $ref,
+                  inputs: {
+                    TRIGGER: "merged",
+                    BASE_REF: $mergeTarget,
+                    TARGET_REF: $targetRef,
+                    BUILT_IMAGE_URL: "",
+                    SOURCE_REPOSITORY: $sourceRepository,
+                    BOT_USER: $botUser,
+                    DISPATCH_RUN_ID: $dispatchRunId
+                  }
+                }'
+            )"
+            echo "Re-dispatching CI deploy with run id suffix: ${DISPATCH_RUN_ID}"
+            status_code="204"
+            # forgejo_dispatch_payload returns non-zero on a rejected dispatch; the
+            # status_code idiom is kept from the dispatch step above so both paths
+            # report the same way.
+            if ! forgejo_dispatch_payload "${ci_repo}" "deploy-trigger.yaml" "$payload" 2>/tmp/merged_ci_deploy_redispatch.json; then
+              status_code="000"
+            fi
+            if [ "$status_code" != "204" ]; then
+              echo "::error::Failed to re-dispatch merged CI deploy workflow (status $status_code)."
+              cat /tmp/merged_ci_deploy_redispatch.json || true
+              return 1
+            fi
+            return 0
+          }
+
           ci_repo="${{ needs.resolve-merged-deployment.outputs.ci_repository }}"
           run_id=""
           run_url=""
@@ -7306,6 +7363,33 @@ jobs:
               # was still running.
               echo "Dispatched CI deployment workflow was superseded (cancelled); not a failure."
               exit 0
+            fi
+            if [ "$dispatch_attempts" -lt "$max_dispatch_attempts" ]; then
+              # ci#1924: bounded re-dispatch. The dispatched run failed, but the
+              # failure may be a transient flake inside the CI repo rather than a
+              # real deploy failure, so re-dispatch the same payload under a fresh
+              # DISPATCH_RUN_ID suffix and wait for that run instead of reddening
+              # dev on the first flake. Bounded to `max_dispatch_attempts` in
+              # total; once spent, fail exactly as before.
+              dispatch_attempts=$((dispatch_attempts + 1))
+              DISPATCH_RUN_ID="${DISPATCH_RUN_ID}-r${dispatch_attempts}"
+              echo "::warning::Dispatched CI deployment workflow failed with conclusion: ${run_conclusion} (run ${run_id:-unknown}); re-dispatching as attempt ${dispatch_attempts} of ${max_dispatch_attempts} with dispatch id '${DISPATCH_RUN_ID}'."
+              if ! redispatch_ci_deploy; then
+                echo "Dispatched CI deployment workflow failed with conclusion: $run_conclusion"
+                exit 1
+              fi
+              # Reset the per-run wait state so the fresh run gets its own
+              # match/miss/stale clocks instead of inheriting the failed run's.
+              run_id=""
+              run_url=""
+              run_status=""
+              run_conclusion=""
+              match_since=$(( $(date +%s) - 300 ))
+              first_miss_at=""
+              stale_first_at=""
+              stale_reads=0
+              interruptible_sleep "$poll_interval"
+              continue
             fi
             echo "Dispatched CI deployment workflow failed with conclusion: $run_conclusion"
             exit 1
