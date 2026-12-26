@@ -106,6 +106,11 @@ else
   if ! grep -qF "OCI_COMMUNITY_SANDBOXES_IMAGE" "$workflow" && ! grep -qF "community_sandboxes" "$workflow"; then
     fail "${WORKFLOW} lost the community sandboxes image wiring reference"
   fi
+  # ci#1914: the published image must warm its Go module cache from the
+  # revision being built, so the buildx invocation has to pass GO_REF.
+  if ! grep -qE -- '--build-arg[[:space:]]+"?GO_REF=' "$workflow"; then
+    fail "${WORKFLOW} no longer passes the GO_REF build-arg to docker buildx build (ci#1914)"
+  fi
 fi
 
 if [ "$failures" -ne 0 ]; then

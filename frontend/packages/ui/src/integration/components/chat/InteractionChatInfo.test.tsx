@@ -1,4 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 // InteractionChatInfo imports from the @open-chat-go/ui barrel, which pulls in
@@ -161,5 +164,38 @@ describe("InteractionChatInfo chat details modal", () => {
     expect(html).toContain("lg:h-[min(88dvh,52rem)]");
     // One shared scroll region instead of nested scrollbars.
     expect(html).toContain("min-h-0 flex-1 overflow-y-auto");
+  });
+});
+
+// ci#1913: the non-coder interaction chat header used to render an
+// absolutely-positioned overlay pill (collapse toggle + model selector) on top
+// of the header card, so the model selector overlapped the header title. The
+// header is now one clean base chat header with a display-only model chip.
+describe("InteractionChatInfo single header (ci#1913)", () => {
+  it("renders exactly one header card with a truncated title", () => {
+    const html = renderToStaticMarkup(
+      <InteractionChatInfo chat={interactionChat} />,
+    );
+
+    expect(html.match(/border-border\/70 bg-card\/95/g) ?? []).toHaveLength(1);
+    expect(html).toContain("msgmate-coder-bot");
+    expect(html).toContain("truncate");
+    expect(html).toContain("gpt-4o");
+  });
+
+  it("renders no overlapping header overlay pill or model-selector dropdown", () => {
+    const html = renderToStaticMarkup(
+      <InteractionChatInfo chat={interactionChat} />,
+    );
+
+    expect(html).not.toMatch(/top-0 z-40/);
+    expect(html).not.toContain("⌄");
+  });
+
+  it("keeps the MessagesView header free of the old overlay pill", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const source = readFileSync(resolve(here, "MessagesView.tsx"), "utf8");
+
+    expect(source).not.toMatch(/top-0 z-40/);
   });
 });
