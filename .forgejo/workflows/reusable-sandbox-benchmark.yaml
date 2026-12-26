@@ -534,9 +534,14 @@ jobs:
         if: inputs.sandbox_image_url == '' && steps.probe.outputs.exists != 'true'
         env:
           IMAGE_URL: ${{ steps.image.outputs.image_url }}
+          TARGET_REF: ${{ inputs.target_ref }}
         run: |
           set -euo pipefail
           LATEST_URL="$(echo "$IMAGE_URL" | sed 's/:sandbox-.*/:sandbox-latest/')"
+          # Warm the Go module cache from the exact revision under test rather
+          # than from a moving branch; fall back to the dev integration trunk.
+          GO_REF="${TARGET_REF:-dev}"
+          echo "Warming sandbox image Go cache from GO_REF=${GO_REF}"
           SANDBOX_CODING_DIR="clients/integrations/msgmate_sandboxes_integration/sandboxes/coding"
           if [ ! -d "${SANDBOX_CODING_DIR}" ]; then
             # Transitional fallback while the private manifest path is renamed.
@@ -545,6 +550,7 @@ jobs:
           attempt=0
           until docker buildx build \
             --push \
+            --build-arg "GO_REF=${GO_REF}" \
             -f "${SANDBOX_CODING_DIR}/Dockerfile" \
             -t "$IMAGE_URL" \
             -t "$LATEST_URL" \

@@ -740,6 +740,21 @@ func persistGeneratedCredential(label, password string) (string, error) {
 	return path, nil
 }
 
+// bootstrapPasswordStrengthError marks a bootstrap password that fails the
+// configured strength policy. Boot seeding treats it as a warning and skips the
+// affected user (an invalid password must never crash-loop a deployment), while
+// explicit admin/CLI validation paths keep failing hard on it.
+type bootstrapPasswordStrengthError struct {
+	label string
+	err   error
+}
+
+func (e *bootstrapPasswordStrengthError) Error() string {
+	return fmt.Sprintf("password for %s does not meet security requirements: %v", e.label, e.err)
+}
+
+func (e *bootstrapPasswordStrengthError) Unwrap() error { return e.err }
+
 func resolveBootstrapPassword(rawPassword string, validateStrength bool, label string, suppressGeneratedPasswordLog bool) (string, error) {
 	if rawPassword == "random" {
 		generatedPassword, genErr := generateRandomPassword()
@@ -764,7 +779,7 @@ func resolveBootstrapPassword(rawPassword string, validateStrength bool, label s
 
 	if validateStrength {
 		if err := validatePasswordStrength(rawPassword); err != nil {
-			return "", fmt.Errorf("password for %s does not meet security requirements: %w", label, err)
+			return "", &bootstrapPasswordStrengthError{label: label, err: err}
 		}
 	}
 
@@ -864,6 +879,15 @@ func ensureBootstrapUser(DB *gorm.DB, spec bootstrapUserSpec) (*database.User, e
 
 	password, err := resolveBootstrapPassword(rawPassword, validateStrength, spec.Label, spec.SuppressGeneratedPasswordLog)
 	if err != nil {
+		if strengthErr, ok := err.(*bootstrapPasswordStrengthError); ok {
+			// A password that fails the strength policy must not crash-loop the
+			// deployment: warn, skip this single user and keep booting. Existing
+			// users are never touched here (strength validation only applies to a
+			// password that would actually be written), so fixing the configured
+			// password and redeploying is enough.
+			fmt.Printf("WARNING: skipping bootstrap user %s: the configured password does not meet the security requirements (%v); the user is left untouched. Fix the configured password and redeploy.\n", spec.Label, strengthErr.err)
+			return nil, nil
+		}
 		return nil, err
 	}
 

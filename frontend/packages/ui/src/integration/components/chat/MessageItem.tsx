@@ -1,5 +1,8 @@
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import logoUrl from "../../assets/logo.png?inline";
 import Prism from "prismjs";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -260,7 +263,8 @@ function MessageMarkdownImpl({ children }: { children: string | null | undefined
   return (
     <MessageMarkdownErrorBoundary>
       <Markdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeKatex]}
         components={{
           blockquote: ({ children, ...props }) => (
             <blockquote {...props}>{children}</blockquote>
