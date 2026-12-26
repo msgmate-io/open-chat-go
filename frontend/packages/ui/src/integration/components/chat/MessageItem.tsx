@@ -3,6 +3,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import "katex/dist/katex.min.css";
+import { normalizeLatexMathDelimiters } from "../../../lib/latex-math";
 import logoUrl from "../../assets/logo.png?inline";
 import Prism from "prismjs";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -264,6 +265,9 @@ function MessageMarkdownImpl({ children }: { children: string | null | undefined
     <MessageMarkdownErrorBoundary>
       <Markdown
         remarkPlugins={[remarkGfm, remarkMath]}
+        // classic LaTeX \[...\] / \(...\) delimiters are normalised to
+        // remark-math input (display blocks on their own line) and code is
+        // left untouched (ci#1929).
         rehypePlugins={[rehypeKatex]}
         components={{
           blockquote: ({ children, ...props }) => (
@@ -292,7 +296,7 @@ function MessageMarkdownImpl({ children }: { children: string | null | undefined
           td: ({ children, ...props }) => <td {...props}>{children}</td>,
         }}
       >
-        {children || ""}
+        {normalizeLatexMathDelimiters(children || "", { blockifyExistingDisplay: true })}
       </Markdown>
     </MessageMarkdownErrorBoundary>
   );

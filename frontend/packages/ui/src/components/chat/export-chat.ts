@@ -1,3 +1,4 @@
+import { normalizeLatexMathDelimiters } from "../../lib/latex-math";
 /**
  * Dependency-free helpers for the "Export chat" dialog (ci#1926).
  *
@@ -172,7 +173,7 @@ export function messagesToMarkdown(
     lines.push(timestamp ? `## ${role} — ${timestamp}` : `## ${role}`);
     lines.push("");
 
-    const body = asText(message.text).trimEnd();
+    const body = normalizeLatexMathDelimiters(asText(message.text)).trimEnd();
     if (body !== "") {
       lines.push(body);
       lines.push("");
@@ -320,7 +321,9 @@ function inlineToHtml(text: string, store: string[]): string {
  * LaTeX math (preserved for KaTeX).
  */
 export function markdownToHtml(markdown: string): string {
-  const source = asText(markdown).replace(/\r\n/g, "\n");
+  const source = normalizeLatexMathDelimiters(asText(markdown), {
+    blockifyExistingDisplay: true,
+  }).replace(/\r\n/g, "\n");
   const lines = source.split("\n");
   const html: string[] = [];
   const store: string[] = [];
@@ -344,6 +347,18 @@ export function markdownToHtml(markdown: string): string {
           language ? ` class="language-${escapeHtml(language)}"` : ""
         }>${escapeHtml(codeLines.join("\n"))}</code></pre>`,
       );
+      continue;
+    }
+
+    if (line.trim() === "$$") {
+      const mathLines: string[] = [];
+      index += 1;
+      while (index < lines.length && (lines[index] ?? "").trim() !== "$$") {
+        mathLines.push(lines[index] ?? "");
+        index += 1;
+      }
+      index += 1;
+      html.push(`<p>\\[${escapeHtml(mathLines.join("\n").trim())}\\]</p>`);
       continue;
     }
 
