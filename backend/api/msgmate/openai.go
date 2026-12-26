@@ -545,9 +545,9 @@ func toolRequest(host string, model string, backend string, messages []map[strin
 		// Set headers
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", apiKey))
-		// Identify the harness to providers that support app attribution
-		// (ci#1672); a no-op for every other backend.
-		providerregistry.ApplyAttribution(req, backend)
+		// Identify the harness to the provider: User-Agent on every request,
+		// plus OpenRouter app attribution when the endpoint is OpenRouter.
+		providerregistry.ApplyAttributionForEndpoint(req, backend, host)
 
 		// Construct an HTTP client with a timeout
 		client := &http.Client{Timeout: 30 * time.Second}
@@ -1795,9 +1795,9 @@ func processStreamingRequest(
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", apiKey))
-	// Identify the harness to providers that support app attribution
-	// (ci#1672); a no-op for every other backend.
-	providerregistry.ApplyAttribution(req, backend)
+	// Identify the harness to the provider: User-Agent on every request, plus
+	// OpenRouter app attribution when the endpoint is OpenRouter.
+	providerregistry.ApplyAttributionForEndpoint(req, backend, host)
 
 	client := &http.Client{Timeout: 300 * time.Second}
 	resp, err := client.Do(req)
