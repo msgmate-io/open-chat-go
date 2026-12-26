@@ -68,6 +68,9 @@ func TestStreamChatCompletionSendsHarnessAttribution(t *testing.T) {
 				t.Fatalf("provider received no request")
 			}
 
+			if got := headers.Get("User-Agent"); got != "Open-Chat-Go (Msgmate.io)" {
+				t.Fatalf("%s User-Agent = %q, want Open-Chat-Go (Msgmate.io)", tc.backend, got)
+			}
 			if tc.wantNoAttribHdr {
 				if got := headers.Get("HTTP-Referer"); got != "" {
 					t.Fatalf("%s request must not carry HTTP-Referer, got %q", tc.backend, got)
@@ -86,6 +89,70 @@ func TestStreamChatCompletionSendsHarnessAttribution(t *testing.T) {
 			}
 			if got := headers.Get("X-OpenRouter-Title"); got != tc.wantTitle {
 				t.Fatalf("X-OpenRouter-Title = %q, want %q", got, tc.wantTitle)
+			}
+			if got := headers.Get("X-Title"); got != tc.wantTitle {
+				t.Fatalf("X-Title = %q, want %q", got, tc.wantTitle)
+			}
+		})
+	}
+}
+
+// The tool-call request path (used while a normal interaction chat loops
+// through tool calls) identifies the harness the same way as the streaming
+// completion path: User-Agent for every provider, OpenRouter attribution
+// headers for openrouter.
+func TestToolRequestSendsHarnessAttribution(t *testing.T) {
+	cases := []struct {
+		backend     string
+		wantAppAttr bool
+	}{
+		{backend: "openrouter", wantAppAttr: true},
+		{backend: "openai"},
+		{backend: "anthropic"},
+		{backend: "litellm"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.backend, func(t *testing.T) {
+			var mu sync.Mutex
+			var gotHeaders http.Header
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				gotHeaders = r.Header.Clone()
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"choices":[{"message":{"tool_calls":[]}}]}`)
+			}))
+			defer server.Close()
+
+			toolCalls, usage, errs := toolRequest(server.URL, "some-model", tc.backend, []map[string]string{{"role": "user", "content": "hi"}}, nil, "test-key")
+			for range toolCalls {
+			}
+			for range usage {
+			}
+			if err := <-errs; err != nil {
+				t.Fatalf("unexpected toolRequest error: %v", err)
+			}
+
+			mu.Lock()
+			headers := gotHeaders
+			mu.Unlock()
+			if headers == nil {
+				t.Fatalf("provider received no request")
+			}
+			if got := headers.Get("User-Agent"); got != "Open-Chat-Go (Msgmate.io)" {
+				t.Fatalf("%s User-Agent = %q, want Open-Chat-Go (Msgmate.io)", tc.backend, got)
+			}
+			referer := headers.Get("HTTP-Referer")
+			title := headers.Get("X-OpenRouter-Title")
+			legacyTitle := headers.Get("X-Title")
+			if tc.wantAppAttr {
+				if referer != "https://msgmate.io" || title != "Open-Chat-Go (Msgmate.io)" || legacyTitle != "Open-Chat-Go (Msgmate.io)" {
+					t.Fatalf("%s attribution headers = referer:%q title:%q x-title:%q", tc.backend, referer, title, legacyTitle)
+				}
+				return
+			}
+			if referer != "" || title != "" || legacyTitle != "" {
+				t.Fatalf("%s must not carry OpenRouter attribution headers: referer:%q title:%q x-title:%q", tc.backend, referer, title, legacyTitle)
 			}
 		})
 	}
