@@ -2,13 +2,12 @@ import useSWR, { mutate } from "swr"
 import { MessageItem } from "./MessageItem"
 import { startStreamingSnapshotPoll } from "./streamingSnapshotPollLoop"
 import React, { useEffect, useState, useRef, forwardRef, useCallback, type ReactNode } from 'react';
-import { CollapseIndicator } from "../CollapseIndicator";
 import { usePartialMessageStore } from "./PartialMessages";
 import { useAddPartialMessage, usePartialMessage, useRemovePartialMessage } from "./PartialMessages.selectors";
 import { createScrollPin } from "./scrollPin";
 import { shouldApplyStreamingSnapshot, streamingSnapshotPayload } from "./streamingHydration";
 import { useSidePanelCollapse } from "./ChatBase";
-import { BotDisplay, Button, DropdownMenuItem, MessageInputWithFiles, Text, TextTypes } from "@open-chat-go/ui";
+import { Button, DropdownMenuItem, MessageInputWithFiles, Text, TextTypes } from "@open-chat-go/ui";
 import { InteractionChatInfo } from "./InteractionChatInfo";
 import { resolveChatUIExtensionForChat, type ChatUIContext, type ChatUISendPayload } from "./chat-ui/index";
 import { buildChatRunCommand } from "../../lib/open-chat-run";
@@ -567,7 +566,7 @@ export function MessagesScroll({
             <PullToRefresh
                 onRefresh={handlePullRefresh}
                 scrollRef={scrollRef}
-                scrollClassName="scrollbar-hidden flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-2 pb-3 pt-12 md:px-4 md:pb-4"
+                scrollClassName="scrollbar-hidden flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-2 pb-3 pt-2 md:px-4 md:pb-4"
                 scrollProps={{
                     onScroll: handleMessagesScroll,
                     style: {
@@ -859,10 +858,6 @@ export function MessagesView({
     );
 
     const chatWithStatus = chat ? { ...chat, status: interactionStatus } : chat;
-    const leftPannelCollapsed = useSidePanelCollapse(state => state.isCollapsed);
-    const onToggleCollapse = useSidePanelCollapse(state => state.toggle);
-    const { isSm } = useBreakpoint("sm");
-    const onSidebarButtonClick = isSm ? onToggleCollapse : () => navigate("/chat");
 
     // Hidden tabs pause SWR polling, so explicitly revalidate the interaction
     // status when the tab becomes visible again.
@@ -1007,17 +1002,10 @@ export function MessagesView({
                     />
                 </div>
             ) : null}
-            {!(chat?.chat_type === "interaction") ? (
-                <div className="absolute left-0 top-0 z-40 ml-2 mt-2 flex items-center gap-1.5 rounded-xl border border-border/60 bg-card/90 px-1.5 py-1 shadow-sm backdrop-blur-sm md:ml-3 md:mt-3 md:gap-2 md:px-2">
-                    {leftPannelCollapsed ? (
-                        <CollapseIndicator
-                            leftPannelCollapsed={leftPannelCollapsed}
-                            onToggleCollapse={onSidebarButtonClick}
-                        />
-                    ) : null}
-                    <BotDisplay selectedModel={chat?.config?.model} className="max-w-[11rem] px-2 py-1 text-xs md:max-w-[18rem] md:px-3 md:py-2 md:text-sm" />
-                </div>
-            ) : null}
+            {/* ci#1913: the legacy absolutely-positioned chat header overlay (sidebar
+                collapse toggle + model-selector pill) is gone; the single in-flow
+                header above (uiExtension.ChatDetails or InteractionChatInfo) is the
+                only chat header everywhere. */}
                 <MessagesScroll
                     chatUUID={chatUUID}
                     user={user}

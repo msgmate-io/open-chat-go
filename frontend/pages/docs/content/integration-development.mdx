@@ -242,6 +242,13 @@ for the full CLI.
 
 ## Frontend pages owned by an integration
 
+> **Reserved route (ci#1910).** `/integrations/<name>` is owned by the host: it
+> always renders the generic integration overview (README, API routes, models,
+> tools, bots, runtime env vars). An integration page must never be filed at the
+> canonical route - mount it on a subpage instead, e.g.
+> `/integrations/<name>/board` or `/integrations/<name>/config`, and the overview
+> Pages tab links to it.
+
 > **Admin/settings surfaces must be real integration pages, not shipped assets.**
 > A hand-written HTML document placed directly in an integration's
 > `frontend_assets/` directory is served as an opaque asset: it renders outside
