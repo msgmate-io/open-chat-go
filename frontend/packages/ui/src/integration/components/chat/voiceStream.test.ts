@@ -12,6 +12,9 @@ import {
   parseInputLevelPayload,
   parseTranscriptPayload,
   rmsToDisplayLevel,
+  shouldIgnoreStaleVoiceEvent,
+  voiceStateAcceptsAudio,
+  voiceStateStopsCapture,
   voiceStatusLabel,
 } from "./voiceStream";
 
@@ -129,5 +132,38 @@ describe("session state and transcripts", () => {
     expect(parseTranscriptPayload({ transcript: "hi" })).toBe("hi");
     expect(parseTranscriptPayload({})).toBe("");
     expect(parseTranscriptPayload(null)).toBe("");
+  });
+});
+
+describe("voice input gating (ci#1932)", () => {
+  it("accepts microphone audio only while idle/listening/transcribing", () => {
+    expect(voiceStateAcceptsAudio("idle")).toBe(true);
+    expect(voiceStateAcceptsAudio("listening")).toBe(true);
+    expect(voiceStateAcceptsAudio("transcribing")).toBe(true);
+    expect(voiceStateAcceptsAudio("thinking")).toBe(false);
+    expect(voiceStateAcceptsAudio("speaking")).toBe(false);
+    expect(voiceStateAcceptsAudio("interrupted")).toBe(false);
+    expect(voiceStateAcceptsAudio("closed")).toBe(false);
+    expect(voiceStateAcceptsAudio("error")).toBe(false);
+  });
+
+  it("stops capture on interrupted, closed and error states", () => {
+    expect(voiceStateStopsCapture("listening")).toBe(false);
+    expect(voiceStateStopsCapture("speaking")).toBe(false);
+    expect(voiceStateStopsCapture("interrupted")).toBe(true);
+    expect(voiceStateStopsCapture("closed")).toBe(true);
+    expect(voiceStateStopsCapture("error")).toBe(true);
+  });
+
+  it("ignores stale transcript and level events after interrupt/close", () => {
+    expect(shouldIgnoreStaleVoiceEvent("voice_transcript_partial", "listening", false)).toBe(false);
+    expect(shouldIgnoreStaleVoiceEvent("voice_transcript_committed", "listening", false)).toBe(false);
+    expect(shouldIgnoreStaleVoiceEvent("voice_input_level", "listening", false)).toBe(false);
+    expect(shouldIgnoreStaleVoiceEvent("voice_transcript_committed", "listening", true)).toBe(true);
+    expect(shouldIgnoreStaleVoiceEvent("voice_transcript_partial", "interrupted", false)).toBe(true);
+    expect(shouldIgnoreStaleVoiceEvent("voice_input_level", "interrupted", false)).toBe(true);
+    expect(shouldIgnoreStaleVoiceEvent("voice_input_level", "thinking", false)).toBe(true);
+    expect(shouldIgnoreStaleVoiceEvent("voice_audio_chunk", "closed", false)).toBe(true);
+    expect(shouldIgnoreStaleVoiceEvent("voice_session_state", "interrupted", true)).toBe(false);
   });
 });
