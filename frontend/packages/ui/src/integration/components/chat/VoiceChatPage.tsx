@@ -66,7 +66,7 @@ function VoiceLevelIndicator({ level, connected }: { level: number; connected: b
     <div
       data-testid="voice-input-level"
       data-level={clamped.toFixed(3)}
-      data-active={connected ? "true" : "false"}
+      data-active={connected && clamped > 0 ? "true" : "false"}
       className="flex items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2"
     >
       <div className="flex h-14 items-end justify-center gap-1.5">
@@ -408,6 +408,12 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
           setCommittedTranscript(text);
           upsertVoiceDraft(text, scopedSessionUUID);
           reconcileCommittedDraft(text, scopedSessionUUID);
+          // The committed transcript is sent to the chat/LLM; stop local
+          // microphone capture now so silence/echo cannot keep producing more
+          // turns while the assistant is thinking or speaking (ci#1932).
+          stopCapture();
+          setLevel(0);
+          setLocalLevel(0);
         }
         setPartialTranscript("");
         return;
