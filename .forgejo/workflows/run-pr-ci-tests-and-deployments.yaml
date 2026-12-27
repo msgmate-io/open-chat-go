@@ -6769,9 +6769,17 @@ jobs:
     # the output test runs in the `Evaluate job guard` step below.
     if: |
       always() && github.event_name == 'pull_request'
-    concurrency:
-      group: merged-deploy-dispatch-${{ github.event.pull_request.base.ref }}
-      cancel-in-progress: true
+    # msgmate-io/open-chat-go-ci#1930: this job has NO job-level `concurrency:`
+    # group. It previously declared `group: merged-deploy-dispatch-<base.ref>`
+    # with `cancel-in-progress: true`, a group shared by EVERY merge into the
+    # same branch. Whenever a second dev run entered that group its arrival
+    # cancelled the in-flight `Dispatch Merged Deployment` of the earlier merge
+    # -- and when that newer run then failed upstream (gates), nothing replaced
+    # the cancelled dispatch and ci.msgmate.io stayed stale. Dedup of duplicate
+    # events for the SAME merge commit is already handled by the workflow-level
+    # group `merged-deploy-<base.ref>-<merge_commit_sha>`, so an extra shared
+    # job group only adds a cross-merge cancellation hazard around a step that
+    # performs a side effect (it must run to completion).
     environment:
       name: deploy-merged
     env:
