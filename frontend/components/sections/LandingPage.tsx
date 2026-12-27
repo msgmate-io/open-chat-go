@@ -450,7 +450,7 @@ export function LandingHero({
                             navigateTo={navigateTo}
                             onSignUpClick={() => navigateTo("/sign-up")}
                             signupAvailable={signupAvailable}
-                            googleLoginEnabled={Boolean(accountManagementConfig?.google_signup_enabled)}
+                            googleLoginEnabled={Boolean(accountManagementConfig?.google_login_enabled ?? accountManagementConfig?.google_signup_enabled)}
                             googleLoginVisibleByDefault={
                                 accountManagementConfig?.google_login_visible_by_default === true
                             }
