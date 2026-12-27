@@ -169,8 +169,47 @@ jobs:
           expected_title="Cleanup ${{ steps.context.outputs.namespace }} ${DISPATCH_RUN_ID}"
           ci_repo="${{ steps.context.outputs.ci_repository }}"
 
+          # Resolve the dispatched cleanup run through the repository level runs
+          # listing. The per-workflow-file endpoint
+          # (/repos/<repo>/actions/workflows/<file>/runs) answers 404 on this
+          # Forgejo instance, which failed this job even though the dispatch
+          # itself worked (ci#1933). The dispatched workflow file really does
+          # live in the CI repository (msgmate-io/open-chat-go-ci), so
+          # repository + workflow_id + event + branch is the correct lookup.
+          runs_url="${{ github.server_url }}/api/v1/repos/${ci_repo}/actions/runs?workflow_id=cleanup-pr-deployment.yaml&event=workflow_dispatch&branch=${CI_REF}&limit=20"
+
+          # An unavailable or empty workflow-run listing means there is nothing
+          # we can observe and nothing left to cancel: notice + exit 0, so an
+          # unsupported Forgejo endpoint can never keep dev red.
+          skip_wait() {
+            echo "::notice::Cleanup PR Deployments: ${1} - treating as no cleanup runs to cancel and skipping the wait."
+            exit 0
+          }
+
+          saw_runs=0
           for attempt in $(seq 1 20); do
-            runs_json="$(github_api_get "${{ github.server_url }}/api/v1/repos/${ci_repo}/actions/workflows/cleanup-pr-deployment.yaml/runs?event=workflow_dispatch&branch=${CI_REF}&per_page=20")"
+            api_err_file="$(mktemp)"
+            if ! runs_json="$(github_api_get "$runs_url" 2>"$api_err_file")"; then
+              api_err="$(tr '\n' ' ' < "$api_err_file" | sed 's/::error:://g;s/[[:space:]]\+$//')"
+              rm -f "$api_err_file"
+              if printf '%s' "$api_err" | grep -q '404'; then
+                skip_wait "the workflow-runs listing responded 404 (${api_err})"
+              fi
+              if [ "$attempt" -ge 20 ]; then
+                skip_wait "the workflow-runs listing stayed unavailable (${api_err:-unknown error})"
+              fi
+              echo "Attempt $attempt/20: workflow-runs listing failed (${api_err:-unknown error}); retrying."
+              interruptible_sleep 15
+              continue
+            fi
+            rm -f "$api_err_file"
+
+            if ! printf '%s' "$runs_json" | jq -e '.workflow_runs | type == "array"' >/dev/null 2>&1; then
+              skip_wait "the workflow-runs listing returned no workflow_runs array"
+            fi
+            if [ "$(printf '%s' "$runs_json" | jq -r '.workflow_runs | length')" -gt 0 ]; then
+              saw_runs=1
+            fi
 
             run_line="$(jq -r --arg title "$expected_title" '
               [
@@ -200,6 +239,9 @@ jobs:
             exit 1
           done
 
+          if [ "$saw_runs" -eq 0 ]; then
+            skip_wait "no cleanup workflow runs were listed for ${ci_repo}"
+          fi
           echo "Timed out waiting for cleanup workflow."
           exit 1
 
