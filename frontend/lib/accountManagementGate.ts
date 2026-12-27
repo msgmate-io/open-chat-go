@@ -22,6 +22,7 @@ export const SIGNUP_UNAVAILABLE_INTEGRATION_ABSENT_MESSAGE =
 export type AccountManagementPublicConfig = {
   signup_enabled?: boolean
   signup_requires_admin_approval?: boolean
+  google_login_enabled?: boolean
   google_signup_enabled?: boolean
   google_client_id?: string
   google_signup_redirect_url?: string
