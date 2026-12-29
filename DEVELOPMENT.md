@@ -52,6 +52,20 @@ A read-only mirror of every repository is published at
 `git-mirror.msgmate.io`; it is populated by source-side push mirrors and has
 Actions disabled. The legacy `open-chat-go-v0` tree is intentionally excluded.
 
+#### Forgejo trigger self-comments (ci#1936)
+
+The notification poller authenticates as the same provider account that posts
+the agent's status and interaction-badge comments. It must therefore never
+dispatch an event attributed to that account itself: a status comment that
+names its own login (even in backticks) otherwise looks like a new mention,
+starts another interaction, and the badge/status comment repeats the cycle. The
+git integration drops such self-authored events before allow-list and dedupe
+handling.
+
+A trigger may additionally declare `skip_labels`; the CI configuration uses
+`human-only`, `no-agent`, `automation` and `deploy-approval` so parked tickets
+are not re-dispatched while a human or another agent owns them.
+
 #### Who verifies packages the core build cannot compile
 
 The public PR pipeline
