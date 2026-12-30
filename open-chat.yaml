@@ -1,0 +1,16 @@
+# Minimal development base configuration for the public open-chat-go repository.
+#
+# The cross-context integration combines the base repository guide with the
+# DEVELOPMENT.md of each compiled integration (registered via each
+# integration's Definition.ExtendDefaultConfig) into the generated agent
+# context files. Deployments supply their own full open-chat.yaml / secret
+# config; this file only wires the development context.
+bootstrap:
+  cross_context:
+    sources:
+      - source: "./development/README.md"
+        mode: "append"
+        dest:
+          - "./DEVELOPMENT.md"
+          - "./AGENTS.md"
+          - "./CLAUDE.md"

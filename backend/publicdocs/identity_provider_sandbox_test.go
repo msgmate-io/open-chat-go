@@ -236,6 +236,10 @@ func TestNoLegacyIdentityProviderRepoReferences(t *testing.T) {
 		if isGenerated(rel) || guardFiles[d.Name()] {
 			return nil
 		}
+		// Generated cross-context files are gitignored build/dev artifacts.
+		if !strings.Contains(rel, string(filepath.Separator)) && (d.Name() == "AGENTS.md" || d.Name() == "CLAUDE.md" || d.Name() == "DEVELOPMENT.md") {
+			return nil
+		}
 		info, err := d.Info()
 		if err != nil || info.Size() > 2<<20 {
 			return nil

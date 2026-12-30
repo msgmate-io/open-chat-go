@@ -70,9 +70,7 @@ jobs:
       WORKTREE: ${{ inputs.worktree }}
       EXEMPTIONS: ${{ inputs.exemptions }}
       PR_NUMBER: ${{ inputs.pr_number }}
-      # Committed grid manifest: the baseline for the diff and the object of the
-      # freshness gate when the recorder does not supply an explicit manifest.
-      GRID_MANIFEST: development/reports/landing-grid-manifest-ci-1656.json
+      # Optional committed grid manifest passed by the caller.
     steps:
       - uses: actions/checkout@v4
 
@@ -101,9 +99,9 @@ jobs:
 
           set +e
           if [ -n "$CLIP_MANIFEST" ] && [ -f "$CLIP_MANIFEST" ]; then
-            python3 development/scripts/landing_record_publish.py "${args[@]}" \
-              --current "$CLIP_MANIFEST" \
-              --committed "${COMMITTED_MANIFEST:-$GRID_MANIFEST}"
+            publish_args=("${args[@]}" --current "$CLIP_MANIFEST")
+            [ -n "$COMMITTED_MANIFEST" ] && publish_args+=(--committed "$COMMITTED_MANIFEST")
+            python3 development/scripts/landing_record_publish.py "${publish_args[@]}"
             rc=$?
             case "$rc" in
               0) echo "result=ok" >> "$GITHUB_OUTPUT" ;;

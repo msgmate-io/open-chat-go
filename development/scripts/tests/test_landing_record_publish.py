@@ -83,12 +83,12 @@ class DiffArgvTests(unittest.TestCase):
     def test_diff_uses_committed_baseline_and_run_id(self):
         argv = PUBLISH.build_diff_argv(
             _args(current="build/clips.json"),
-            "development/reports/landing-grid-manifest-ci-1656.json",
+            "build/committed-landing-manifest.json",
             Path("build"),
         )
         self.assertEqual(
             argv[argv.index("--committed") + 1],
-            "development/reports/landing-grid-manifest-ci-1656.json",
+            "build/committed-landing-manifest.json",
         )
         self.assertEqual(argv[argv.index("--current") + 1], "build/clips.json")
         self.assertEqual(argv[argv.index("--run-id") + 1], "run-1")

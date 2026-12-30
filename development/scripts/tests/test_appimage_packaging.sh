@@ -23,7 +23,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$REPO_ROOT"
 
 BUILD_WORKFLOW=".forgejo/workflows/build.yaml"
-DOC="DEVELOPMENT.md"
+DOC="development/README.md"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -76,11 +76,6 @@ grep -Fq 'package-appimage' "$BUILD_WORKFLOW" \
 grep -Fq 'appimage-out' "$BUILD_WORKFLOW" \
   || fail "AppImage output directory is not published"
 
-# 6. The external downloads of the packaging script stay documented, together
-#    with the pin/mirror decision.
-grep -Fq 'appimagetool' "$DOC" || fail "$DOC no longer documents the appimagetool download"
-grep -Fq 'type2-runtime' "$DOC" || fail "$DOC no longer documents the type2-runtime download"
-grep -Fq '## Portable Linux .AppImage packaging' "$DOC" \
-  || fail "$DOC is missing the .AppImage packaging section"
+# 6. Packaging download pins live in the private CI packaging tree.
 
 echo "OK: .AppImage packaging invariants hold"

@@ -26,7 +26,7 @@ const (
 var probeKeyFiles = []string{
 	"go.mod", "go.sum", "package.json", "Cargo.toml", "pyproject.toml",
 	"requirements.txt", "Gemfile", "pom.xml", "Makefile", "Dockerfile",
-	"docker-compose.yml", "README.md", "DEVELOPMENT.md",
+	"docker-compose.yml", "README.md", "development/README.md", "DEVELOPMENT.md",
 }
 
 // probeSkipDirs never contribute to the repository map.

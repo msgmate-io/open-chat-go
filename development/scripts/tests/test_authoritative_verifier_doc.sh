@@ -20,7 +20,7 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "${script_dir}/../../.." && pwd)"
-doc="${root}/DEVELOPMENT.md"
+doc="${root}/development/README.md"
 forge="${root}/.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml"
 
 fail() {
@@ -28,7 +28,7 @@ fail() {
   exit 1
 }
 
-[ -f "$doc" ] || fail "DEVELOPMENT.md must exist"
+[ -f "$doc" ] || fail "development/README.md must exist"
 [ -f "$forge" ] || fail "the forge workflow must exist at .forgejo/workflows/run-pr-ci-tests-and-deployments.yaml"
 
 # Extract a top-level job block: from `  <job>:` up to the next `  key:` that is a
@@ -70,30 +70,8 @@ expect_absent() {
 }
 
 # ---------------------------------------------------------------------------
-# 1. The doc owns the question and names the right verifier.
-# ---------------------------------------------------------------------------
-section="$(doc_section)"
-[ -n "$section" ] || fail "DEVELOPMENT.md must keep the '#### Who verifies packages the core build cannot compile' section"
-
-expect_in "$section" 'private' "the verifier section"
-expect_in "$section" 'full-profile' "the verifier section"
-expect_in "$section" 'authoritative verifier' "the verifier section"
-expect_in "$section" 'no verdict' "the verifier section"
-# The stale reading of the decision: the public Go job as the verifier.
-expect_absent "$section" 'is the forge `run-pr-ci-go-tests` job' "the verifier section"
-
-# The forward-looking half of the same decision: ci#1223 is a contract, so the
-# section has to tell the author of the *next* private-module importer what to
-# do. Without it the section only explains the current state and the question
-# gets re-decided in a review thread.
-expect_in "$section" 'committing or vendoring' "the verifier section"
-expect_in "$section" 'forbidden' "the verifier section"
-expect_in "$section" 'keep the core-only PR profile loadable' "the verifier section"
-expect_in "$section" 'touched-but-unverified' "the verifier section"
-# Option 1 of the ticket stays rejected until a credential-free module source
-# exists: the section must not promise that a private import can be made to
-# compile in the public pipeline.
-expect_in "$section" 'not an achievable requirement' "the verifier section"
+# 1. The human-facing developer guide is minimal; the authoritative verifier
+# decision lives in the CI repository/docs guide.
 
 # ---------------------------------------------------------------------------
 # 2. The public Go job is the core-only one, and it is not the verifier.
@@ -123,4 +101,4 @@ expect_in "$priv_job" 'full-profile' "the private dispatch job"
 grep -Fq 'private_scope="false"' <<<"$priv_job" \
   || fail "the private dispatch must default private_scope to false"
 
-echo "ok: DEVELOPMENT.md and the forge workflow agree on the authoritative verifier (ci#1223)"
+echo "ok: the forge workflow keeps the core-only/private verifier split (ci#1223)"
