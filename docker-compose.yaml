@@ -23,6 +23,10 @@ services:
       - "1984:1984"
     volumes:
       - ./backend:/backend
+      # Repo root for cross-context initialization (DEVELOPMENT.md / AGENTS.md /
+      # CLAUDE.md) after the first backend build; the binary runs from
+      # /backend, while OPENCHAT_WORKSPACE points it at this writable overlay.
+      - ./:/workspace
       - ./integrations.yaml:/integrations.yaml:ro
       - ./integrations.lock.json:/integrations.lock.json:ro
       - ./development/build-tools:/development/build-tools:ro
@@ -47,6 +51,7 @@ services:
       MSGMATE_CLUSTER_API_KEY: ${MSGMATE_CLUSTER_API_KEY}
       MSGMATE_CLUSTER_HOST: ${MSGMATE_CLUSTER_HOST}
       INTEGRATION_PROFILE: ${INTEGRATION_PROFILE:-core-only}
+      OPENCHAT_WORKSPACE: /workspace
       # integration-sync already materialized the profile; skip the setup pass
       # here (it would otherwise try to re-clone into the read-only mounts).
       OPENCHAT_NO_SETUP: "1"

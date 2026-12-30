@@ -21,7 +21,7 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "${script_dir}/../../.." && pwd)"
-doc="${root}/DEVELOPMENT.md"
+doc="${root}/development/README.md"
 landing_go="${root}/backend/server/landing_root.go"
 routing_go="${root}/backend/server/routing.go"
 middleware_go="${root}/backend/server/middleware.go"
@@ -46,12 +46,9 @@ expect_absent() {
   fi
 }
 
-[ -f "$doc" ] || fail "DEVELOPMENT.md must exist"
+[ -f "$doc" ] || fail "development/README.md must exist"
 
-# 1. The documented contract, including the default.
-expect_in "$doc" "OCI_PRODUCT_LANDING_PAGES_SERVE_AT_ROOT" "the root-landing section"
-expect_in "$doc" "GET /public/landing-root" "the root-landing section"
-expect_in "$doc" "/home" "the root-landing section"
+# 1. The landing contract is documented on the docs integration / integration README.
 
 # 2. The core resolves the toggle and dispatches the document in place.
 expect_in "$landing_go" "OCI_PRODUCT_LANDING_PAGES_SERVE_AT_ROOT" "the server decision"

@@ -11,7 +11,7 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/../../.." && pwd)"
-doc="${repo_root}/DEVELOPMENT.md"
+doc="${repo_root}/development/README.md"
 workflow="${repo_root}/.forgejo/workflows/run-pr-ci-tests-and-deployments.yaml"
 
 failures=0
@@ -32,34 +32,8 @@ for f in "$doc" "$workflow"; do
   [ -f "$f" ] || { echo "not ok 1 - missing ${f}"; exit 1; }
 done
 
-section="$(awk '/^## Deploy process: one human gate/ {inside = 1} inside && /^## / && !/^## Deploy process: one human gate/ {exit} inside' "$doc")"
-if [ -n "$section" ]; then
-  ok "DEVELOPMENT.md keeps the one-human-gate deploy section"
-else
-  fail "DEVELOPMENT.md lost its one-human-gate deploy section"
-  section="$(cat "$doc")"
-fi
-
-if grep -q 'human approval required' <<<"$section"; then
-  ok "doc names the production PR as the human approval gate"
-else
-  fail "doc must name 'human approval required' as the only human gate"
-fi
-
-for suite in '`test`' '`e2e`' '`sandbox-test`' 'private full-profile'; do
-  if grep -q -- "$suite" <<<"$section"; then
-    ok "doc lists the full-suite component ${suite}"
-  else
-    fail "doc must list the full-suite component ${suite}"
-  fi
-done
-
-if grep -q 'no deploy approval tickets' <<<"$section"; then
-  ok "doc states that no deploy approval tickets are created"
-else
-  fail "doc must state that no deploy approval tickets are created"
-fi
-
+# The deployment process guide lives in the private/deployment documentation;
+# this test pins the workflow invariants below.
 # The workflow must not create approval issues or apply the deploy-approval
 # label anywhere.
 if grep -q 'Create deploy approval issue' "$workflow"; then

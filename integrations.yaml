@@ -42,6 +42,10 @@ profiles:
     - mcp
     - rest_api_tool
     - go_client
+    # Platform documentation and its MCP endpoint, plus cross-context
+    # development documentation generation.
+    - docs
+    - cross_context
     # The core imports the shared public coder library (the coder config
     # defaults and agent surfaces live there), so every build must materialize
     # the community coder module. core-only is public, so selecting it here is
@@ -69,6 +73,8 @@ profiles:
     - mcp
     - rest_api_tool
     - go_client
+    - docs
+    - cross_context
     - community_coder
     - community_sandboxes
     - community_ssh
@@ -179,4 +185,29 @@ integrations:
     repo: https://git.msgmate.io/open-chat/open-chat-go-golang-client
     ref: main
     path: clients/integrations/go_client_integration
+    private: false
+
+  # Public platform documentation (the /docs frontend page, docs API and the
+  # authorized docs MCP endpoint). Included in every profile; custom profiles
+  # may omit it for a build without documentation.
+  docs:
+    module: git.msgmate.io/open-chat/open-chat-go-docs-integration
+    import: git.msgmate.io/open-chat/open-chat-go-docs-integration
+    source: git
+    repo: https://git.msgmate.io/open-chat/open-chat-go-docs-integration
+    ref: main
+    path: clients/integrations/docs_integration
+    private: false
+    frontend:
+      name: docs
+
+  # Cross-context development documentation (AGENTS.md / CLAUDE.md /
+  # DEVELOPMENT.md generation via `open-chat cross-context init`).
+  cross_context:
+    module: git.msgmate.io/open-chat/open-chat-go-cross-context-integration
+    import: git.msgmate.io/open-chat/open-chat-go-cross-context-integration
+    source: git
+    repo: https://git.msgmate.io/open-chat/open-chat-go-cross-context-integration
+    ref: main
+    path: clients/integrations/cross_context_integration
     private: false

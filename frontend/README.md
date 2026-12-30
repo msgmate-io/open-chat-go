@@ -66,9 +66,10 @@ The manager also:
 - Inside the development compose this runs automatically in the
   `integration-sync` service.
 
-See the integration development guide in the docs
-(`open-chat-go/frontend/pages/docs/content/integration-development.mdx`) for the
-full walkthrough.
+See the integration development guide in the
+[`open-chat-go-integration-interface`](https://git.msgmate.io/open-chat/open-chat-go-integration-interface)
+repository (`DEVELOPMENT.md`) and the public docs (`/docs#integration-development`,
+owned by the `open-chat-go-docs-integration` repository) for the full walkthrough.
 
 ## Development
 
@@ -78,8 +79,9 @@ npm run dev     # Vite/Vike dev server
 npm run build   # production prerender
 ```
 
-Documentation pages live in [`pages/docs/content`](./pages/docs/content) and are
-published at [`msgmate.io/docs`](https://msgmate.io/docs).
+Documentation pages live in the public `open-chat-go-docs-integration`
+repository (mounted at `/docs` when the `docs` integration is in the profile);
+the core frontend only keeps the shared MDX pipeline and UI primitives.
 
 ## License
 

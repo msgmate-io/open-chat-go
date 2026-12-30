@@ -21,7 +21,7 @@ Usage (private recorder workflow):
 
     python3 development/scripts/landing_record_publish.py publish \
         --worktree . \
-        --committed development/reports/landing-grid-manifest-ci-1656.json \
+        --committed build/committed-landing-manifest.json \
         --current build/landing-manifest.json \
         --suite landing/suite.yaml --profile landing --themes dark,light \
         --run-id "$RUN_ID" --out-dir build

@@ -99,8 +99,8 @@ func modelsSnapshotPath() (string, string, error) {
 		return "", "", fmt.Errorf("unable to resolve source path")
 	}
 	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", "..", ".."))
-	abs := filepath.Join(repoRoot, "frontend", "components", "docs", "models-overview.static.json")
-	rel := filepath.ToSlash(filepath.Join("frontend", "components", "docs", "models-overview.static.json"))
+	abs := filepath.Join(repoRoot, "clients", "integrations", "docs_integration", "frontend", "components", "docs", "models-overview.static.json")
+	rel := filepath.ToSlash(filepath.Join("clients", "integrations", "docs_integration", "frontend", "components", "docs", "models-overview.static.json"))
 	return abs, rel, nil
 }
 
@@ -449,7 +449,8 @@ func WriteDocsSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	allowed := strings.HasPrefix(relPath, "frontend/components/docs/") || strings.HasPrefix(relPath, "frontend/packages/ui/src/components/docs/")
+	allowed := strings.HasPrefix(relPath, "clients/integrations/docs_integration/frontend/components/docs/") ||
+		strings.HasPrefix(relPath, "frontend/packages/ui/src/components/docs/")
 	if !allowed {
 		http.Error(w, "output_path not allowed", http.StatusBadRequest)
 		return
@@ -463,7 +464,7 @@ func WriteDocsSnapshot(w http.ResponseWriter, r *http.Request) {
 	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", "..", ".."))
 	absPath := filepath.Clean(filepath.Join(repoRoot, filepath.FromSlash(relPath)))
 
-	docsRoot := filepath.Join(repoRoot, "frontend", "components", "docs")
+	docsRoot := filepath.Join(repoRoot, "clients", "integrations", "docs_integration", "frontend", "components", "docs")
 	uiDocsRoot := filepath.Join(repoRoot, "frontend", "packages", "ui", "src", "components", "docs")
 	if !strings.HasPrefix(absPath, docsRoot+string(os.PathSeparator)) &&
 		!strings.HasPrefix(absPath, uiDocsRoot+string(os.PathSeparator)) {

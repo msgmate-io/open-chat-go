@@ -205,6 +205,18 @@ func ScanTree(root string) ([]Finding, error) {
 			}
 			return nil
 		}
+		// Ignored build output and local-only kubeconfig files are not
+		// committed repository content; scanning them only flags the machine
+		// the test happens to run on.
+		if strings.HasPrefix(rel, "backend/server/frontend/") || strings.HasPrefix(rel, "frontend/dist/") {
+			return nil
+		}
+		if !strings.Contains(rel, "/") && strings.HasPrefix(rel, "kubeconfig") && strings.HasSuffix(rel, ".yaml") {
+			return nil
+		}
+		if !strings.Contains(rel, "/") && (rel == "AGENTS.md" || rel == "CLAUDE.md" || rel == "DEVELOPMENT.md") {
+			return nil
+		}
 		if !d.Type().IsRegular() || allowlisted(rel) {
 			return nil
 		}

@@ -19,10 +19,11 @@ import (
 )
 
 // internalDesignDocPaths are repository-relative paths that must not exist in
-// this public repository: internal design/backlog documents that used to be
-// committed here.
+// this public repository or in the public docs integration: internal
+// design/backlog documents that used to be committed here.
 var internalDesignDocPaths = []string{
 	"frontend/pages/docs/content/integration-host-migration.mdx",
+	"clients/integrations/docs_integration/frontend/pages/docs/content/integration-host-migration.mdx",
 }
 
 // internalDesignDocLinks are anchors/links into removed internal docs. They may
@@ -39,7 +40,7 @@ func repoRoot(t *testing.T) string {
 		t.Fatalf("resolve working directory: %v", err)
 	}
 	for {
-		if _, err := os.Stat(filepath.Join(dir, "DEVELOPMENT.md")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "development", "README.md")); err == nil {
 			if _, err := os.Stat(filepath.Join(dir, "backend")); err == nil {
 				return dir
 			}
@@ -82,6 +83,10 @@ func TestInternalDesignDocsStayOutOfThePublicTree(t *testing.T) {
 			return nil
 		}
 		if !strings.HasSuffix(d.Name(), ".md") && !strings.HasSuffix(d.Name(), ".mdx") && !strings.HasSuffix(d.Name(), ".py") {
+			return nil
+		}
+		relForSkip, _ := filepath.Rel(root, path)
+		if !strings.Contains(relForSkip, string(filepath.Separator)) && (d.Name() == "AGENTS.md" || d.Name() == "CLAUDE.md" || d.Name() == "DEVELOPMENT.md") {
 			return nil
 		}
 		data, readErr := os.ReadFile(path)

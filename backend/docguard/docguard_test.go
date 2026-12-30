@@ -24,7 +24,7 @@ import (
 )
 
 // repoRoot walks up from a directory until it finds the repository root (the
-// directory that holds DEVELOPMENT.md and the backend/ tree).
+// directory that holds development/README.md and the backend/ tree).
 func repoRoot(t *testing.T, start string) string {
 	t.Helper()
 	dir, err := filepath.Abs(start)
@@ -32,7 +32,7 @@ func repoRoot(t *testing.T, start string) string {
 		t.Fatalf("resolve %s: %v", start, err)
 	}
 	for {
-		if _, err := os.Stat(filepath.Join(dir, "DEVELOPMENT.md")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "development", "README.md")); err == nil {
 			if _, err := os.Stat(filepath.Join(dir, "backend")); err == nil {
 				return dir
 			}
@@ -111,6 +111,14 @@ func publicDocFiles(t *testing.T, root string) []string {
 			return nil
 		}
 		name := d.Name()
+		// Generated cross-context files (gitignored) combine the base guide
+		// with every compiled integration's DEVELOPMENT.md; they are not part
+		// of the public tracked documentation surface.
+		if path == filepath.Join(root, "AGENTS.md") ||
+			path == filepath.Join(root, "CLAUDE.md") ||
+			path == filepath.Join(root, "DEVELOPMENT.md") {
+			return nil
+		}
 		if !strings.HasSuffix(name, ".md") && !strings.HasSuffix(name, ".mdx") {
 			return nil
 		}

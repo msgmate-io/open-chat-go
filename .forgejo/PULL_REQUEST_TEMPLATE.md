@@ -6,7 +6,7 @@
 Open this pull request against `dev` (never `main`), as a ready-for-review pull
 request (not a draft), with the label for its class: `test` for a
 feature/bugfix/docs/chore PR, `test` and `e2e` for a `chore/consolidate-*` PR.
-See AGENTS.md ("Pull request conventions") for the full list.
+Use the repo pull-request conventions: base `dev`, ready-for-review, one class label, standalone tracker line.
 -->
 
 ## Tracker

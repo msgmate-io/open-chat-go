@@ -32,6 +32,7 @@ func TestMatchBrowserTokenRoute(t *testing.T) {
 		{http.MethodGet, "/api/v1/chats/chat-uuid/status", database.ScopeInteractionsRead, true},
 		{http.MethodPost, "/mcp", database.ScopeInteractionsMCP, true},
 		{http.MethodPost, "/api/v1/mcp", database.ScopeInteractionsMCP, true},
+		{http.MethodPost, "/integrations/docs/mcp", database.ScopeInteractionsMCP, true},
 		{http.MethodGet, "/user/self", "", true},
 
 		// default deny
@@ -141,6 +142,8 @@ func TestMatchRestrictedTokenRoute(t *testing.T) {
 		// mcp-interaction may only reach the read-only interaction MCP endpoint
 		{database.AudienceMCPInteraction, http.MethodPost, "/mcp", true},
 		{database.AudienceMCPInteraction, http.MethodPost, "/api/v1/mcp", true},
+		{database.AudienceMCPInteraction, http.MethodPost, "/integrations/docs/mcp", true},
+		{database.AudienceMCPInteraction, http.MethodPost, "/api/v1/integrations/docs/mcp", true},
 		{database.AudienceMCPInteraction, http.MethodGet, "/user/self", false},
 		{database.AudienceMCPInteraction, http.MethodGet, "/chats/chat-uuid/messages/list", false},
 		{database.AudienceMCPInteraction, http.MethodPost, "/chats/chat-uuid/messages/send", false},
