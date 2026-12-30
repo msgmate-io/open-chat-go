@@ -11,7 +11,7 @@
 #       uses: ./.forgejo/workflows/reusable-sandbox-benchmark.yaml
 #       with:
 #         target_ref: ${{ github.sha }}
-#         backend_image: git.msgmate.io/msgmate-io/open-chat-go:some-tag
+#         backend_image: git.msgmate.io/open-chat/open-chat-go:pr-123-0123456789ab
 #         tags: parallel
 #         post_results: true
 #         results_target: pr
@@ -37,7 +37,7 @@ on:
         type: string
         default: main
       backend_image:
-        description: Prebuilt backend image to test; when empty one is built from target_ref
+        description: Prebuilt backend image to test; when empty a core-only image is built from target_ref
         required: false
         type: string
         default: ""
@@ -350,12 +350,12 @@ jobs:
         if: inputs.backend_image == ''
         run: |
           set -euo pipefail
-          # ci#1207: same Forgejo rewrite as the sandbox-image-ensure job; the
-          # `full-ci` sync clones open-chat-go-ci from git.msgmate.io and needs
-          # the token, not just the GitHub rewrite.
+          # The public repository may only build and publish the core-only
+          # profile. Full-profile images contain private integrations and are
+          # built exclusively in msgmate-io/open-chat-go-ci.
           source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
           BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
-          "$BUILD_TOOLS" sync --frozen --profile full-ci
+          "$BUILD_TOOLS" sync --frozen --profile core-only
 
       - name: Login to Forgejo package registry (git.msgmate.io)
         if: inputs.backend_image == ''
@@ -390,7 +390,7 @@ jobs:
           push: true
           tags: ${{ steps.resolve.outputs.image_url }}
           build-args: |
-            INTEGRATION_PROFILE=full
+            INTEGRATION_PROFILE=core-only
 
   sandbox-image-ensure:
     name: Ensure Sandbox Image

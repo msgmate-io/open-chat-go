@@ -71,7 +71,7 @@ func deployRepoRoot(t *testing.T) string {
 		t.Fatalf("resolve working directory: %v", err)
 	}
 	for {
-		if _, err := os.Stat(filepath.Join(dir, "DEVELOPMENT.md")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "development", "README.md")); err == nil {
 			if _, err := os.Stat(filepath.Join(dir, "backend")); err == nil {
 				return dir
 			}

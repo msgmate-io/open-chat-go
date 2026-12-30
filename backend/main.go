@@ -442,16 +442,40 @@ func loadOpenChatConfig(raw []byte, source string) (openChatConfig, error) {
 // resolvers (e.g. tvault-encrypted "$file." links). bootPassword may be nil
 // when the caller cannot supply a password; encrypted files then fail closed.
 func loadOpenChatConfigWithBootPassword(raw []byte, source string, bootPassword func() (string, error)) (openChatConfig, error) {
+	hasDefaults := len(extiface.DefaultConfigContributions()) > 0
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return openChatConfig{}, nil
+		if !hasDefaults {
+			return openChatConfig{}, nil
+		}
+		defaults := extiface.ApplyDefaultConfig(nil)
+		converted, err := json.Marshal(defaults)
+		if err != nil {
+			return openChatConfig{}, err
+		}
+		cfg, err := decodeOpenChatConfigJSON(converted, "integration defaults")
+		if err != nil {
+			return openChatConfig{}, fmt.Errorf("invalid integration default config: %w", err)
+		}
+		secretstore.SetConfigBlocks(cfg.Secrets)
+		return cfg, nil
 	}
 
 	if !openChatConfigNeedsResolution(raw) {
-		if cfg, err := decodeOpenChatConfigJSON(raw, source); err == nil {
+		if !hasDefaults {
+			if cfg, err := decodeOpenChatConfigJSON(raw, source); err == nil {
+				secretstore.SetConfigBlocks(cfg.Secrets)
+				return cfg, nil
+			} else if !isOpenChatConfigSyntaxError(err) {
+				return openChatConfig{}, err
+			}
+		} else if cfg, applied, err := decodeOpenChatConfigJSONWithDefaults(raw, source); err != nil {
+			if !isOpenChatConfigSyntaxError(err) {
+				return openChatConfig{}, err
+			}
+		} else {
 			secretstore.SetConfigBlocks(cfg.Secrets)
+			_ = applied
 			return cfg, nil
-		} else if !isOpenChatConfigSyntaxError(err) {
-			return openChatConfig{}, err
 		}
 	}
 
@@ -471,6 +495,9 @@ func loadOpenChatConfigWithBootPassword(raw []byte, source string, bootPassword 
 	if err := resolveOpenChatConfigLinkedFilesWithPassword(intermediate, openChatConfigBaseDir(source), source, bootPassword); err != nil {
 		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
 	}
+	if hasDefaults {
+		intermediate = extiface.ApplyDefaultConfig(intermediate)
+	}
 	converted, err := json.Marshal(intermediate)
 	if err != nil {
 		return openChatConfig{}, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
@@ -481,6 +508,25 @@ func loadOpenChatConfigWithBootPassword(raw []byte, source string, bootPassword 
 	}
 	secretstore.SetConfigBlocks(cfg.Secrets)
 	return cfg, nil
+}
+
+// decodeOpenChatConfigJSONWithDefaults applies compiled-in integration default
+// config contributions to a JSON config document before strict decoding.
+func decodeOpenChatConfigJSONWithDefaults(raw []byte, source string) (openChatConfig, bool, error) {
+	intermediate := map[string]interface{}{}
+	if err := json.Unmarshal(raw, &intermediate); err != nil {
+		return openChatConfig{}, false, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
+	}
+	intermediate = extiface.ApplyDefaultConfig(intermediate)
+	converted, err := json.Marshal(intermediate)
+	if err != nil {
+		return openChatConfig{}, false, fmt.Errorf("invalid open-chat config (%s): %w", source, err)
+	}
+	cfg, err := decodeOpenChatConfigJSON(converted, source)
+	if err != nil {
+		return openChatConfig{}, false, err
+	}
+	return cfg, true, nil
 }
 
 // openChatConfigNeedsResolution reports whether a config document carries any
@@ -1961,9 +2007,9 @@ func applyOpenChatConfigBootstrap(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil
-	}
+	// Even without an explicit config document, integration ExtendDefaultConfig
+	// contributions still apply (for example bootstrap.cross_context sources
+	// registered by compiled integrations).
 
 	// The boot password may be needed both by an encrypted "$file." resolver
 	// and by the document's `secrets:` blocks. Resolve it at most once (and

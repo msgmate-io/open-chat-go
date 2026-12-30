@@ -22,7 +22,7 @@ import (
 
 // botRoleConfigKeys are the default_shared_config keys that declare a bot's
 // catalog role. `coder_mode` is the key the git integration's bootstrap configs
-// use (`coder_mode: plan`, see frontend/pages/docs/content/bots-agents.mdx);
+// use (`coder_mode: plan`, see the docs integration content (bots-agents.mdx));
 // `role` is accepted as the plain spelling. Only the *bot's stored* config is
 // consulted - never a per-interaction config override - so no dispatch can
 // grant itself a role it was not configured with.

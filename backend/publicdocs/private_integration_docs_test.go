@@ -19,11 +19,17 @@ import (
 	"testing"
 )
 
-const publicDocsContentDir = "frontend/pages/docs/content"
+const publicDocsContentDir = "clients/integrations/docs_integration/frontend/pages/docs/content"
 
 func TestPublicDocsContainNoPrivateIntegrationPages(t *testing.T) {
 	root := repoRoot(t)
 	contentDir := filepath.Join(root, publicDocsContentDir)
+	if _, err := os.Stat(contentDir); err != nil {
+		if os.IsNotExist(err) {
+			t.Skipf("docs integration checkout is not materialized: %v", err)
+		}
+		t.Fatalf("stat docs content: %v", err)
+	}
 
 	pages := 0
 	err := filepath.WalkDir(contentDir, func(path string, d fs.DirEntry, err error) error {
@@ -75,8 +81,8 @@ func TestPublicDocsContainNoPrivateIntegrationPages(t *testing.T) {
 	}
 
 	for _, rel := range []string{
-		"frontend/pages/docs/content/tui.mdx",
-		"frontend/pages/docs/content/identity-provider.mdx",
+		"clients/integrations/docs_integration/frontend/pages/docs/content/tui.mdx",
+		"clients/integrations/docs_integration/frontend/pages/docs/content/identity-provider.mdx",
 	} {
 		if _, err := os.Stat(filepath.Join(root, rel)); err == nil {
 			t.Errorf("%s is a private integration docs page and must not live in the public docs tree", rel)

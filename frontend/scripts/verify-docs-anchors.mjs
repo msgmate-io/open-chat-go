@@ -24,7 +24,7 @@ import { rehypeDocsHeadingIds, slugifyHeading } from "../lib/docs-slug.ts"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const frontendRoot = resolve(here, "..")
-const contentDir = resolve(frontendRoot, "pages/docs/content")
+const contentDir = resolve(frontendRoot, "../clients/integrations/docs_integration/frontend/pages/docs/content")
 
 const failures = []
 const notes = []
@@ -175,7 +175,7 @@ const checkExamplesPage = async () => {
 }
 
 const checkNoStringifiedJson = async () => {
-  const { configExampleList, configSnippets } = await import("../components/docs/configExamples.ts")
+  const { configExampleList, configSnippets } = await import("../../clients/integrations/docs_integration/frontend/components/docs/configExamples.ts")
 
   const isJsonDocument = (value) => {
     const trimmed = value.trim()
@@ -241,7 +241,7 @@ const checkNoStringifiedJson = async () => {
  * highlight it instead of silently falling back to plain text.
  */
 const checkConfigWidgetsAndCodeFences = async () => {
-  const { configExamples, configSnippets } = await import("../components/docs/configExamples.ts")
+  const { configExamples, configSnippets } = await import("../../clients/integrations/docs_integration/frontend/components/docs/configExamples.ts")
   const known = new Set([...Object.keys(configExamples), ...Object.keys(configSnippets)])
   const files = readdirSync(contentDir).filter((name) => name.endsWith(".mdx"))
 

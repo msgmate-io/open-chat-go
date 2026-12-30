@@ -41,8 +41,8 @@ func TestResolveAutoContinueConfigDefaults(t *testing.T) {
 	if config.CompletionMarker != DefaultAutoContinueCompletionMarker || config.HumanMarker != DefaultAutoContinueHumanMarker {
 		t.Fatalf("unexpected markers: %q / %q", config.CompletionMarker, config.HumanMarker)
 	}
-	if !strings.Contains(config.Prompt, DefaultAutoContinueCompletionMarker) {
-		t.Fatalf("default prompt must name the completion marker: %q", config.Prompt)
+	if !strings.Contains(config.Prompt, "all_tasks_completed") || !strings.Contains(config.Prompt, "needs_human") {
+		t.Fatalf("default prompt must name the lifecycle tools: %q", config.Prompt)
 	}
 }
 
@@ -714,5 +714,22 @@ func TestMaybeAutoContinueInteractionIgnoresDisabledChat(t *testing.T) {
 	}
 	if state := loadAutoContinueState(DB, chat.ID); state.Stopped || state.Turns != 0 {
 		t.Fatalf("expected no loop state, got %+v", state)
+	}
+}
+
+// The private coder's all_tasks_completed / needs_human tools set structured
+// metadata; auto-continue must stop with the matching reason without any text
+// sentinel in the reply.
+func TestAutoContinueStopSignalHonoursTaskLifecycleMetadata(t *testing.T) {
+	cfg := ResolveAutoContinueConfig(nil)
+	msg := database.Message{}
+	if reason, stopped := autoContinueStopSignal(cfg, msg, map[string]interface{}{"task_completed": true}); !stopped || reason != "completed" {
+		t.Fatalf("task_completed metadata = (%q,%v), want completed", reason, stopped)
+	}
+	if reason, stopped := autoContinueStopSignal(cfg, msg, map[string]interface{}{"task_needs_human": true}); !stopped || reason != "needs_human" {
+		t.Fatalf("task_needs_human metadata = (%q,%v), want needs_human", reason, stopped)
+	}
+	if reason, stopped := autoContinueStopSignal(cfg, msg, map[string]interface{}{"task_completed": true, "task_blocked": true}); !stopped || reason != "needs_human" {
+		t.Fatalf("blocked completion metadata = (%q,%v), want needs_human", reason, stopped)
 	}
 }

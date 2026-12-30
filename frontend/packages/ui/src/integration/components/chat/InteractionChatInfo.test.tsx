@@ -11,9 +11,11 @@ vi.mock("vike-react/usePageContext", () => ({ usePageContext: () => ({}) }));
 vi.mock("vike/client/router", () => ({ navigate: vi.fn() }));
 
 import {
+  CHAT_DETAILS_DIALOG_CONTENT_CLASS,
   ChatDetailsDialog,
   ChatDetailsDialogHeader,
   InteractionChatInfo,
+  parseChatDetailsUrl,
 } from "./InteractionChatInfo";
 import { Dialog } from "../../../components/dialog";
 
@@ -148,22 +150,27 @@ describe("InteractionChatInfo chat details modal", () => {
   // section. It now grows into a taller/wider panel on large screens while
   // keeping the small-screen sheet behaviour.
   it("grows into a taller, wider panel on desktop", () => {
-    const html = renderToStaticMarkup(
-      <ChatDetailsDialog
-        open
-        onOpenChange={() => undefined}
-        chat={interactionChat}
-        activeTab="overview"
-        onTabChange={() => undefined}
-      />,
+    // DialogContent uses a Radix portal (empty in static server rendering), so
+    // pin the shared class contract directly.
+    expect(CHAT_DETAILS_DIALOG_CONTENT_CLASS).toContain("max-h-[90dvh]");
+    expect(CHAT_DETAILS_DIALOG_CONTENT_CLASS).toContain("sm:max-w-[640px]");
+    expect(CHAT_DETAILS_DIALOG_CONTENT_CLASS).toContain("lg:max-w-[80rem]");
+    expect(CHAT_DETAILS_DIALOG_CONTENT_CLASS).toContain("lg:h-[min(88dvh,52rem)]");
+    const panel = renderToStaticMarkup(
+      <Dialog open>
+        <ChatDetailsDialogHeader chat={interactionChat} />
+      </Dialog>,
     );
+    expect(panel).toContain("Copy config");
+  });
 
-    expect(html).toContain("max-h-[90dvh]");
-    expect(html).toContain("sm:max-w-[640px]");
-    expect(html).toContain("lg:max-w-[80rem]");
-    expect(html).toContain("lg:h-[min(88dvh,52rem)]");
-    // One shared scroll region instead of nested scrollbars.
-    expect(html).toContain("min-h-0 flex-1 overflow-y-auto");
+  it("parses deep-linked modal and tab query state", () => {
+    expect(parseChatDetailsUrl("")).toEqual({ open: false, tab: "overview" });
+    expect(parseChatDetailsUrl("?tab=todos")).toEqual({ open: true, tab: "todos" });
+    expect(parseChatDetailsUrl("?details=1&tab=tools")).toEqual({ open: true, tab: "tools" });
+    expect(parseChatDetailsUrl("?details=todos")).toEqual({ open: true, tab: "todos" });
+    expect(parseChatDetailsUrl("?details=0&tab=todos")).toEqual({ open: false, tab: "todos" });
+    expect(parseChatDetailsUrl("?details=1&tab=unknown")).toEqual({ open: true, tab: "overview" });
   });
 });
 

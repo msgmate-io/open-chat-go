@@ -92,10 +92,10 @@ else
   fail "the dispatch step is wired to outputs.should_sandbox_tags"
 fi
 if grep -Fq 'CI_REPO: msgmate-io/open-chat-go-private-simulation-tests' <<< "$step_env" \
-  && grep -Fq 'IMAGE_URL: ${{ needs.build-backend-image-once.outputs.full_image_url }}' <<< "$step_env"; then
-  pass "the dispatch targets the simulation repository with the full PR-head image"
+  && ! grep -Fq 'full_image_url' <<< "$step_env"; then
+  pass "the dispatch targets the simulation repository without handing over a public full image"
 else
-  fail "the dispatch targets the simulation repository with the full PR-head image"
+  fail "the dispatch targets the simulation repository without handing over a public full image"
 fi
 
 # The old, broken truthiness test must not come back: `should_sandbox_test` is a
@@ -133,11 +133,11 @@ build_job_block="$(
   ' "$workflow"
 )"
 if grep -Fq 'full_image_url:' <<< "$build_job_block" \
-  && grep -Fq 'INTEGRATION_PROFILE=full' <<< "$build_job_block" \
-  && grep -Fq 'steps.full_image.outputs.image_url' <<< "$build_job_block"; then
-  pass "the image job builds and exports a full PR-head image"
+  || grep -Eq '^[[:space:]]*INTEGRATION_PROFILE=full[[:space:]]*$' <<< "$build_job_block" \
+  || grep -Fq 'steps.full_image.outputs.image_url' <<< "$build_job_block"; then
+  fail "the public image job builds only core-only and never publishes a full PR-head image"
 else
-  fail "the image job builds and exports a full PR-head image"
+  pass "the public image job builds only core-only and never publishes a full PR-head image"
 fi
 
 if grep -Fq 'CI_REPO: msgmate-io/open-chat-go-private-simulation-tests' "$workflow"; then
@@ -314,7 +314,6 @@ run_step() {
       LW_REF_INPUT=main \
       CI_REPO=msgmate-io/open-chat-go-private-simulation-tests \
       TARGET_REF=main \
-      IMAGE_URL=git.msgmate.io/open-chat/open-chat-go:pr-42-0123456789ab-full \
       SOURCE_REPO=msgmate-io/open-chat-go \
       PR_NUMBER=42 \
       SOURCE_SHA=0123456789abcdef0123456789abcdef01234567 \
@@ -340,8 +339,8 @@ if run_step "sandbox-test:lw" "lw" "$capture"; then
     "a 'sandbox-test:<tag>' label dispatches sandbox_enabled=true"
   assert_eq "lw" "$(jq -r '.inputs.tags' "$capture")" \
     "the label's tag set is forwarded as tags"
-  assert_eq "git.msgmate.io/open-chat/open-chat-go:pr-42-0123456789ab-full" "$(jq -r '.inputs.backend_image' "$capture")" \
-    "the dispatch forwards the full PR-head image"
+  assert_eq "" "$(jq -r '.inputs.backend_image' "$capture")" \
+    "the dispatch leaves the full PR-head image build to the private CI repository"
   assert_eq "production" "$(jq -r '.inputs.base_ref' "$capture")" \
     "the dispatch forwards the production base ref"
   assert_eq "replay" "$(jq -r '.inputs.freeze_mode' "$capture")" \

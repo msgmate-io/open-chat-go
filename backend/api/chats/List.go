@@ -3,6 +3,7 @@ package chats
 import (
 	"backend/database"
 	"backend/server/util"
+	"backend/toolinitsecret"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -86,6 +87,8 @@ func convertChatToListedChat(user *database.User, chat database.Chat) ListedChat
 		// The ConfigData is already JSON, just unmarshal it
 		if err := json.Unmarshal(chat.SharedConfig.ConfigData, &config); err != nil {
 			logging.Errorf("Error unmarshaling config data: %v", err)
+		} else if configMap, ok := config.(map[string]interface{}); ok {
+			config = toolinitsecret.RedactConfig(configMap)
 		}
 	}
 

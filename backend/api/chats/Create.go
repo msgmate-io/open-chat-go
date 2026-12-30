@@ -21,6 +21,7 @@ import (
 	"backend/agentdefaults"
 	"backend/logging"
 	"backend/toolbudget"
+	"backend/toolinitsecret"
 )
 
 // applySharedConfigDefaults merges the compiled-in integrations' shared-config
@@ -260,6 +261,10 @@ func resolveSharedConfigForChat(DB *gorm.DB, botUser database.User, requestShare
 		resolved = applyModelConfigBindingForUser(DB, runtime.OwnerUserId, requestSharedConfig)
 	} else {
 		merged := mergeJSONMaps(runtimeConfig, requestSharedConfig)
+		// The API redacts secret tool_init values before the UI sees them; if a
+		// client sends the redacted placeholder back untouched, keep the stored
+		// secret from the bot runtime config instead of overwriting it.
+		merged = toolinitsecret.PreserveSharedConfig(merged, runtimeConfig)
 		resolved = applyModelConfigBindingForUser(DB, runtime.OwnerUserId, merged)
 	}
 	withDefaults := applySharedConfigDefaults(resolved)

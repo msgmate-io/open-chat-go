@@ -8,13 +8,16 @@ vi.mock("vike-react/usePageContext", () => ({ usePageContext: () => ({}) }));
 vi.mock("vike/client/router", () => ({ navigate: vi.fn() }));
 
 import {
+  buildInteractionConfigExport,
   ChatDetailsPanel,
   CHAT_DETAILS_TABS,
   chatTodoItems,
   normalizeTodoStatus,
   normalizeToolName,
+  toYaml,
   toolTitle,
 } from "./ChatDetailsPanel";
+import { ChatJsonTree, maskSensitiveConfig, REDACTED_SECRET_PLACEHOLDER } from "./ChatJsonTree";
 
 const interactionChat = {
   chat_type: "interaction",
@@ -187,5 +190,64 @@ describe("tool helpers", () => {
   it("prettifies tool slugs into readable titles", () => {
     expect(toolTitle("integration:signal_send_message")).toBe("Signal Send Message");
     expect(toolTitle({ name: "read_file", function_name: "read_file" })).toBe("Read File");
+  });
+});
+
+describe("chat details JSON and secret rendering", () => {
+  it("renders nested collapsible JSON nodes with secret keys masked", () => {
+    const html = renderToStaticMarkup(
+      <ChatJsonTree value={{ tool_init: { git_auth_status: { token: "super-secret", provider: "forgejo" } } }} />,
+    );
+    expect(html).toContain("<details");
+    expect(html).toContain("git_auth_status");
+    expect(html).toContain("forgejo");
+    expect(html).toContain(REDACTED_SECRET_PLACEHOLDER);
+    expect(html).not.toContain("super-secret");
+  });
+
+  it("masks secret tool-init values in the Init tab", () => {
+    const html = renderPanel({
+      activeTab: "init",
+      chat: {
+        ...interactionChat,
+        config: {
+          ...interactionChat.config,
+          tool_init: {
+            git_auth_status: { token: "inline-token", provider: "forgejo" },
+          },
+        },
+      },
+    });
+    expect(html).toContain("git_auth_status");
+    expect(html).toContain("forgejo");
+    expect(html).toContain(REDACTED_SECRET_PLACEHOLDER);
+    expect(html).not.toContain("inline-token");
+  });
+
+  it("exports a paste-ready interaction config with secrets redacted", () => {
+    const snapshot = buildInteractionConfigExport({
+      ...interactionChat,
+      uuid: "chat-1",
+      tags: ["repo:open-chat/open-chat-go"],
+      config: {
+        model: "gpt-4o",
+        tool_init: { git_auth_status: { token: "inline-token", provider: "forgejo" } },
+      },
+    });
+    const json = JSON.stringify(snapshot);
+    expect(json).toContain("chat-1");
+    expect(json).toContain("gpt-4o");
+    expect(json).toContain(REDACTED_SECRET_PLACEHOLDER);
+    expect(json).not.toContain("inline-token");
+    const yaml = toYaml(snapshot);
+    expect(yaml).toContain("chat_uuid: \"chat-1\"");
+    expect(yaml).toContain("tool_init:");
+    expect(yaml).not.toContain("inline-token");
+  });
+
+  it("keeps non-secret keys such as token_budget visible", () => {
+    const masked = maskSensitiveConfig({ token_budget: 10, token: "secret" }) as Record<string, unknown>;
+    expect(masked.token_budget).toBe(10);
+    expect(masked.token).toBe(REDACTED_SECRET_PLACEHOLDER);
   });
 });

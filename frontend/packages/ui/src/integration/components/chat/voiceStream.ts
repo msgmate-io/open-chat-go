@@ -198,3 +198,40 @@ export function parseTranscriptPayload(content: unknown): string {
   const raw = record.text ?? record.transcript ?? "";
   return String(raw ?? "").trim();
 }
+
+/**
+ * Whether microphone frames should be forwarded to the backend in this state.
+ * During thinking/speaking the assistant owns the turn, and after
+ * interrupted/closed/error (ci#1932) capture must not keep streaming audio or
+ * trigger new transcript commits. A normal reply returns to `listening`, which
+ * resumes capture automatically.
+ */
+export function voiceStateAcceptsAudio(state: VoiceSessionState): boolean {
+  return state === "idle" || state === "listening" || state === "transcribing";
+}
+
+/** States where local capture/playback must be stopped immediately. */
+export function voiceStateStopsCapture(state: VoiceSessionState): boolean {
+  return state === "interrupted" || state === "closed" || state === "error";
+}
+
+/**
+ * Events that carry live microphone/assistant data become stale once the user
+ * interrupted or ended the session and must not mutate the UI.
+ */
+export function shouldIgnoreStaleVoiceEvent(
+  eventType: string,
+  state: VoiceSessionState,
+  interrupted: boolean,
+): boolean {
+  if (eventType === "voice_transcript_partial" || eventType === "voice_transcript_committed") {
+    return interrupted || voiceStateStopsCapture(state);
+  }
+  if (eventType === "voice_input_level") {
+    return interrupted || !voiceStateAcceptsAudio(state);
+  }
+  if (eventType === "voice_audio_chunk") {
+    return interrupted || state === "closed" || state === "error";
+  }
+  return false;
+}

@@ -48,10 +48,29 @@ fi
 # Change to repo root
 cd "$REPO_ROOT"
 
+# Resolve the integration-manager CLI early: the frontend build and version
+# bump are provided by its bundled dev scripts.
+resolve_build_tools_cli() {
+    if [ -n "${OPENCHAT_INTEGRATIONS_CLI:-}" ] && [ -x "${OPENCHAT_INTEGRATIONS_CLI}" ]; then
+        printf '%s\n' "${OPENCHAT_INTEGRATIONS_CLI}"
+    elif command -v openchat-integrations >/dev/null 2>&1; then
+        printf '%s\n' "openchat-integrations"
+    elif [ -f "$REPO_ROOT/development/scripts/build_tools.sh" ]; then
+        bash "$REPO_ROOT/development/scripts/build_tools.sh"
+    else
+        return 1
+    fi
+}
+BUILD_TOOLS_CLI="$(resolve_build_tools_cli || true)"
+if [ -z "$BUILD_TOOLS_CLI" ]; then
+    echo "error: openchat-integrations not found (install development/build-tools)" >&2
+    exit 1
+fi
+
 # Step 1: Build the static frontend (if not skipped)
 if [ "$FRONTEND" = true ]; then
     echo "Step 1: Building static frontend..."
-    ./development/scripts/build_static_frontend.sh
+    "$BUILD_TOOLS_CLI" build-static-frontend --repo-root "$REPO_ROOT"
 else
     echo "Step 1: Skipping frontend build (--no-frontend flag)"
 fi
@@ -72,15 +91,12 @@ else
     echo "Step 1: Incrementing version in metrics handler..."
 fi
 
-BUMP_SCRIPT="./development/scripts/bump_backend_version.sh"
 if [ "${OPEN_CHAT_SKIP_VERSION_BUMP:-0}" = "1" ]; then
     : # deployment-only build: keep the committed VERSION
-elif [ -x "$BUMP_SCRIPT" ]; then
-    "$BUMP_SCRIPT"
-elif [ -f "$BUMP_SCRIPT" ]; then
-    bash "$BUMP_SCRIPT"
+elif [ -n "${BUILD_TOOLS_CLI:-}" ]; then
+    "$BUILD_TOOLS_CLI" bump-backend-version --repo-root "$REPO_ROOT"
 else
-    echo "Warning: $BUMP_SCRIPT not found; bumping backend version inline."
+    echo "Warning: openchat-integrations not found; bumping backend version inline."
     VERSION_FILE="backend/api/metrics/handler.go"
     CURRENT_VERSION=$(grep 'var VERSION =' "$VERSION_FILE" | sed 's/.*"\(.*\)".*/\1/')
     IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT_VERSION"
@@ -304,6 +320,13 @@ if [ -n "$LDFLAGS" ]; then
 else
     echo "Building backend (no custom ldflags)"
     go build $TRIMPATH_FLAG -buildvcs=false -o backend ./cmd/server/...
+fi
+
+# Cross-context development documentation (best-effort; only when the base
+# DEVELOPMENT.md is present in the checkout root, e.g. a local build).
+if [ "${OPENCHAT_SKIP_CROSS_CONTEXT:-0}" != "1" ] && [ -f "$REPO_ROOT/development/README.md" ]; then
+    echo "Initializing cross-context development documentation..."
+    ./backend cross-context init --root "$REPO_ROOT" || echo "warning: cross-context initialization failed" >&2
 fi
 
 echo "Full build complete!"

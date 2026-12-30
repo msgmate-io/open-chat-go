@@ -420,6 +420,52 @@ func collectTaskCompletion(toolCalls []interface{}) (completed bool, blocked boo
 	return completed, blocked, summary
 }
 
+// collectHumanRequest finds a successful private-coder needs_human call and
+// returns its summary/details. The turn reader promotes it into the
+// task_needs_human metadata flag so auto-continue stops with needs_human.
+func collectHumanRequest(toolCalls []interface{}) (bool, string) {
+	for _, rawToolCall := range toolCalls {
+		toolCall, ok := rawToolCall.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name, _ := toolCall["name"].(string)
+		if strings.TrimSpace(name) != "needs_human" {
+			continue
+		}
+		if status, _ := toolCall["status"].(string); status == ToolCallStatusFailed {
+			continue
+		}
+		var payload struct {
+			Summary string `json:"summary"`
+			Details string `json:"details"`
+			Reason  string `json:"reason"`
+		}
+		switch args := toolCall["arguments"].(type) {
+		case string:
+			_ = json.Unmarshal([]byte(args), &payload)
+		case map[string]interface{}:
+			encoded, err := json.Marshal(args)
+			if err == nil {
+				_ = json.Unmarshal(encoded, &payload)
+			}
+		}
+		summary := strings.TrimSpace(payload.Summary)
+		if summary == "" {
+			summary = strings.TrimSpace(payload.Reason)
+		}
+		if details := strings.TrimSpace(payload.Details); details != "" {
+			if summary != "" {
+				summary += "\n" + details
+			} else {
+				summary = details
+			}
+		}
+		return true, summary
+	}
+	return false, ""
+}
+
 // confirmableTurnPrompt builds the human-readable fallback text for a turn that
 // paused on one or more confirmable actions. It is persisted instead of an
 // empty assistant message so the turn does not render as a bare empty bubble
@@ -2040,11 +2086,20 @@ func (aih *AIHandlerImpl) processStreamingResponse(ctx context.Context, message 
 			}
 		}
 
-		// ci#809: a successful all_tasks_completed call is the machine-readable
-		// end of the task. The auto-continue loop already stops on the
-		// task_completed metadata flag; task_blocked keeps the blocked variant
-		// visible to the UI and operators.
-		if completed, blocked, summary := collectTaskCompletion(allToolCalls); completed {
+		// Task lifecycle tools are registered by the private coder integration:
+		// all_tasks_completed marks the task finished (blocked is the legacy
+		// needs-human variant), while needs_human explicitly requests a human.
+		// The auto-continue loop and code_factory read these metadata flags.
+		if requested, summary := collectHumanRequest(allToolCalls); requested {
+			metadata["task_needs_human"] = true
+			metadata["task_blocked"] = true
+			if summary != "" {
+				metadata["task_completion_summary"] = summary
+				if strings.TrimSpace(text) == "" {
+					text = summary
+				}
+			}
+		} else if completed, blocked, summary := collectTaskCompletion(allToolCalls); completed {
 			metadata["task_completed"] = true
 			if blocked {
 				metadata["task_blocked"] = true

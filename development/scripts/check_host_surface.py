@@ -34,7 +34,7 @@ def repo_root():
     """Walk up from this file until the checkout root is found."""
     here = os.path.dirname(os.path.abspath(__file__))
     while True:
-        if os.path.isdir(os.path.join(here, ".git")) or os.path.exists(os.path.join(here, "DEVELOPMENT.md")):
+        if os.path.isdir(os.path.join(here, ".git")) or os.path.exists(os.path.join(here, "development", "README.md")):
             return here
         parent = os.path.dirname(here)
         if parent == here:

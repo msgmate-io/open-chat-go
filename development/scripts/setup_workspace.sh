@@ -216,6 +216,12 @@ for required_module in community_ssh_integration community_sandboxes_integration
     || die "public/community integration module $required_module was not materialized"
 done
 
+# --- 6c. cross-context development documentation -----------------------------
+# Generate/refresh AGENTS.md, CLAUDE.md and DEVELOPMENT.md from development/README.md
+# and every materialized integration's DEVELOPMENT.md (ExtendDefaultConfig).
+log "cross-context --profile $PROFILE (initialize development context files)"
+"$BUILD_TOOLS" --repo-root "$REPO_ROOT" cross-context --profile "$PROFILE" --no-setup
+
 # --- 7. verify the private lock ---------------------------------------------
 "$BUILD_TOOLS_PY" - "$REPO_ROOT" "$PROFILE" <<'PY'
 import json

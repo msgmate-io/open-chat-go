@@ -92,6 +92,17 @@ fi
 mkdir -p ./.devbin
 run_step "backend build" go build -o ./.devbin/backend ./cmd/server/...
 
+# Initialize the cross-context development documentation now that the first
+# `open-chat` build exists. The integration-sync prepare step has already
+# written the profile-specific context with the manager; this keeps the files
+# current after the Go binary (and its compiled ExtendDefaultConfig defaults)
+# changes. Best-effort: a missing workspace root or older binary must not break
+# the dev rebuild.
+if [[ "${OPENCHAT_SKIP_CROSS_CONTEXT:-0}" != "1" && -x ./.devbin/backend ]]; then
+  run_step "cross-context init"     ./.devbin/backend cross-context init --root "${OPENCHAT_WORKSPACE:-$REPO_ROOT}" || \
+    log "warning: cross-context initialization failed"
+fi
+
 # ci#756: restore the tracked snapshot (see above) so the build does not leave
 # server/swagger.json modified in the developer's worktree.
 if [[ -n "$SWAGGER_SNAPSHOT" && -f "$SWAGGER_SNAPSHOT" ]]; then

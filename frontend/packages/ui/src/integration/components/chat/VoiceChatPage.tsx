@@ -16,9 +16,13 @@ import {
   parseAudioChunkPayload,
   parseInputLevelPayload,
   parseTranscriptPayload,
+  shouldIgnoreStaleVoiceEvent,
   normaliseVoiceSessionState,
+  voiceStateAcceptsAudio,
+  voiceStateStopsCapture,
   voiceStatusLabel,
   rmsToDisplayLevel,
+  type VoiceSessionState,
 } from "./voiceStream";
 
 type VoiceSessionResponse = {
@@ -62,7 +66,7 @@ function VoiceLevelIndicator({ level, connected }: { level: number; connected: b
     <div
       data-testid="voice-input-level"
       data-level={clamped.toFixed(3)}
-      data-active={connected ? "true" : "false"}
+      data-active={connected && clamped > 0 ? "true" : "false"}
       className="flex items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2"
     >
       <div className="flex h-14 items-end justify-center gap-1.5">
@@ -114,6 +118,9 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
   const sessionUUIDRef = useRef("");
   const commitProbeRef = useRef(0);
   const intentionalCloseRef = useRef(false);
+  const sessionStateRef = useRef<VoiceSessionState>("idle");
+  const interruptedRef = useRef(false);
+  const interruptPendingRef = useRef(false);
 
   const clearVoiceDraft = () => {
     const scopedSession = sessionUUIDRef.current || undefined;
@@ -261,6 +268,42 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
     clearVoiceDraft();
   };
 
+  const updateSessionState = (raw: unknown, options?: { force?: boolean }): VoiceSessionState => {
+    const normalized = normaliseVoiceSessionState(raw);
+    if (
+      !options?.force &&
+      interruptedRef.current &&
+      normalized !== "interrupted" &&
+      normalized !== "closed" &&
+      normalized !== "error"
+    ) {
+      // A late backend event must not resume the UI after an explicit interrupt.
+      return normalized;
+    }
+    sessionStateRef.current = normalized;
+    setSessionState(normalized);
+    return normalized;
+  };
+
+  const applySessionState = (raw: unknown, options?: { force?: boolean }): VoiceSessionState => {
+    const normalized = updateSessionState(raw, options);
+    if (normalized === "interrupted") {
+      interruptedRef.current = true;
+    }
+    if (voiceStateStopsCapture(normalized)) {
+      if (normalized === "interrupted") {
+        stopPlayback();
+      }
+      stopCapture();
+      setLevel(0);
+      setLocalLevel(0);
+    }
+    if (!voiceStateAcceptsAudio(normalized)) {
+      setLevel(0);
+    }
+    return normalized;
+  };
+
   const ensurePlaybackContext = (): AudioContext => {
     if (!playbackContextRef.current) {
       const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -315,21 +358,41 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
     if (String(content?.session_id || "") !== scopedSessionUUID) {
       return;
     }
-    switch (payload?.type) {
+    const eventType = String(payload?.type || "");
+    if (eventType === "voice_session_state") {
+      const nextState = applySessionState(content?.state);
+      if (nextState === "interrupted") {
+        setStatusMessage("Voice session interrupted.");
+      }
+      const error = String(content?.last_error || "").trim();
+      if (error) {
+        setLastError(error);
+        setStatusMessage(error);
+      }
+      return;
+    }
+    if (eventType === "voice_interrupted") {
+      interruptedRef.current = true;
+      stopPlayback();
+      stopCapture();
+      setLevel(0);
+      setLocalLevel(0);
+      updateSessionState("interrupted", { force: true });
+      setStatusMessage("Voice session interrupted.");
+      return;
+    }
+    const currentState = normaliseVoiceSessionState(sessionStateRef.current);
+    if (shouldIgnoreStaleVoiceEvent(eventType, currentState, interruptedRef.current)) {
+      if (eventType === "voice_input_level") {
+        setLevel(0);
+      }
+      return;
+    }
+    switch (eventType) {
       case "voice_input_level": {
         const parsedLevel = parseInputLevelPayload(content);
         if (parsedLevel !== null) {
           setLevel(parsedLevel);
-        }
-        return;
-      }
-      case "voice_session_state": {
-        const nextState = normaliseVoiceSessionState(content?.state);
-        setSessionState(nextState);
-        const error = String(content?.last_error || "").trim();
-        if (error) {
-          setLastError(error);
-          setStatusMessage(error);
         }
         return;
       }
@@ -345,6 +408,12 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
           setCommittedTranscript(text);
           upsertVoiceDraft(text, scopedSessionUUID);
           reconcileCommittedDraft(text, scopedSessionUUID);
+          // The committed transcript is sent to the chat/LLM; stop local
+          // microphone capture now so silence/echo cannot keep producing more
+          // turns while the assistant is thinking or speaking (ci#1932).
+          stopCapture();
+          setLevel(0);
+          setLocalLevel(0);
         }
         setPartialTranscript("");
         return;
@@ -354,12 +423,6 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
         if (encoded) {
           enqueueAssistantAudio(encoded);
         }
-        return;
-      }
-      case "voice_interrupted": {
-        stopPlayback();
-        setSessionState("interrupted");
-        setStatusMessage("Voice session interrupted.");
         return;
       }
       case "voice_error": {
@@ -432,6 +495,8 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
         }
         if (!intentionalCloseRef.current && sessionUUIDRef.current === nextSessionUUID) {
           stopCapture();
+          setLevel(0);
+          setLocalLevel(0);
           setConnectionState("error");
           setLastError("Voice connection lost");
           setStatusMessage("Voice connection lost. End the session and try again.");
@@ -448,6 +513,12 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
         autoGainControl: true,
       },
     });
+    if (interruptedRef.current || eventsSocketRef.current !== ws) {
+      for (const track of stream.getTracks()) {
+        track.stop();
+      }
+      return;
+    }
     localStreamRef.current = stream;
 
     const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -471,6 +542,11 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
     captureProcessorRef.current = processor;
     processor.onaudioprocess = (event) => {
       const input = event.inputBuffer.getChannelData(0);
+      const currentState = normaliseVoiceSessionState(sessionStateRef.current);
+      if (interruptedRef.current || !voiceStateAcceptsAudio(currentState)) {
+        setLocalLevel(0);
+        return;
+      }
       const pcm = encodePcm16le(input);
       setLocalLevel(rmsToDisplayLevel(computeRmsLevel(input)));
       const socket = eventsSocketRef.current;
@@ -539,7 +615,7 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
           return;
         }
         if (payload.state) {
-          setSessionState(payload.state);
+          applySessionState(payload.state);
         }
         if (payload.last_error) {
           setLastError(payload.last_error);
@@ -567,6 +643,10 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
     setCommittedTranscript("");
     setAudioChunksPlayed(0);
     intentionalCloseRef.current = false;
+    interruptedRef.current = false;
+    interruptPendingRef.current = false;
+    sessionStateRef.current = "idle";
+    setSessionState("idle");
     teardownVoiceRuntime();
     let nextSessionUUID = "";
     try {
@@ -584,7 +664,7 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
       }
       setSessionUUID(nextSessionUUID);
       sessionUUIDRef.current = nextSessionUUID;
-      setSessionState(payload.state || "created");
+      updateSessionState(payload.state || "created", { force: true });
       setConnectionState("connecting");
       setStatusMessage("Connecting voice session...");
 
@@ -615,45 +695,69 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
   };
 
   const interruptVoice = async () => {
-    if (!sessionUUID) {
+    const sid = sessionUUIDRef.current || sessionUUID;
+    if (!sid || interruptPendingRef.current || isBusy) {
       return;
     }
+    if (
+      interruptedRef.current ||
+      sessionStateRef.current === "interrupted" ||
+      sessionStateRef.current === "closed" ||
+      sessionStateRef.current === "error"
+    ) {
+      return;
+    }
+    interruptPendingRef.current = true;
+    interruptedRef.current = true;
+    updateSessionState("interrupted", { force: true });
     setIsBusy(true);
+    // Stop local capture/playback immediately: no more PCM frames are sent,
+    // and the UI must not keep showing a live input meter while interrupted.
+    stopCapture();
+    stopPlayback();
+    setLevel(0);
+    setLocalLevel(0);
+    setStatusMessage("Voice session interrupted.");
     try {
       const response = await fetch(
-        `/api/v1/chats/${encodeURIComponent(chatUUID)}/voice/sessions/${encodeURIComponent(sessionUUID)}/interrupt`,
+        `/api/v1/chats/${encodeURIComponent(chatUUID)}/voice/sessions/${encodeURIComponent(sid)}/interrupt`,
         { method: "POST", credentials: "include" },
       );
       if (!response.ok) {
         throw new Error((await response.text()) || "Failed to interrupt voice session");
       }
-      stopPlayback();
-      setSessionState("interrupted");
-      setStatusMessage("Voice session interrupted.");
     } catch (error) {
       setLastError(error instanceof Error ? error.message : "Unable to interrupt voice mode");
     } finally {
+      interruptPendingRef.current = false;
       setIsBusy(false);
     }
   };
 
   const endVoice = async () => {
-    const sid = sessionUUID;
+    const sid = sessionUUID || sessionUUIDRef.current;
     intentionalCloseRef.current = true;
+    interruptPendingRef.current = false;
+    interruptedRef.current = true;
     setIsBusy(true);
+    stopCapture();
+    stopPlayback();
+    setLevel(0);
+    setLocalLevel(0);
     try {
       if (!sid) {
         teardownVoiceRuntime();
-        setSessionState("closed");
+        updateSessionState("closed", { force: true });
         setConnectionState("closed");
         return;
       }
       if (eventsSocketRef.current) {
+        eventsSocketRef.current.onclose = null;
+        eventsSocketRef.current.onerror = null;
+        eventsSocketRef.current.onmessage = null;
         eventsSocketRef.current.close();
         eventsSocketRef.current = null;
       }
-      stopCapture();
-      stopPlayback();
       const response = await fetch(
         `/api/v1/chats/${encodeURIComponent(chatUUID)}/voice/sessions/${encodeURIComponent(sid)}`,
         { method: "DELETE", credentials: "include" },
@@ -662,7 +766,7 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
         throw new Error((await response.text()) || "Failed to close voice session");
       }
       teardownVoiceRuntime();
-      setSessionState("closed");
+      updateSessionState("closed", { force: true });
       setConnectionState("closed");
       setStatusMessage("Voice mode stopped.");
       setSessionUUID("");
@@ -747,7 +851,13 @@ function VoiceComposer({ chatUUID }: { chatUUID: string }) {
                 variant="outline"
                 data-testid="voice-interrupt"
                 onClick={interruptVoice}
-                disabled={isBusy || !wsConnected}
+                disabled={
+                  isBusy ||
+                  !wsConnected ||
+                  sessionState === "interrupted" ||
+                  sessionState === "closed" ||
+                  sessionState === "error"
+                }
               >
                 Interrupt
               </Button>

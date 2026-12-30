@@ -44,6 +44,8 @@ var browserTokenRoutes = []browserTokenRoute{
 	// Read-only interaction history MCP server. Restricted to the dedicated
 	// MCP audience/scope the opencode integration mints for agent runtimes.
 	{Method: http.MethodPost, Pattern: "/mcp", Scope: database.ScopeInteractionsMCP},
+	// Authorized docs MCP endpoint (searchable docs + integration context).
+	{Method: http.MethodPost, Pattern: "/integrations/docs/mcp", Scope: database.ScopeInteractionsMCP},
 }
 
 // coderTUITokenRoutes describes the routes the short-lived `coder-tui`
@@ -105,6 +107,7 @@ var coderTUITokenRoutes = []browserTokenRoute{
 // endpoint it needs.
 var mcpInteractionTokenRoutes = []browserTokenRoute{
 	{Method: http.MethodPost, Pattern: "/mcp", Scope: database.ScopeInteractionsMCP},
+	{Method: http.MethodPost, Pattern: "/integrations/docs/mcp", Scope: database.ScopeInteractionsMCP},
 }
 
 // coderMCPTokenRoutes describes the routes the per-endpoint `coder-mcp`

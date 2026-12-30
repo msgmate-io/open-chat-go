@@ -8,7 +8,7 @@ import (
 )
 
 // repoRoot walks up from the package directory until it finds the directory
-// that holds DEVELOPMENT.md and the backend module.
+// that holds development/README.md and the backend module.
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()
@@ -16,7 +16,7 @@ func repoRoot(t *testing.T) string {
 		t.Fatalf("getwd: %v", err)
 	}
 	for {
-		if _, err := os.Stat(filepath.Join(dir, "DEVELOPMENT.md")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "development", "README.md")); err == nil {
 			if _, err := os.Stat(filepath.Join(dir, "backend", "go.mod")); err == nil {
 				return dir
 			}

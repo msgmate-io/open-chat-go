@@ -15,4 +15,6 @@ var coreOnlyIntegrationNames = map[string]struct{}{
 	"community_sandboxes": {},
 	"community_ssh":       {},
 	"harness_in_harness":  {},
+	"docs":                {},
+	"cross_context":       {},
 }
