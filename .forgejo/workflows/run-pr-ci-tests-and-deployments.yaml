@@ -995,7 +995,6 @@ jobs:
       needs.run-pr-ci-tests-and-deployments.result == 'success'
     outputs:
       image_url: ${{ steps.image.outputs.image_url }}
-      full_image_url: ${{ steps.full_image.outputs.image_url }}
       image_digest: ${{ steps.build.outputs.digest }}
     steps:
       # msgmate-io/open-chat-go-ci#1686: cheap DNS preflight so a runner DNS outage is
@@ -1243,45 +1242,11 @@ jobs:
           echo "Built image: ${{ steps.image.outputs.image_url }}"
           echo "Image digest: ${{ steps.build.outputs.digest }}"
 
-      # The private simulation suite drives the complete frontend and private
-      # integrations. The core-only image above is not sufficient: it has no
-      # chat route and makes recordings return Page Not Found. Build a second,
-      # provenance-bound full image when the sandbox suite was requested, and
-      # hand that exact image to the private suite dispatch below.
-      - name: Materialize full integrations for private sandbox
-        if: steps.guard.outputs.should_run == 'true' && needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != ''
-        run: |
-          set -euo pipefail
-          source development/scripts/git-credentials.sh configure "${{ secrets.BOT_TOKEN || github.token }}" "${{ secrets.GH_PAT || secrets.GH_BOT_TOKEN }}"
-          BUILD_TOOLS="$(bash "${GITHUB_WORKSPACE}/development/scripts/build_tools.sh")"
-          "$BUILD_TOOLS" sync --frozen --profile full-ci
-
-      - name: Resolve full private-sandbox image metadata
-        if: steps.guard.outputs.should_run == 'true' && needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != ''
-        id: full_image
-        run: |
-          set -euo pipefail
-          CORE_IMAGE_URL="${{ steps.image.outputs.image_url }}"
-          [ -n "$CORE_IMAGE_URL" ] || { echo "::error::core image URL is empty"; exit 1; }
-          echo "image_url=${CORE_IMAGE_URL}-full" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push full private-sandbox image
-        if: steps.guard.outputs.should_run == 'true' && needs.run-pr-ci-tests-and-deployments.outputs.should_sandbox_test != ''
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile
-          target: prod-alpine
-          push: true
-          tags: ${{ steps.full_image.outputs.image_url }}
-          build-args: |
-            INTEGRATION_PROFILE=full
-            OPEN_CHAT_SOURCE_SHA=${{ steps.image.outputs.source_sha }}
-            OPEN_CHAT_SOURCE_TREE=${{ steps.image.outputs.source_tree }}
-          build-contexts: |
-            gobuildcache=${{ runner.temp }}/open-chat-go-build-cache
-          cache-from: type=registry,ref=${{ steps.image.outputs.cache_ref }}
-          cache-to: ${{ steps.cache_policy.outputs.cache_to }}
+      # Only the core-only image is ever built and published from the public
+      # repository. The private simulation suite needs the full integration
+      # profile, which contains private integrations and therefore must be
+      # built and stored exclusively in the private `msgmate-io/open-chat-go-ci`
+      # repository. Never add an `INTEGRATION_PROFILE=full` build here.
 
   run-pr-ci-core-only:
     name: Run PR CI Core-Only
@@ -2431,14 +2396,16 @@ jobs:
     # commit status -- never on a PR head, so an informational status can never
     # make GitHub report `mergeable_state: blocked`, ci#683).
     #
-    # Runs alongside the public core-only pipeline. The image job builds the
-    # full-profile PR-head image consumed here; deployment remains separate.
-    needs: [run-pr-ci-tests-and-deployments, build-backend-image-once]
+    # Runs alongside the public core-only pipeline. The public workflow only
+    # builds and publishes the core-only image; the private workflow builds the
+    # full-profile image from the PR head in the private repository's own
+    # package registry. Deployment remains separate.
+    needs: [run-pr-ci-tests-and-deployments]
     # ci#1207: Forgejo cannot evaluate `needs.*.outputs` in a job-level `if:`
     # (it fails the job with "'runs-on' key not defined"). Gate on results here;
     # the output test runs in the `Evaluate job guard` step below.
     if: |
-      always() && needs.run-pr-ci-tests-and-deployments.result == 'success' && (needs.build-backend-image-once.result == 'success' || needs.build-backend-image-once.result == 'skipped')
+      always() && needs.run-pr-ci-tests-and-deployments.result == 'success'
     # ci#1248: the per-head claim below is a read-modify-write on the PR labels,
     # so two dispatch jobs of the same PR must not interleave. Serialize them per
     # PR and never cancel: the waiting run re-reads the claim and skips.
@@ -2563,7 +2530,6 @@ jobs:
           CI_FORGEJO_TOKEN: ${{ secrets.GIT_FORGEJO_TOKEN || secrets.BOT_TOKEN || github.token }}
           CI_REPO: msgmate-io/open-chat-go-private-simulation-tests
           TARGET_REF: ${{ needs.run-pr-ci-tests-and-deployments.outputs.target_ref }}
-          IMAGE_URL: ${{ needs.build-backend-image-once.outputs.full_image_url }}
           SOURCE_REPO: ${{ needs.run-pr-ci-tests-and-deployments.outputs.source_repository }}
           PR_NUMBER: ${{ needs.run-pr-ci-tests-and-deployments.outputs.pr_number }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -2679,14 +2645,10 @@ jobs:
           curl -sS -o /dev/null -w 'repo probe (dispatch token) %{http_code}\n' \
             -H "Authorization: Bearer ${CI_DISPATCH_TOKEN}" \
             "${GITHUB_SERVER_URL}/api/v1/repos/${CI_REPO}" || true
-          # Use the full-profile image built from this exact PR head above. An
-          # empty image is only valid when the sandbox is disabled; an explicit
-          # sandbox run must never silently fall back to a core-only/default image.
-          if [ -n "${SHOULD_SANDBOX:-}" ] && [ -z "${IMAGE_URL:-}" ]; then
-            echo "::error::sandbox requested but no full PR-head image was built"
-            forgejo_private_head_release "${SOURCE_REPO}" "${PR_NUMBER}" "${sha8}"
-            exit 1
-          fi
+          # The public workflow never hands over a full-profile image: the
+          # private workflow builds it from target_ref inside
+          # msgmate-io/open-chat-go-ci and pushes it to the private registry.
+          IMAGE_URL=""
           FREEZE_MODE="replay"
           if [ -n "${RECORD_INPUT:-}" ]; then
             FREEZE_MODE="record"

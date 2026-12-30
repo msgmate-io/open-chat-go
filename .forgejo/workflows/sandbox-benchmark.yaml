@@ -6,7 +6,7 @@
 # Examples:
 #   - Run only the parallel tests on a prebuilt image:
 #       target_ref: main
-#       backend_image: git.msgmate.io/msgmate-io/open-chat-go:msgmate-io-ci-<sha>
+#       backend_image: git.msgmate.io/open-chat/open-chat-go:pr-123-0123456789ab
 #       tags: parallel
 #       post_results: false
 #   - Run everything, post the summary to an issue:
@@ -24,7 +24,7 @@ on:
         required: false
         default: main
       backend_image:
-        description: Prebuilt backend image to test; leave empty to build from target_ref
+        description: Prebuilt backend image to test; leave empty to build core-only from target_ref
         required: false
         default: ""
       sandbox_image_url:
