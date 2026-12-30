@@ -23,6 +23,15 @@ function getPropertyType(schema: Record<string, unknown>): string {
   return "string";
 }
 
+function isSecretFieldSchema(fieldName: string, schema: Record<string, unknown>): boolean {
+  if (schema.writeOnly === true || schema["x-openchat-secret"] === true) return true;
+  const ui = schema["x-openchat-ui"];
+  if (ui && typeof ui === "object" && !Array.isArray(ui) && (ui as Record<string, unknown>).widget === "secret") return true;
+  if (String(schema.format || "").toLowerCase() === "password") return true;
+  const normalized = fieldName.trim().toLowerCase();
+  return normalized === "token" || normalized.endsWith("_token") || normalized === "password" || normalized.endsWith("_password") || normalized === "secret" || normalized.endsWith("_secret");
+}
+
 type ToolInitFieldsProps = {
   descriptors: ToolInitDescriptor[];
   value: ToolInitMap;
@@ -248,13 +257,18 @@ export function ToolInitFields({ descriptors, value, onChange, emptyHint }: Tool
                     );
                   }
 
+                  const secret = isSecretFieldSchema(fieldName, fieldSchema);
                   return (
                     <div key={fieldKey} className="space-y-1">
                       <Text type={TextTypes.Body7} bold>
                         {fieldName}{isRequired ? " *" : ""}
+                        {secret ? " (secret)" : ""}
                       </Text>
                       <Input
+                        type={secret ? "password" : "text"}
+                        autoComplete={secret ? "new-password" : undefined}
                         value={rawValue == null ? "" : String(rawValue)}
+                        placeholder={secret && rawValue === "••••••••" ? "Stored secret (unchanged)" : undefined}
                         onChange={(event) => {
                           const nextValue = event.target.value;
                           updateToolValue(toolName, (currentObject) => {
@@ -269,6 +283,11 @@ export function ToolInitFields({ descriptors, value, onChange, emptyHint }: Tool
                         }}
                       />
                       {fieldDescription ? <Text type={TextTypes.Body7} color="muted">{fieldDescription}</Text> : null}
+                      {secret ? (
+                        <Text type={TextTypes.Body7} color="muted">
+                          Secret values are redacted in API responses; leave the placeholder untouched to keep the stored value.
+                        </Text>
+                      ) : null}
                     </div>
                   );
                 })}

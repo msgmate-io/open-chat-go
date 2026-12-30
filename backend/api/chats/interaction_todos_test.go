@@ -4,6 +4,8 @@ import (
 	"backend/database"
 	"encoding/json"
 	"testing"
+
+	"gorm.io/gorm"
 )
 
 // ci#1100: the chat details "Todos" tab renders the todo state the coder agent
@@ -117,6 +119,36 @@ func TestLatestTodoStateReusesTranscriptTail(t *testing.T) {
 	if len(todos) != 1 || todos[0].Text != "only step" {
 		t.Fatalf("expected the tail todo, got %#v", todos)
 	}
+}
+
+// ci#1283 moved full tool-call arguments off messages.tool_calls into
+// message_tool_call_details. The todo resolver must hydrate compact summaries
+// or the Todos tab silently stays empty for every real (split) message.
+func TestLatestTodoStateHydratesCompactToolCallDetails(t *testing.T) {
+	DB := setupChatsTestDB(t)
+	const messageID uint = 4242
+	compactCall := json.RawMessage(`{"id":"call-todo","name":"coder_todo_write","status":"succeeded","arguments_bytes":120,"result_bytes":80}`)
+	compact := []json.RawMessage{compactCall}
+	tail := []database.Message{{
+		Model:     database.Model{ID: messageID},
+		ToolCalls: &compact,
+	}}
+	if err := DB.Create(&database.MessageToolCallDetail{
+		MessageId: messageID,
+		Ordinal:   0,
+		CallId:    "call-todo",
+		Name:      "coder_todo_write",
+		Status:    "succeeded",
+		Arguments: database.JSONRaw(`{"todos":[{"content":"hydrate todos","status":"in_progress"},{"content":"render tab","status":"pending"}]}`),
+	}).Error; err != nil {
+		t.Fatalf("create tool-call detail: %v", err)
+	}
+	todos := latestTodoState(DB, 0, tail)
+	if len(todos) != 2 || todos[0].Text != "hydrate todos" || todos[0].Status != "in_progress" || todos[1].Text != "render tab" {
+		t.Fatalf("expected hydrated todos, got %#v", todos)
+	}
+	// No fallback query is needed: the tail itself already supplied the answer.
+	var _ *gorm.DB = DB
 }
 
 func TestInteractionStatusResponseSerializesTodosAdditively(t *testing.T) {

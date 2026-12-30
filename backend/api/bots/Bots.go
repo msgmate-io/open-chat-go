@@ -12,6 +12,7 @@ import (
 	"backend/interactionevents"
 	"backend/logging"
 	"backend/server/util"
+	"backend/toolinitsecret"
 	"backend/workqueue"
 	"crypto/rand"
 	"encoding/json"
@@ -453,7 +454,7 @@ func toDTO(runtime database.BotRuntimeConfig) BotDTO {
 		BotContactToken:     runtime.BotUser.ContactToken,
 		Name:                runtime.Name,
 		Description:         runtime.Description,
-		DefaultSharedConfig: decodeSharedConfig(runtime.DefaultSharedConfig),
+		DefaultSharedConfig: toolinitsecret.RedactConfig(decodeSharedConfig(runtime.DefaultSharedConfig)),
 		IsPublic:            runtime.IsPublic,
 		IsActive:            runtime.IsActive,
 		IntegrationName:     integrationNameForBot(runtime),
@@ -1409,6 +1410,10 @@ func (h *BotsHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.DefaultSharedConfig != nil {
+		req.DefaultSharedConfig, _ = toolinitsecret.PreserveRedactedValues(
+			req.DefaultSharedConfig,
+			decodeSharedConfig(runtime.DefaultSharedConfig),
+		).(map[string]interface{})
 		defaultsAppliedConfig, defaultsErr := applyIntegrationDefaultsForUser(DB, actingUser, req.DefaultSharedConfig)
 		if defaultsErr != nil {
 			writeBotAPIError(w, http.StatusInternalServerError, "failed_to_apply_shared_config_defaults", "Failed to apply integration shared config defaults")
@@ -1526,6 +1531,7 @@ func (h *BotsHandler) SaveConfig(w http.ResponseWriter, r *http.Request) {
 		writeBotAPIError(w, http.StatusBadRequest, "invalid_json", "Invalid JSON")
 		return
 	}
+	config, _ = toolinitsecret.PreserveRedactedValues(config, decodeSharedConfig(runtime.DefaultSharedConfig)).(map[string]interface{})
 	defaultsAppliedConfig, defaultsErr := applyIntegrationDefaultsForUser(DB, actingUser, config)
 	if defaultsErr != nil {
 		writeBotAPIError(w, http.StatusInternalServerError, "failed_to_apply_shared_config_defaults", "Failed to apply integration shared config defaults")

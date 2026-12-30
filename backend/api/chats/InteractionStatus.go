@@ -123,11 +123,22 @@ func latestTodoState(DB *gorm.DB, chatID uint, tail []database.Message) []Intera
 	if todos, ok := todosFromMessages(tail); ok {
 		return todos
 	}
+	if DB != nil {
+		if todos, ok := todosFromMessagesHydrated(DB, tail); ok {
+			return todos
+		}
+	}
+	if DB == nil {
+		return nil
+	}
 	messages, err := recentMessagesForChat(DB, chatID, todoScanLimit)
 	if err != nil {
 		return nil
 	}
-	todos, _ := todosFromMessages(messages)
+	if todos, ok := todosFromMessages(messages); ok {
+		return todos
+	}
+	todos, _ := todosFromMessagesHydrated(DB, messages)
 	return todos
 }
 
@@ -152,6 +163,33 @@ func todosFromMessages(messages []database.Message) ([]InteractionStatusTodo, bo
 		calls := *message.ToolCalls
 		for i := len(calls) - 1; i >= 0; i-- {
 			if todos, ok := todosFromToolCall(calls[i]); ok {
+				return todos, true
+			}
+		}
+	}
+	return nil, false
+}
+
+// todosFromMessagesHydrated is the ci#1283-aware variant of todosFromMessages.
+// The transcript list stores only compact tool-call summaries (no arguments or
+// results), with the full blobs in message_tool_call_details. Encoding a legacy
+// message or a compact one both work: compact entries are hydrated for the
+// message being inspected until the newest todo_write call is found.
+func todosFromMessagesHydrated(DB *gorm.DB, messages []database.Message) ([]InteractionStatusTodo, bool) {
+	if DB == nil {
+		return nil, false
+	}
+	for i := range messages {
+		if messages[i].ToolCalls == nil || len(*messages[i].ToolCalls) == 0 {
+			continue
+		}
+		msg := messages[i]
+		hydrated, err := database.HydrateMessageToolCalls(DB, &msg)
+		if err != nil || len(hydrated) == 0 {
+			continue
+		}
+		for j := len(hydrated) - 1; j >= 0; j-- {
+			if todos, ok := todosFromToolCall(hydrated[j]); ok {
 				return todos, true
 			}
 		}

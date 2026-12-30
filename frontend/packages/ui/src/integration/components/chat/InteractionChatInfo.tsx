@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { cn } from "../../lib/utils";
-import { EllipsisVertical, Info, List, Maximize2, Server, Settings2, Wrench } from "lucide-react";
+import { Check, Copy, EllipsisVertical, Info, List, Maximize2, Server, Settings2, Wrench } from "lucide-react";
 import {
   Badge,
   BotDisplay,
@@ -18,7 +18,7 @@ import {
 } from "@open-chat-go/ui";
 import { CollapseIndicator } from "../CollapseIndicator";
 import { ChatInfoBits } from "./ChatInfoBits";
-import { ChatDetailsPanel, type ChatDetailsTabId } from "./ChatDetailsPanel";
+import { buildInteractionConfigExport, ChatDetailsPanel, toYaml, type ChatDetailsTabId } from "./ChatDetailsPanel";
 
 /**
  * Chat details (ci#788) live in their own modal instead of expanding the chat
@@ -26,6 +26,68 @@ import { ChatDetailsPanel, type ChatDetailsTabId } from "./ChatDetailsPanel";
  * details surface gets the full viewport it needs, including on mobile.
  */
 export const CHAT_DETAILS_DIALOG_ID = "interaction-chat-details";
+export const CHAT_DETAILS_DIALOG_CONTENT_CLASS =
+  "max-h-[90dvh] w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] gap-3 overflow-hidden p-4 sm:max-w-[640px] sm:p-5 lg:h-[min(88dvh,52rem)] lg:max-h-[88dvh] lg:w-[min(92vw,80rem)] lg:max-w-[80rem] lg:p-6 xl:max-w-[88rem]";
+export const CHAT_DETAILS_QUERY_PARAM = "details";
+export const CHAT_DETAILS_TAB_QUERY_PARAM = "tab";
+
+const CHAT_DETAILS_TAB_IDS: ReadonlyArray<ChatDetailsTabId> = [
+  "overview",
+  "init",
+  "tools",
+  "mcp",
+  "todos",
+];
+
+function isChatDetailsTabId(value: string): value is ChatDetailsTabId {
+  return (CHAT_DETAILS_TAB_IDS as ReadonlyArray<string>).includes(value);
+}
+
+/**
+ * Parses the URL query state of the chat-details modal. `?details=1&tab=todos`
+ * opens the modal on the Todos tab; `?tab=todos` alone also opens it for deep
+ * links, and `?details=0` explicitly closes it.
+ */
+export function parseChatDetailsUrl(search: string): { open: boolean; tab: ChatDetailsTabId } {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const rawTab = (params.get(CHAT_DETAILS_TAB_QUERY_PARAM) || "").trim().toLowerCase();
+  const tab: ChatDetailsTabId = isChatDetailsTabId(rawTab) ? rawTab : "overview";
+  const rawDetails = (params.get(CHAT_DETAILS_QUERY_PARAM) || "").trim().toLowerCase();
+  if (rawDetails === "0" || rawDetails === "false" || rawDetails === "closed" || rawDetails === "no") {
+    return { open: false, tab };
+  }
+  const detailsTab: ChatDetailsTabId | null = isChatDetailsTabId(rawDetails) ? rawDetails : null;
+  const open =
+    detailsTab !== null ||
+    rawDetails === "1" ||
+    rawDetails === "true" ||
+    rawDetails === "open" ||
+    rawDetails === "yes" ||
+    rawTab.length > 0;
+  return { open, tab: detailsTab ?? tab };
+}
+
+function writeChatDetailsUrl(
+  open: boolean,
+  tab: ChatDetailsTabId,
+  mode: "push" | "replace" = "replace",
+) {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (open) {
+    url.searchParams.set(CHAT_DETAILS_QUERY_PARAM, "1");
+    url.searchParams.set(CHAT_DETAILS_TAB_QUERY_PARAM, tab);
+  } else {
+    url.searchParams.delete(CHAT_DETAILS_QUERY_PARAM);
+    url.searchParams.delete(CHAT_DETAILS_TAB_QUERY_PARAM);
+  }
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  if (mode === "push") {
+    window.history.pushState(window.history.state, "", next);
+  } else {
+    window.history.replaceState(window.history.state, "", next);
+  }
+}
 
 const DETAILS_MENU_ITEMS: ReadonlyArray<{
   tab: ChatDetailsTabId;
@@ -116,15 +178,48 @@ function resolveStatusBadge(
  * used standalone (eg on the shared-view page) and so tests can pin the header
  * contract without a live dialog instance.
  */
-export function ChatDetailsDialogHeader({ isSharedView = false }: { isSharedView?: boolean }) {
+export function ChatDetailsDialogHeader({
+  isSharedView = false,
+  chat,
+}: {
+  isSharedView?: boolean;
+  chat?: any;
+}) {
+  const [copiedKind, setCopiedKind] = useState<"json" | "yaml" | null>(null);
+  const copyConfig = (kind: "json" | "yaml") => {
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+    const snapshot = buildInteractionConfigExport(chat);
+    const value = kind === "yaml" ? toYaml(snapshot) : JSON.stringify(snapshot, null, 2);
+    void navigator.clipboard.writeText(value).catch(() => undefined);
+    setCopiedKind(kind);
+    setTimeout(() => setCopiedKind(null), 1600);
+  };
   return (
     <DialogHeader className="pr-8 text-left">
-      <DialogTitle className="text-base">Chat details</DialogTitle>
-      <DialogDescription className="text-xs">
-        {isSharedView
-          ? "Read-only overview of this shared chat."
-          : "Overview of this chat, its configured tools, tool init payload and MCP servers."}
-      </DialogDescription>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <DialogTitle className="text-base">Chat details</DialogTitle>
+          <DialogDescription className="text-xs">
+            {isSharedView
+              ? "Read-only overview of this shared chat."
+              : "Overview of this chat, its configured tools, tool init payload and MCP servers."}
+          </DialogDescription>
+        </div>
+        {chat ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" className="h-7 shrink-0 gap-1 px-2 text-xs">
+                {copiedKind ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+                {copiedKind ? "Copied" : "Copy config"}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => copyConfig("json")}>Copy interaction config (JSON)</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => copyConfig("yaml")}>Copy interaction config (YAML)</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+      </div>
     </DialogHeader>
   );
 }
@@ -161,9 +256,9 @@ export function ChatDetailsDialog({
         //
         // Desktop gets a taller, wider panel with a single scroll region so the
         // details no longer need a scrollbar per section (ci#831).
-        className="max-h-[90dvh] w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] gap-3 overflow-hidden p-4 sm:max-w-[640px] sm:p-5 lg:h-[min(88dvh,52rem)] lg:max-h-[88dvh] lg:w-[min(92vw,80rem)] lg:max-w-[80rem] lg:p-6 xl:max-w-[88rem]"
+        className={CHAT_DETAILS_DIALOG_CONTENT_CLASS}
       >
-        <ChatDetailsDialogHeader isSharedView={isSharedView} />
+        <ChatDetailsDialogHeader isSharedView={isSharedView} chat={chat} />
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
           <ChatDetailsPanel
             chat={chat}
@@ -190,11 +285,32 @@ export function InteractionChatInfo({
 }: InteractionChatInfoProps) {
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<ChatDetailsTabId>("overview");
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncFromUrl = () => {
+      const next = parseChatDetailsUrl(window.location.search);
+      setIsDetailsOpen(next.open);
+      setActiveTab(next.tab);
+    };
+    syncFromUrl();
+    window.addEventListener("popstate", syncFromUrl);
+    return () => window.removeEventListener("popstate", syncFromUrl);
+  }, []);
+  const handleDetailsOpenChange = (open: boolean) => {
+    setIsDetailsOpen(open);
+    writeChatDetailsUrl(open, activeTab, "push");
+  };
+  const handleTabChange = (tab: ChatDetailsTabId) => {
+    setActiveTab(tab);
+    writeChatDetailsUrl(true, tab, "replace");
+  };
   // Opening a section from the overflow menu also selects its tab, so the menu
   // stays a shortcut into the details modal instead of a second surface.
   const openDetails = (tab?: ChatDetailsTabId) => {
-    if (tab) setActiveTab(tab);
+    const nextTab = tab ?? activeTab;
+    setActiveTab(nextTab);
     setIsDetailsOpen(true);
+    writeChatDetailsUrl(true, nextTab, "push");
   };
   const config = chat?.config ?? {};
   const partner = chat?.partner;
@@ -320,12 +436,12 @@ export function InteractionChatInfo({
 
       <ChatDetailsDialog
         open={isDetailsOpen}
-        onOpenChange={setIsDetailsOpen}
+        onOpenChange={handleDetailsOpenChange}
         chat={chat}
         user={user}
         isSharedView={isSharedView}
         activeTab={activeTab}
-        onTabChange={setActiveTab}
+        onTabChange={handleTabChange}
       />
     </div>
   );

@@ -19,6 +19,7 @@ import {
   Text,
   TextTypes,
 } from "@open-chat-go/ui";
+import { ChatJsonTree, maskSensitiveConfig } from "./ChatJsonTree";
 import {
   Check,
   Copy,
@@ -216,6 +217,73 @@ function CodeBlock({ value, className }: { value: string; className?: string }) 
   );
 }
 
+function yamlString(value: string): string {
+  return JSON.stringify(value);
+}
+
+function yamlKey(key: string): string {
+  return /^[A-Za-z0-9_.-]+$/.test(key) ? key : yamlString(key);
+}
+
+/** Minimal deterministic YAML serializer for the copy-interaction-config export. */
+export function toYaml(value: unknown, indent = 0): string {
+  const pad = "  ".repeat(indent);
+  if (value === null || value === undefined) return "null";
+  if (typeof value === "string") return yamlString(value);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "[]";
+    return value
+      .map((item) => {
+        if (item === null || typeof item !== "object" || (Array.isArray(item) && item.length === 0)) {
+          return `${pad}- ${toYaml(item, indent + 1)}`;
+        }
+        if (!Array.isArray(item) && Object.keys(item as Record<string, unknown>).length === 0) {
+          return `${pad}- {}`;
+        }
+        return `${pad}-\n${toYaml(item, indent + 1)}`;
+      })
+      .join("\n");
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0) return "{}";
+  return entries
+    .map(([key, nested]) => {
+      if (nested === null || typeof nested !== "object") {
+        return `${pad}${yamlKey(key)}: ${toYaml(nested, indent + 1)}`;
+      }
+      if (Array.isArray(nested) && nested.length === 0) {
+        return `${pad}${yamlKey(key)}: []`;
+      }
+      if (!Array.isArray(nested) && Object.keys(nested as Record<string, unknown>).length === 0) {
+        return `${pad}${yamlKey(key)}: {}`;
+      }
+      return `${pad}${yamlKey(key)}:\n${toYaml(nested, indent + 1)}`;
+    })
+    .join("\n");
+}
+
+/** A paste-in interaction snapshot; secret-looking values are redacted. */
+export function buildInteractionConfigExport(chat: any): Record<string, unknown> {
+  const partner = chat?.partner
+    ? {
+        uuid: chat.partner.uuid ?? "",
+        username: chat.partner.username ?? "",
+        name: chat.partner.name ?? "",
+        is_automated: Boolean(chat.partner.is_automated),
+      }
+    : null;
+  return {
+    chat_uuid: chat?.uuid ?? "",
+    chat_type: chat?.chat_type ?? "",
+    title: chat?.settings?.title ?? "",
+    partner,
+    tags: Array.isArray(chat?.tags) ? chat.tags : [],
+    settings: maskSensitiveConfig(chat?.settings ?? {}),
+    config: maskSensitiveConfig(chat?.config ?? {}),
+  };
+}
+
 function PanelCard({
   title,
   hint,
@@ -265,9 +333,10 @@ function KeyValueList({ entries }: { entries: Array<[string, React.ReactNode]> }
 function SchemaBlock({ title, schema }: { title: string; schema?: Record<string, unknown> }) {
   return (
     <PanelCard title={title}>
-      <CodeBlock
+      <ChatJsonTree
         className="max-h-64"
-        value={JSON.stringify(schema ?? { type: "object", properties: {} }, null, 2)}
+        value={schema ?? { type: "object", properties: {} }}
+        defaultMasked={false}
       />
     </PanelCard>
   );
@@ -290,117 +359,137 @@ function buildModelPayload(tool: ChatToolRow) {
 }
 
 /**
- * Revised tool details modal (ci#749): a review-first layout with the slug, the
- * source location and the schemas surfaced in one scrollable surface.
+ * Tool details modal: a wide, cleanup-friendly inspection surface with
+ * collapsible JSON trees for the call/init schemas, the exact model payload
+ * and the chat's (redacted) configured init values.
  */
 export function ToolDetailsDialog({
   tool,
   fallbackName,
   open,
   onOpenChange,
+  initValue,
+  initKey,
 }: {
   tool?: ChatToolRow | null;
   fallbackName?: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initValue?: unknown;
+  initKey?: string;
 }) {
-  const [showModelPayload, setShowModelPayload] = useState(false);
   const name = tool?.name || fallbackName || "";
   const payload = useMemo(() => (tool ? buildModelPayload(tool) : null), [tool]);
+  const hasInitValue = initValue !== undefined && initValue !== null && (!(typeof initValue === "object") || Object.keys(initValue as Record<string, unknown>).length > 0);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="h-[min(92vh,60rem)] max-h-[92vh] w-[calc(100vw-1.5rem)] max-w-6xl overflow-y-auto overscroll-contain sm:w-full">
+      <DialogContent className="flex h-[min(92dvh,64rem)] max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-[min(96vw,104rem)] flex-col gap-3 overflow-hidden p-4 sm:p-6">
         <DialogHeader>
-          <DialogTitle className="break-words">
-            {tool ? toolTitle(tool) : toolTitle(name) || "Tool"}
-          </DialogTitle>
-          <DialogDescription className="break-all">
-            {tool?.description || "No tool metadata found in the catalog API for this tool."}
-          </DialogDescription>
+          <div className="flex flex-wrap items-start justify-between gap-2 pr-8">
+            <div className="min-w-0">
+              <DialogTitle className="break-words text-lg">
+                {tool ? toolTitle(tool) : toolTitle(name) || "Tool"}
+              </DialogTitle>
+              <DialogDescription className="mt-1 break-words text-sm">
+                {tool?.description || "No tool metadata found in the catalog API for this tool."}
+              </DialogDescription>
+            </div>
+          </div>
         </DialogHeader>
 
-        <div className="space-y-3">
-          <PanelCard
-            title="Tool slug"
-            hint="Namespaced identifier used in the model tool list."
-            action={name ? <CopyButton value={name} label="Copy slug" /> : undefined}
-          >
-            <code className="block break-all rounded-lg border border-border/60 bg-muted/30 p-2 text-xs">
-              {name || "unknown"}
-            </code>
-          </PanelCard>
-
-          <div className="flex flex-wrap gap-2">
-            <Badge variant="outline">Type: {tool?.type || "unknown"}</Badge>
-            <Badge variant={tool?.requires_init ? "secondary" : "outline"}>
-              {tool?.requires_init ? "Init required" : "No init required"}
-            </Badge>
-            <Badge variant={tool?.requires_confirmation ? "secondary" : "outline"}>
-              {tool?.requires_confirmation ? "Requires confirmation" : "No confirmation"}
-            </Badge>
-            {tool?.requires_confirmation ? (
-              <Badge variant={tool.stop_on_first_confirmable_tool_call ? "secondary" : "outline"}>
-                {tool.stop_on_first_confirmable_tool_call
-                  ? "Stop on first confirmable call"
-                  : "Continue after confirm request"}
-              </Badge>
-            ) : null}
-            {(tool?.required ?? []).length > 0 ? (
-              <Badge variant="outline">Required input: {(tool?.required ?? []).join(", ")}</Badge>
-            ) : (
-              <Badge variant="outline">No required input params</Badge>
-            )}
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+            <PanelCard
+              title="Tool slug"
+              hint="Namespaced identifier used in the model tool list."
+              action={name ? <CopyButton value={name} label="Copy" /> : undefined}
+            >
+              <code className="block break-all rounded-lg border border-border/60 bg-muted/30 p-2 text-xs">
+                {name || "unknown"}
+              </code>
+            </PanelCard>
+            <PanelCard
+              title="Source location"
+              action={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!tool?.source_url}
+                  onClick={() => {
+                    if (!tool?.source_url) return;
+                    window.open(tool.source_url, "_blank", "noopener,noreferrer");
+                  }}
+                >
+                  <ExternalLink className="mr-1 h-3.5 w-3.5" />
+                  Open
+                </Button>
+              }
+            >
+              <code className="block break-all text-xs text-muted-foreground">
+                {tool?.source_path ? `${tool.source_path}:${tool.source_line || 1}` : "Not available"}
+              </code>
+            </PanelCard>
+            <PanelCard title="Capabilities">
+              <div className="flex flex-wrap gap-1.5">
+                <Badge variant="outline">Type: {tool?.type || "unknown"}</Badge>
+                <Badge variant={tool?.requires_init ? "secondary" : "outline"}>
+                  {tool?.requires_init ? "Init required" : "No init required"}
+                </Badge>
+                <Badge variant={tool?.requires_confirmation ? "secondary" : "outline"}>
+                  {tool?.requires_confirmation ? "Requires confirmation" : "No confirmation"}
+                </Badge>
+                {tool?.requires_confirmation ? (
+                  <Badge variant={tool.stop_on_first_confirmable_tool_call ? "secondary" : "outline"}>
+                    {tool.stop_on_first_confirmable_tool_call ? "Stop on first confirmable call" : "Continue after confirm"}
+                  </Badge>
+                ) : null}
+                {(tool?.required ?? []).length > 0 ? (
+                  <Badge variant="outline">Required: {(tool?.required ?? []).join(", ")}</Badge>
+                ) : (
+                  <Badge variant="outline">No required params</Badge>
+                )}
+              </div>
+            </PanelCard>
           </div>
 
-          <PanelCard
-            title="Source location"
-            action={
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!tool?.source_url}
-                onClick={() => {
-                  if (!tool?.source_url) return;
-                  window.open(tool.source_url, "_blank", "noopener,noreferrer");
-                }}
-              >
-                <ExternalLink className="mr-1 h-3.5 w-3.5" />
-                Open source
-              </Button>
-            }
-          >
-            <code className="block break-all text-xs text-muted-foreground">
-              {tool?.source_path ? `${tool.source_path}:${tool.source_line || 1}` : "Not available"}
-            </code>
-          </PanelCard>
+          {hasInitValue ? (
+            <PanelCard
+              title="Configured init values in this chat"
+              hint={initKey ? `tool_init.${initKey} (secret values are redacted)` : "tool_init (secret values are redacted)"}
+              action={<CopyButton value={JSON.stringify(maskSensitiveConfig(initValue), null, 2)} label="Copy init" />}
+            >
+              <ChatJsonTree value={initValue} className="max-h-72" />
+            </PanelCard>
+          ) : null}
 
-          <PanelCard
-            title="Model API payload"
-            hint="The exact tool object included in the `tools` array for chat completions."
-            action={
-              <Button size="sm" variant="outline" onClick={() => setShowModelPayload((prev) => !prev)}>
-                {showModelPayload ? "Hide payload" : "View payload"}
-              </Button>
-            }
-          >
-            {showModelPayload ? (
-              payload ? (
-                <div className="space-y-2">
-                  <CodeBlock className="max-h-80" value={JSON.stringify(payload, null, 2)} />
+          <div className={cn("grid gap-3", tool?.requires_init ? "lg:grid-cols-2" : "")}>
+            <SchemaBlock title="Input parameters (call schema)" schema={tool?.call_schema} />
+            {tool?.requires_init ? (
+              <SchemaBlock title="Init parameters (init schema)" schema={tool?.init_schema} />
+            ) : null}
+          </div>
+
+          <details className="rounded-xl border border-border/70 bg-card/90 p-3">
+            <summary className="cursor-pointer select-none text-sm font-semibold">
+              Model API payload
+              <span className="ml-2 text-xs font-normal text-muted-foreground">
+                exact tool object sent in the model tools array
+              </span>
+            </summary>
+            <div className="mt-2 space-y-2">
+              {payload ? (
+                <>
+                  <ChatJsonTree value={payload} className="max-h-96" defaultMasked={false} />
                   <CopyButton value={JSON.stringify(payload, null, 2)} label="Copy payload" />
-                </div>
+                </>
               ) : (
                 <Text type={TextTypes.Body7} color="muted">
                   No catalog entry, so the payload cannot be reconstructed.
                 </Text>
-              )
-            ) : (
-              <Text type={TextTypes.Body7} color="muted">
-                Hidden by default to keep the details compact.
-              </Text>
-            )}
-          </PanelCard>
+              )}
+            </div>
+          </details>
 
           {tool?.requires_confirmation && tool?.confirmation_block_message ? (
             <PanelCard
@@ -410,16 +499,9 @@ export function ToolDetailsDialog({
               <CodeBlock className="max-h-48" value={tool.confirmation_block_message} />
             </PanelCard>
           ) : null}
-
-          <div className={cn("grid gap-3", tool?.requires_init ? "md:grid-cols-2" : "")}>
-            <SchemaBlock title="Input parameters (call schema)" schema={tool?.call_schema} />
-            {tool?.requires_init ? (
-              <SchemaBlock title="Init parameters (init schema)" schema={tool?.init_schema} />
-            ) : null}
-          </div>
         </div>
 
-        <div className="sticky bottom-0 -mx-4 -mb-4 mt-2 flex justify-end gap-2 border-t border-border/70 bg-background/95 px-4 py-3 backdrop-blur">
+        <div className="flex shrink-0 justify-end gap-2 border-t border-border/70 pt-3">
           <Button size="sm" onClick={() => onOpenChange(false)}>
             <X className="mr-1 h-3.5 w-3.5" />
             Close
@@ -430,24 +512,34 @@ export function ToolDetailsDialog({
   );
 }
 
-function ToolBadges({ tool }: { tool: ChatToolRow }) {
+function ToolBadges({ tool, hasInit = false }: { tool: ChatToolRow; hasInit?: boolean }) {
   return (
     <>
       <Badge variant="outline">{tool.type || "tool"}</Badge>
       {tool.requires_init ? <Badge variant="secondary">Init</Badge> : null}
+      {hasInit ? <Badge variant="secondary">Init values</Badge> : null}
       {tool.requires_confirmation ? <Badge variant="secondary">Confirm</Badge> : null}
     </>
   );
 }
 
-export type ToolFlagFilter = "" | "init" | "confirm" | "no_init";
+export type ToolFlagFilter = "" | "init" | "init_values" | "confirm" | "no_init";
 
 const TOOL_FLAG_FILTERS: ReadonlyArray<{ value: ToolFlagFilter; label: string }> = [
   { value: "", label: "All" },
+  { value: "init_values", label: "Has init values" },
   { value: "init", label: "Needs init" },
   { value: "confirm", label: "Needs confirm" },
   { value: "no_init", label: "No init" },
 ];
+
+function hasNonEmptyInitValue(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (typeof value === "string") return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "object") return Object.keys(value as Record<string, unknown>).length > 0;
+  return true;
+}
 
 const TOOL_VIEW_GRID_CLASSES: Record<ToolViewMode, string> = {
   list: "flex flex-col gap-1.5",
@@ -463,10 +555,12 @@ function ToolCard({
   tool,
   onOpen,
   density = "card",
+  hasInit = false,
 }: {
   tool: ChatToolRow;
   onOpen: () => void;
   density?: "row" | "card";
+  hasInit?: boolean;
 }) {
   const description = tool.description || "No description available.";
   return (
@@ -493,7 +587,7 @@ function ToolCard({
         {description}
       </span>
       <span className="mt-1 flex flex-wrap gap-1">
-        <ToolBadges tool={tool} />
+        <ToolBadges tool={tool} hasInit={hasInit} />
       </span>
     </button>
   );
@@ -638,6 +732,36 @@ function ToolsToolbar({
 function ToolsTab({ chat, isSharedView }: { chat: any; isSharedView: boolean }) {
   const config = chat?.config ?? {};
   const configuredTools: string[] = Array.isArray(config?.tools) ? config.tools : [];
+  const toolInit: Record<string, unknown> =
+    config?.tool_init && typeof config.tool_init === "object" && !Array.isArray(config.tool_init)
+      ? (config.tool_init as Record<string, unknown>)
+      : {};
+  const initEntries = useMemo(
+    () =>
+      Object.entries(toolInit).map(([key, value]) => ({
+        key,
+        normalized: normalizeToolName(key),
+        value,
+      })),
+    [toolInit],
+  );
+  const initForTool = useCallback(
+    (tool: ChatToolRow): { key?: string; value?: unknown } => {
+      const candidates = [tool.name, tool.function_name, normalizeToolName(tool.name)].filter(Boolean) as string[];
+      for (const candidate of candidates) {
+        if (Object.prototype.hasOwnProperty.call(toolInit, candidate)) {
+          return { key: candidate, value: toolInit[candidate] };
+        }
+      }
+      for (const entry of initEntries) {
+        if (candidates.includes(entry.normalized)) {
+          return { key: entry.key, value: entry.value };
+        }
+      }
+      return {};
+    },
+    [initEntries, toolInit],
+  );
   const { data, isLoading } = useSWR<ToolsResponse>("/api/v1/tools?page=1&page_size=400", fetcher);
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
@@ -645,6 +769,7 @@ function ToolsTab({ chat, isSharedView }: { chat: any; isSharedView: boolean }) 
   const [viewMode, setViewMode] = useState<ToolViewMode>("list");
   const [scope, setScope] = useState<ToolScope>(configuredTools.length > 0 ? "chat" : "all");
   const [detailTool, setDetailTool] = useState<ChatToolRow | null>(null);
+  const [detailInit, setDetailInit] = useState<{ key?: string; value?: unknown }>({});
 
   const toolsBySlug = useMemo(() => {
     // The chat config stores tool slugs that may be namespaced (eg
@@ -684,6 +809,7 @@ function ToolsTab({ chat, isSharedView }: { chat: any; isSharedView: boolean }) 
     return rows.filter((tool) => {
       if (typeFilter && (tool.type || "tool") !== typeFilter) return false;
       if (flagFilter === "init" && !tool.requires_init) return false;
+      if (flagFilter === "init_values" && !hasNonEmptyInitValue(initForTool(tool).value)) return false;
       if (flagFilter === "confirm" && !tool.requires_confirmation) return false;
       if (flagFilter === "no_init" && tool.requires_init) return false;
       if (!needle) return true;
@@ -691,7 +817,7 @@ function ToolsTab({ chat, isSharedView }: { chat: any; isSharedView: boolean }) 
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(needle));
     });
-  }, [flagFilter, query, rows, typeFilter]);
+  }, [flagFilter, initForTool, query, rows, typeFilter]);
 
   const hasActiveFilters = Boolean(query.trim() || typeFilter || flagFilter);
   const resetFilters = () => {
@@ -736,22 +862,34 @@ function ToolsTab({ chat, isSharedView }: { chat: any; isSharedView: boolean }) 
         </Text>
       ) : (
         <div className={TOOL_VIEW_GRID_CLASSES[viewMode]}>
-          {filtered.map((tool) => (
-            <ToolCard
-              key={tool.name}
-              tool={tool}
-              density={viewMode === "grid" ? "card" : "row"}
-              onOpen={() => setDetailTool(tool)}
-            />
-          ))}
+          {filtered.map((tool) => {
+            const configuredInit = initForTool(tool);
+            return (
+              <ToolCard
+                key={tool.name}
+                tool={tool}
+                density={viewMode === "grid" ? "card" : "row"}
+                hasInit={hasNonEmptyInitValue(configuredInit.value)}
+                onOpen={() => {
+                  setDetailTool(tool);
+                  setDetailInit(configuredInit);
+                }}
+              />
+            );
+          })}
         </div>
       )}
 
       <ToolDetailsDialog
         tool={detailTool}
         open={Boolean(detailTool)}
+        initValue={detailInit.value}
+        initKey={detailInit.key}
         onOpenChange={(open) => {
-          if (!open) setDetailTool(null);
+          if (!open) {
+            setDetailTool(null);
+            setDetailInit({});
+          }
         }}
       />
     </div>
@@ -760,9 +898,10 @@ function ToolsTab({ chat, isSharedView }: { chat: any; isSharedView: boolean }) 
 
 function InitTab({ chat, isSharedView }: { chat: any; isSharedView: boolean }) {
   const toolInit = chat?.config?.tool_init;
-  const pretty = JSON.stringify(toolInit ?? {}, null, 2);
+  const maskedToolInit = useMemo(() => maskSensitiveConfig(toolInit ?? {}), [toolInit]);
+  const pretty = JSON.stringify(maskedToolInit, null, 2);
   const entries = useMemo(() => {
-    if (!toolInit || typeof toolInit !== "object") return [] as Array<[string, unknown]>;
+    if (!toolInit || typeof toolInit !== "object" || Array.isArray(toolInit)) return [] as Array<[string, unknown]>;
     return Object.entries(toolInit) as Array<[string, unknown]>;
   }, [toolInit]);
   const hasInit = entries.length > 0;
@@ -779,16 +918,16 @@ function InitTab({ chat, isSharedView }: { chat: any; isSharedView: boolean }) {
     <div className="space-y-3">
       <PanelCard
         title="Tool init"
-        hint="The `tool_init` object this chat passes to integrations when tools require init."
+        hint="The `tool_init` object this chat passes to integrations when tools require init. Secret values are redacted."
         action={hasInit ? <CopyButton value={pretty} label="Copy JSON" /> : undefined}
       >
         <Text type={TextTypes.Body7} color="muted" className="mb-2 block">
           {hasInit
-            ? `${entries.length} tool(s) carry init data. Init values are passed to the integration on every tool call.`
+            ? `${entries.length} tool(s) carry init data. Collapsible nodes below show the nested payload; secret values stay redacted.`
             : "This chat runs without per-tool init data."}
         </Text>
         {hasInit ? (
-          <CodeBlock className="max-h-64" value={pretty} />
+          <ChatJsonTree value={toolInit} className="max-h-80" />
         ) : (
           <Text type={TextTypes.Body7} color="muted">
             No tool init configured for this chat.
@@ -797,14 +936,20 @@ function InitTab({ chat, isSharedView }: { chat: any; isSharedView: boolean }) {
       </PanelCard>
 
       {hasInit ? (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           {entries.map(([name, value]) => (
-            <PanelCard key={name} title={normalizeToolName(name)}>
-              <code className="block break-all text-[11px] text-muted-foreground">{name}</code>
-              <CodeBlock
-                className="mt-2 max-h-40"
-                value={typeof value === "object" ? JSON.stringify(value, null, 2) : String(value)}
-              />
+            <PanelCard
+              key={name}
+              title={normalizeToolName(name)}
+              hint={name}
+              action={
+                <CopyButton
+                  value={JSON.stringify(maskSensitiveConfig(value), null, 2)}
+                  label="Copy"
+                />
+              }
+            >
+              <ChatJsonTree value={value} className="max-h-56" />
             </PanelCard>
           ))}
         </div>
@@ -945,6 +1090,8 @@ const TODO_STATUS_LABELS: Record<ChatTodoItem["status"], string> = {
 export function TodosTab({ status }: { status?: unknown }) {
   const todos = chatTodoItems((status as { todos?: unknown } | undefined)?.todos);
   const done = todos.filter((todo) => todo.status === "completed").length;
+  const inProgress = todos.filter((todo) => todo.status === "in_progress").length;
+  const percent = todos.length > 0 ? Math.round((done / todos.length) * 100) : 0;
 
   return (
     <div className="space-y-3" data-testid="chat-details-todos">
@@ -955,7 +1102,23 @@ export function TodosTab({ status }: { status?: unknown }) {
             ? `${done}/${todos.length} completed · maintained by the agent for this run`
             : "Maintained by the agent for this run"
         }
+        action={
+          todos.length > 0 ? (
+            <div className="flex items-center gap-1.5">
+              {inProgress > 0 ? <Badge variant="secondary">{inProgress} in progress</Badge> : null}
+              <Badge variant="outline">{percent}%</Badge>
+            </div>
+          ) : undefined
+        }
       >
+        {todos.length > 0 ? (
+          <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-emerald-500/70 transition-[width]"
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+        ) : null}
         {todos.length === 0 ? (
           <Text type={TextTypes.Body7} color="muted">
             This interaction has no todo list yet. The agent fills it in as it

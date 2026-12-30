@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+
+	"backend/toolinitsecret"
 )
 
 type SharedChatPublishResponse struct {
@@ -304,6 +306,12 @@ func (h *ChatsHandler) GetSharedInteraction(w http.ResponseWriter, r *http.Reque
 			if value, exists := configMap[key]; exists {
 				interactionDetails[key] = value
 			}
+		}
+		if value, exists := interactionDetails["tool_init"]; exists {
+			interactionDetails["tool_init"] = toolinitsecret.RedactValue(value)
+		}
+		if configMap, ok := config.(map[string]interface{}); ok {
+			config = toolinitsecret.RedactConfig(configMap)
 		}
 	}
 
