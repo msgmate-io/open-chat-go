@@ -154,7 +154,7 @@ jobs:
         if: inputs.dry_run == false
         run: |
           set -euo pipefail
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u "${{ github.actor }}" --password-stdin
+          echo "${{ secrets.BOT_TOKEN || github.token }}" | DOCKER_USERNAME="${{ github.actor }}" bash "${GITHUB_WORKSPACE}/development/scripts/docker-login.sh"
 
       - name: Set up Docker Buildx
         if: inputs.dry_run == false
