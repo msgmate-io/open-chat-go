@@ -196,7 +196,9 @@ func mergeRuntimeConfigIntoProfileModels(defaultSharedConfig []byte, models []Bo
 			models[i].Configuration.OpencodeProject = project
 		}
 		if len(runtimeProfile.ToolInit) > 0 {
-			models[i].Configuration.ToolInit = toolinitsecret.RedactConfig(runtimeProfile.ToolInit)
+			if redacted, ok := toolinitsecret.RedactValue(runtimeProfile.ToolInit).(map[string]interface{}); ok {
+				models[i].Configuration.ToolInit = redacted
+			}
 		}
 	}
 }

@@ -69,13 +69,42 @@ func RedactValue(value interface{}) interface{} {
 	}
 }
 
-// RedactConfig redacts a decoded shared-config object, returning a new map.
+// RedactConfig returns a copy of a decoded shared-config object with the
+// secrets inside its `tool_init` subtree masked. Other config subtrees (for
+// example the synced `mcp_tools` snapshot, which carries the in-process bearer
+// credential the runtime needs) are deliberately left untouched so the API
+// response remains usable as the runtime's own chat-config source.
 func RedactConfig(config map[string]interface{}) map[string]interface{} {
 	if config == nil {
 		return nil
 	}
-	redacted, _ := RedactValue(config).(map[string]interface{})
-	return redacted
+	out := make(map[string]interface{}, len(config))
+	for key, value := range config {
+		if key == "tool_init" {
+			out[key] = RedactValue(value)
+			continue
+		}
+		out[key] = value
+	}
+	return out
+}
+
+// PreserveSharedConfig carries stored tool_init secrets forward when an update
+// sends back the redacted placeholder inside the shared config's `tool_init`
+// subtree.
+func PreserveSharedConfig(incoming, existing map[string]interface{}) map[string]interface{} {
+	if incoming == nil {
+		return nil
+	}
+	out := make(map[string]interface{}, len(incoming))
+	for key, value := range incoming {
+		if key == "tool_init" && existing != nil {
+			out[key] = PreserveRedactedValues(value, existing[key])
+			continue
+		}
+		out[key] = value
+	}
+	return out
 }
 
 // PreserveRedactedValues carries an existing secret forward when an update

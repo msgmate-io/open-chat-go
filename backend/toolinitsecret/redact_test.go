@@ -43,6 +43,28 @@ func TestRedactConfigMasksSecretsAndPreservesShape(t *testing.T) {
 	}
 }
 
+func TestRedactConfigLeavesNonToolInitSubtreesIntact(t *testing.T) {
+	config := map[string]interface{}{
+		"mcp_tools": map[string]interface{}{
+			"mcp:open-chat:search": map[string]interface{}{
+				"auth_data": map[string]interface{}{"bearer_token": "runtime-secret"},
+			},
+		},
+		"tool_init": map[string]interface{}{
+			"git_auth_status": map[string]interface{}{"token": "tool-secret"},
+		},
+	}
+	out := RedactConfig(config)
+	auth := out["mcp_tools"].(map[string]interface{})["mcp:open-chat:search"].(map[string]interface{})["auth_data"].(map[string]interface{})
+	if auth["bearer_token"] != "runtime-secret" {
+		t.Fatalf("mcp_tools bearer_token must stay intact for the runtime, got %v", auth["bearer_token"])
+	}
+	init := out["tool_init"].(map[string]interface{})["git_auth_status"].(map[string]interface{})
+	if init["token"] != RedactedPlaceholder {
+		t.Fatalf("tool_init token = %v, want placeholder", init["token"])
+	}
+}
+
 func TestPreserveRedactedValues(t *testing.T) {
 	incoming := map[string]interface{}{
 		"tool_init": map[string]interface{}{

@@ -88,9 +88,7 @@ func convertChatToListedChat(user *database.User, chat database.Chat) ListedChat
 		if err := json.Unmarshal(chat.SharedConfig.ConfigData, &config); err != nil {
 			logging.Errorf("Error unmarshaling config data: %v", err)
 		} else if configMap, ok := config.(map[string]interface{}); ok {
-			if redacted, ok := toolinitsecret.RedactValue(configMap).(map[string]interface{}); ok {
-				config = redacted
-			}
+			config = toolinitsecret.RedactConfig(configMap)
 		}
 	}
 

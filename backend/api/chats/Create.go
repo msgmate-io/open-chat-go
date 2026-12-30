@@ -264,9 +264,7 @@ func resolveSharedConfigForChat(DB *gorm.DB, botUser database.User, requestShare
 		// The API redacts secret tool_init values before the UI sees them; if a
 		// client sends the redacted placeholder back untouched, keep the stored
 		// secret from the bot runtime config instead of overwriting it.
-		if preserved, ok := toolinitsecret.PreserveRedactedValues(merged, runtimeConfig).(map[string]interface{}); ok {
-			merged = preserved
-		}
+		merged = toolinitsecret.PreserveSharedConfig(merged, runtimeConfig)
 		resolved = applyModelConfigBindingForUser(DB, runtime.OwnerUserId, merged)
 	}
 	withDefaults := applySharedConfigDefaults(resolved)

@@ -1410,10 +1410,10 @@ func (h *BotsHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.DefaultSharedConfig != nil {
-		req.DefaultSharedConfig, _ = toolinitsecret.PreserveRedactedValues(
+		req.DefaultSharedConfig = toolinitsecret.PreserveSharedConfig(
 			req.DefaultSharedConfig,
 			decodeSharedConfig(runtime.DefaultSharedConfig),
-		).(map[string]interface{})
+		)
 		defaultsAppliedConfig, defaultsErr := applyIntegrationDefaultsForUser(DB, actingUser, req.DefaultSharedConfig)
 		if defaultsErr != nil {
 			writeBotAPIError(w, http.StatusInternalServerError, "failed_to_apply_shared_config_defaults", "Failed to apply integration shared config defaults")
@@ -1531,7 +1531,7 @@ func (h *BotsHandler) SaveConfig(w http.ResponseWriter, r *http.Request) {
 		writeBotAPIError(w, http.StatusBadRequest, "invalid_json", "Invalid JSON")
 		return
 	}
-	config, _ = toolinitsecret.PreserveRedactedValues(config, decodeSharedConfig(runtime.DefaultSharedConfig)).(map[string]interface{})
+	config = toolinitsecret.PreserveSharedConfig(config, decodeSharedConfig(runtime.DefaultSharedConfig))
 	defaultsAppliedConfig, defaultsErr := applyIntegrationDefaultsForUser(DB, actingUser, config)
 	if defaultsErr != nil {
 		writeBotAPIError(w, http.StatusInternalServerError, "failed_to_apply_shared_config_defaults", "Failed to apply integration shared config defaults")
