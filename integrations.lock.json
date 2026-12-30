@@ -4,7 +4,7 @@
     "community_coder": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-community-coder-integration",
       "ref": "main",
-      "commit": "d1ac18b68830182b559ee1826a60f47eda517355",
+      "commit": "f04ea2518c3dd92223d177ae55d80ae07e6046b4",
       "source": "git"
     },
     "community_sandboxes": {
@@ -28,7 +28,7 @@
     "docs": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-docs-integration",
       "ref": "main",
-      "commit": "68498506b345b482b2e856ae8871a32c4fde6906",
+      "commit": "adeb6166f673bb64cf17c7edada3b55a876da6ad",
       "source": "git"
     },
     "go_client": {
