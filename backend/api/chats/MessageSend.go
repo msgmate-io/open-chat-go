@@ -16,6 +16,8 @@ import (
 	"gorm.io/gorm"
 
 	"backend/logging"
+
+	"backend/toolinitsecret"
 )
 
 // TODO: allow different message types
@@ -548,6 +550,14 @@ func applyMessageToolInitUpdate(DB *gorm.DB, chat *database.Chat, update map[str
 		if !ok {
 			return nil, fmt.Errorf("tool_init[%q] must be an object", key)
 		}
+		if existing, exists := effective[key]; exists {
+			if preserved, ok := toolinitsecret.PreserveRedactedValues(payload, existing).(map[string]interface{}); ok {
+				payload = preserved
+			}
+			// Also keep the caller's update map in sync so the persisted
+			// tool_init_data row does not receive the redacted placeholder.
+			update[key] = payload
+		}
 		effective[key] = payload
 	}
 
@@ -631,16 +641,7 @@ func validateToolInitUpdateAgainstConfiguredTools(chat *database.Chat, update ma
 }
 
 func redactToolInitPayload(value interface{}) interface{} {
-	switch typed := value.(type) {
-	case map[string]interface{}:
-		redacted := map[string]interface{}{}
-		for key, nested := range typed {
-			redacted[key] = redactToolInitPayload(nested)
-		}
-		return redacted
-	default:
-		return nil
-	}
+	return toolinitsecret.RedactValue(value)
 }
 
 func (h *ChatsHandler) SignalSendMessage(w http.ResponseWriter, r *http.Request) {

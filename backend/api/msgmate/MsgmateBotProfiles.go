@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+
+	"backend/toolinitsecret"
 )
 
 // BotProfileConfig represents the configuration for a bot model
@@ -194,7 +196,9 @@ func mergeRuntimeConfigIntoProfileModels(defaultSharedConfig []byte, models []Bo
 			models[i].Configuration.OpencodeProject = project
 		}
 		if len(runtimeProfile.ToolInit) > 0 {
-			models[i].Configuration.ToolInit = deepCopyJSONMap(runtimeProfile.ToolInit)
+			if redacted, ok := toolinitsecret.RedactValue(runtimeProfile.ToolInit).(map[string]interface{}); ok {
+				models[i].Configuration.ToolInit = redacted
+			}
 		}
 	}
 }

@@ -148,6 +148,13 @@ type AgentInteractionView struct {
 	AutoContinueTurns      int    `json:"auto_continue_turns,omitempty"`
 	AutoContinueMax        int    `json:"auto_continue_max,omitempty"`
 	AutoContinueStopReason string `json:"auto_continue_stop_reason,omitempty"`
+	// Structured task lifecycle outcome from the latest agent reply's metadata.
+	// These are set by the private coder's all_tasks_completed / needs_human
+	// tools, letting code_factory classify an interaction without parsing text.
+	TaskCompleted         bool   `json:"task_completed,omitempty"`
+	TaskBlocked           bool   `json:"task_blocked,omitempty"`
+	TaskNeedsHuman        bool   `json:"task_needs_human,omitempty"`
+	TaskCompletionSummary string `json:"task_completion_summary,omitempty"`
 	// Autonomous / AutonomousSource report the resolved no-confirm policy
 	// (ci#506): whether the interaction runs without parking on a per-action
 	// confirmation, and which config key decided it (`coder_interaction`,
@@ -794,6 +801,7 @@ func agentInteractionViewWithStatus(DB *gorm.DB, actingUser *database.User, chat
 		view.Bot = userDisplayName(*bot)
 		view.BotUUID = bot.UUID
 		view.LastAgentText = latestAgentText(DB, chat.ID, bot.ID)
+		view.TaskCompleted, view.TaskBlocked, view.TaskNeedsHuman, view.TaskCompletionSummary = latestAgentTaskOutcome(DB, chat.ID, bot.ID)
 	}
 	if chat.LatestMessage != nil {
 		t := chat.LatestMessage.CreatedAt
@@ -848,6 +856,27 @@ func latestAgentText(DB *gorm.DB, chatID, botUserID uint) string {
 		text = text[:agentTranscriptSnippetLimit] + "…"
 	}
 	return text
+}
+
+// latestAgentTaskOutcome reads the structured lifecycle flags from the most
+// recent agent reply metadata.
+func latestAgentTaskOutcome(DB *gorm.DB, chatID, botUserID uint) (completed, blocked, needsHuman bool, summary string) {
+	var message database.Message
+	err := DB.Select("meta_data").
+		Where("chat_id = ? AND sender_id = ? AND (data_type = ? OR data_type = ?)", chatID, botUserID, "text", "").
+		Order("created_at desc").First(&message).Error
+	if err != nil || len(message.MetaData) == 0 {
+		return false, false, false, ""
+	}
+	meta := map[string]interface{}{}
+	if json.Unmarshal(message.MetaData, &meta) != nil {
+		return false, false, false, ""
+	}
+	completed, _ = meta["task_completed"].(bool)
+	blocked, _ = meta["task_blocked"].(bool)
+	needsHuman, _ = meta["task_needs_human"].(bool)
+	summary, _ = meta["task_completion_summary"].(string)
+	return completed, blocked, needsHuman, strings.TrimSpace(summary)
 }
 
 // recentInteractionMessages returns the most recent messages of an interaction

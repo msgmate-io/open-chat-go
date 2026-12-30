@@ -28,7 +28,7 @@
     "docs": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-docs-integration",
       "ref": "main",
-      "commit": "adeb6166f673bb64cf17c7edada3b55a876da6ad",
+      "commit": "e538ece88c5e450f4261f552c56638ecb6fb0c64",
       "source": "git"
     },
     "go_client": {

@@ -278,14 +278,12 @@ const completionMarkerConfigKey = "completion_marker"
 const humanMarkerConfigKey = "human_marker"
 
 // defaultAutoContinuePrompt renders the continuation instruction, naming the
-// sentinels the agent must emit to end the loop.
-func defaultAutoContinuePrompt(config AutoContinueConfig) string {
-	return fmt.Sprintf(
-		"Continue with the task now: pick up exactly where you left off and make concrete progress this turn; do not ask whether to continue. "+
-			"When the WHOLE task is complete and verified, end your reply with the line %s. "+
-			"If and only if you are blocked on a decision only a human can make, end with the line %s and state exactly what you need.",
-		config.CompletionMarker, config.HumanMarker,
-	)
+// lifecycle tools the agent calls to end the loop.
+func defaultAutoContinuePrompt(_ AutoContinueConfig) string {
+	return "Continue with the task now: pick up exactly where you left off and make concrete progress this turn; do not ask whether to continue. " +
+		"When the WHOLE task is complete and verified, call the all_tasks_completed tool once with a concise summary. " +
+		"If and only if you are blocked on a decision only a human can make, call the needs_human tool once with the exact blocker and what you need. " +
+		"Do not write sentinel marker text."
 }
 
 // defaultAutoContinueIncompletePrompt renders the instruction used when a turn
@@ -294,14 +292,12 @@ func defaultAutoContinuePrompt(config AutoContinueConfig) string {
 // names the failure explicitly so the agent commits its work and reports,
 // instead of silently appearing to have finished.
 func defaultAutoContinueIncompletePrompt(config AutoContinueConfig) string {
-	return fmt.Sprintf(
-		"Your previous turn ended before you finished: it stopped without a final summary, so the work was not yet reported. "+
-			"Finish it now — make sure any completed work is committed and pushed (and, if the task calls for it, that a draft pull request is open), then reply with a short summary of what you changed and what is still pending. "+
-			"If the turn ended because tool calls kept failing, do not retry the same failing call: name the blocker in that summary — which call failed, how it failed, and whether it looks like an infrastructure/transient outage rather than a wrong argument — and say what you need to get past it. "+
-			"Do not restart the task. When the WHOLE task is complete and verified, end your reply with the line %s. "+
-			"If and only if you are blocked on a decision only a human can make, end with the line %s and state exactly what you need.",
-		config.CompletionMarker, config.HumanMarker,
-	)
+	_ = config
+	return "Your previous turn ended before you finished: it stopped without a final summary, so the work was not yet reported. " +
+		"Finish it now — make sure any completed work is committed and pushed (and, if the task calls for it, that a draft pull request is open), then reply with a short summary of what you changed and what is still pending. " +
+		"If the turn ended because tool calls kept failing, do not retry the same failing call: name the blocker in that summary — which call failed, how it failed, and whether it looks like an infrastructure/transient outage rather than a wrong argument — and say what you need to get past it. " +
+		"Do not restart the task. When the WHOLE task is complete and verified, call the all_tasks_completed tool once with a concise summary. " +
+		"If and only if you are blocked on a decision only a human can make, call the needs_human tool once with the exact blocker and what you need. Do not write sentinel marker text."
 }
 
 // IsStopMarker reports whether an agent reply declares the loop done, either
@@ -594,6 +590,12 @@ func autoContinueStopSignal(config AutoContinueConfig, message database.Message,
 		return reason, true
 	}
 	if meta != nil {
+		if needsHuman, _ := meta["task_needs_human"].(bool); needsHuman {
+			return "needs_human", true
+		}
+		if blocked, _ := meta["task_blocked"].(bool); blocked {
+			return "needs_human", true
+		}
 		if completed, _ := meta[autoContinueTaskCompletedKey].(bool); completed {
 			return "completed", true
 		}

@@ -32,12 +32,40 @@ func TestCollectTaskCompletionIgnoresFailedCalls(t *testing.T) {
 	}
 }
 
-func TestAllTasksCompletedToolIsRegistered(t *testing.T) {
-	tool, found := NewToolByName("all_tasks_completed")
-	if !found {
-		t.Fatal("expected all_tasks_completed to be registered")
+func TestCollectHumanRequestReadsTheSuccessfulCall(t *testing.T) {
+	calls := []interface{}{
+		map[string]interface{}{
+			"name":      "needs_human",
+			"status":    ToolCallStatusSucceeded,
+			"arguments": `{"summary":"Need a decision","details":"Choose option A or B"}`,
+		},
 	}
-	if tool.GetToolName() != "all_tasks_completed" {
-		t.Fatalf("unexpected tool %q", tool.GetToolName())
+	requested, summary := collectHumanRequest(calls)
+	if !requested {
+		t.Fatal("expected needs_human call to be detected")
+	}
+	if summary != "Need a decision\nChoose option A or B" {
+		t.Fatalf("unexpected human summary %q", summary)
+	}
+}
+
+func TestCollectHumanRequestIgnoresFailedCalls(t *testing.T) {
+	calls := []interface{}{
+		map[string]interface{}{
+			"name":      "needs_human",
+			"status":    ToolCallStatusFailed,
+			"arguments": `{"summary":"should not stop"}`,
+		},
+	}
+	if requested, _ := collectHumanRequest(calls); requested {
+		t.Fatal("a failed needs_human call must not stop the turn")
+	}
+}
+
+func TestCoreDoesNotRegisterTaskLifecycleTools(t *testing.T) {
+	for _, name := range []string{"all_tasks_completed", "needs_human"} {
+		if tool, found := NewToolByName(name); found && tool != nil {
+			t.Fatalf("%s must be registered only by the private coder integration", name)
+		}
 	}
 }
