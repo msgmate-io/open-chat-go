@@ -763,6 +763,11 @@ func streamChatCompletion(
 		// emptyFinalNudgeStreakLimit times in a row, because a model that
 		// keeps ending empty must be reported instead of nudged forever.
 		emptyFinal := &emptyFinalGuard{streak: meta.EmptyFinalStreak}
+
+		// ci#1949: per-turn loop/budget steering: a nudge before the tool-call
+		// cap and one final summary round at the cap. Configured from the
+		// environment; see loop_steering.go.
+		loopSteer := LoopSteeringFromEnv()
 		nudgeEmptyFinal := func() bool {
 			if !emptyFinal.nudge() {
 				return false
@@ -816,6 +821,20 @@ func streamChatCompletion(
 				errChan <- ctxErr
 				return
 			}
+			// ci#1949: loop/budget steering (see loop_steering.go). Close to the
+			// cap the agent is nudged to stop calling tools and write its summary
+			// while it still has budget, instead of discovering the wall at
+			// maxTotal/maxTotal.
+			if loopSteer.Check(totalToolCalls, toolCallMaxTotal) == LoopSteerNudge {
+				if loopSteer.ApplyNudge(&currentMessages) {
+					logging.Debugf(
+						"Loop steering: turn at %d/%d tool call(s); asked the agent to wrap up (nudge %d)",
+						totalToolCalls, toolCallMaxTotal, loopSteer.Nudges(),
+					)
+				}
+			}
+			// The cap stays a hard stop: the budget is never exceeded and the
+			// terminal text is resolved to a non-empty summary (ci#709).
 			if totalToolCalls >= toolCallMaxTotal {
 				recordOutcome(TurnEndedToolCallCap)
 				errChan <- newToolCallCapError(toolCallCapErrorKindTotal, toolCallMaxTotal, totalToolCalls, failedToolCalls)
