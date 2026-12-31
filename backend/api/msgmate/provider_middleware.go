@@ -133,16 +133,45 @@ func reportProviderRequestResult(ctx *ProviderRequestContext, attempt int, statu
 	if !ctx.TrackUsage {
 		return
 	}
+	dispatchProviderRequestRecord(&ProviderRequestRecord{
+		ProviderRequestContext: *ctx,
+		Attempt:                attempt,
+		StatusCode:             statusCode,
+		Err:                    requestErr,
+		Duration:               duration,
+		Usage:                  usage,
+		Response:               response,
+	})
+}
+
+// RecordProviderRequest hands a completed provider request record to every
+// registered middleware, exactly like the core streaming pipeline does. It is
+// the entry point for code outside this package that performs its own provider
+// HTTP requests (the private msgmate coder integration's direct
+// /chat/completions calls, ci#1941) and still wants those attempts to appear in
+// the admin LLM request log. Unlike the internal dispatch it does not gate on
+// TrackUsage: the caller decides whether the request is loggable. It is
+// nil-safe and never panics.
+func RecordProviderRequest(record *ProviderRequestRecord) {
+	if record == nil {
+		return
+	}
+	dispatchProviderRequestRecord(record)
+}
+
+// dispatchProviderRequestRecord invokes all registered middlewares in the
+// OnResponse phase with the given record. A nil record or a nil middleware is
+// skipped so a partially registered integration can never break a provider
+// request.
+func dispatchProviderRequestRecord(record *ProviderRequestRecord) {
+	if record == nil {
+		return
+	}
 	for _, middleware := range providerRequestMiddlewares() {
-		middleware.OnResponse(&ProviderRequestRecord{
-			ProviderRequestContext: *ctx,
-			Attempt:                attempt,
-			StatusCode:             statusCode,
-			Err:                    requestErr,
-			Duration:               duration,
-			Usage:                  usage,
-			Response:               response,
-		})
+		if middleware == nil {
+			continue
+		}
+		middleware.OnResponse(record)
 	}
 }
 

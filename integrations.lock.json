@@ -22,7 +22,7 @@
     "cross_context": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-cross-context-integration",
       "ref": "main",
-      "commit": "8b98f4297a2f4b4036754f376d998cfc371cc14c",
+      "commit": "7982faa201a31e6d54f1d31738f577cad150286c",
       "source": "git"
     },
     "docs": {
