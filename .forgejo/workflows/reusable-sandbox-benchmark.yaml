@@ -361,7 +361,7 @@ jobs:
         if: inputs.backend_image == ''
         run: |
           set -euo pipefail
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u "${{ github.actor }}" --password-stdin
+          echo "${{ secrets.BOT_TOKEN || github.token }}" | DOCKER_USERNAME="${{ github.actor }}" bash "${GITHUB_WORKSPACE}/development/scripts/docker-login.sh"
 
       - name: Set up Docker Buildx
         if: inputs.backend_image == ''
@@ -501,7 +501,7 @@ jobs:
         if: inputs.sandbox_image_url == ''
         run: |
           set -euo pipefail
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u "${{ github.actor }}" --password-stdin
+          echo "${{ secrets.BOT_TOKEN || github.token }}" | DOCKER_USERNAME="${{ github.actor }}" bash "${GITHUB_WORKSPACE}/development/scripts/docker-login.sh"
 
       - name: Check whether sandbox image already exists
         id: probe
@@ -716,7 +716,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u "${{ github.actor }}" --password-stdin
+          echo "${{ secrets.BOT_TOKEN || github.token }}" | DOCKER_USERNAME="${{ github.actor }}" bash "${GITHUB_WORKSPACE}/development/scripts/docker-login.sh"
 
       - name: Run sandbox test ${{ matrix.test }}
         if: steps.guard.outputs.should_run == 'true'

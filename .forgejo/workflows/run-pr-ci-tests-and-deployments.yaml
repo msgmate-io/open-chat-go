@@ -1162,7 +1162,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
+          echo "${{ secrets.BOT_TOKEN || github.token }}" | DOCKER_USERNAME=tims-ci bash "${GITHUB_WORKSPACE}/development/scripts/docker-login.sh"
 
 
       # Reuse the Go test shards' compiled-package cache as the image builder's
@@ -1362,7 +1362,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
+          echo "${{ secrets.BOT_TOKEN || github.token }}" | DOCKER_USERNAME=tims-ci bash "${GITHUB_WORKSPACE}/development/scripts/docker-login.sh"
 
 
       - name: Build and push core-only backend image
@@ -2107,7 +2107,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
+          echo "${{ secrets.BOT_TOKEN || github.token }}" | DOCKER_USERNAME=tims-ci bash "${GITHUB_WORKSPACE}/development/scripts/docker-login.sh"
 
       - name: Start backend for E2E tests
         if: steps.guard.outputs.should_run == 'true'
