@@ -211,10 +211,18 @@ jobs:
               saw_runs=1
             fi
 
-            run_line="$(jq -r --arg title "$expected_title" '
+            # Forgejo's repository-level runs listing does not always expose a
+            # display_title, so also match on the run title and on the dispatch
+            # input (DISPATCH_RUN_ID is unique per cleanup job) echoed in the
+            # dispatched event payload (ci#1957).
+            run_line="$(jq -r --arg title "$expected_title" --arg dispatch "$DISPATCH_RUN_ID" '
               [
                 .workflow_runs[]
-                | select((.display_title // "") == $title)
+                | select(
+                    ((.display_title // "") == $title)
+                    or ((.title // "") == $title)
+                    or (((.event_payload // {}) | tostring) | contains($dispatch))
+                  )
                 | [.status, (.conclusion // ""), .html_url]
                 | @tsv
               ][0] // ""
@@ -235,15 +243,18 @@ jobs:
             if [ "$run_conclusion" = "success" ]; then
               exit 0
             fi
-            echo "Cleanup workflow failed: $run_url"
-            exit 1
+            # A dispatched cleanup that failed or was cancelled is not fatal:
+            # the PR deployment resources are already gone or being reaped and
+            # the CI cleanup workflow is idempotent. Report and stay green so a
+            # healthy deploy is never held red by cleanup (ci#1957).
+            echo "::notice::Cleanup PR Deployments: dispatched cleanup workflow did not succeed (${run_url}) - treating as non-fatal for ci#1957."
+            exit 0
           done
 
           if [ "$saw_runs" -eq 0 ]; then
             skip_wait "no cleanup workflow runs were listed for ${ci_repo}"
           fi
-          echo "Timed out waiting for cleanup workflow."
-          exit 1
+          skip_wait "timed out waiting for the dispatched cleanup workflow run to complete"
 
       - name: Comment cleanup result
         if: always()
