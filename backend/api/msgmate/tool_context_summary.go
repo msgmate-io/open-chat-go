@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ci#1363 (token-efficiency umbrella ci#1357): ci#1283 moved the tool-call
@@ -22,8 +23,11 @@ import (
 //     the tool name, its target and the first result line, plus a truncation
 //     flag, so the model still knows what happened without carrying the blob;
 //   - any result (new or old) over the hard cap is elided with
-//     ToolContextTruncationMarker appended, which names the remedy: the model
-//     hydrates on demand by re-issuing the call with a narrower scope.
+//     ToolContextTruncationMarker appended. The marker never claims a remedy
+//     that does not exist: the full payload stays in the stored transcript, so
+//     the model hydrates on demand by re-issuing the call with a narrower
+//     scope, or - when the deployment provides one - by reading the file the
+//     spill hook wrote the payload to (ci#1956).
 //
 // The assistant's own `tool_calls` entries - and with them the call ids and
 // their arguments - are never rewritten, so tool-call validity (assistant call
@@ -55,8 +59,12 @@ const (
 	ToolContextNewestResultsFull = 3
 
 	// ToolContextTruncationMarker is the explicit flag appended to a result
-	// that was elided by the context cap, naming the remedy.
-	ToolContextTruncationMarker = "[truncated, call coder_read for the rest]"
+	// that was elided by the context cap. The payload is elided to fit the
+	// model context budget; the full payload stays in the stored transcript,
+	// and the remedy is to re-run the tool call with narrower arguments (a
+	// smaller limit/offset/page). It deliberately names no file-based remedy,
+	// because most tool results are not workspace files (ci#1956).
+	ToolContextTruncationMarker = "[tool result elided by the context budget]"
 
 	// ToolContextResultCapBytesEnvKey overrides ToolContextResultCapBytes.
 	ToolContextResultCapBytesEnvKey = "OCI_MSGMATE_CODER_TOOL_CONTEXT_RESULT_MAX_BYTES"
@@ -80,6 +88,12 @@ const (
 	// toolContextSummaryTargetMaxChars bounds the target excerpt.
 	toolContextSummaryTargetMaxChars = 80
 )
+
+// SpillToolResultForContext, when set by the caller that assembles the request,
+// writes an elided tool result to a location the agent can actually read (a
+// workspace-relative file) and returns that path. ok=false means nothing was
+// spilled.
+var SpillToolResultForContext func(toolName, callID, payload string) (path string, ok bool)
 
 // ToolContextLimits is the resolved context-assembly policy for tool results.
 type ToolContextLimits struct {
@@ -189,7 +203,7 @@ func compactToolResultsForContext(messages []map[string]interface{}, limits Tool
 		var replayed string
 		if hasImage {
 			if strings.HasPrefix(strings.TrimSpace(content), toolContextSummaryPrefix) {
-				replayed = capToolResultForContext(content, limits)
+				replayed = capToolResultForContextForCall(info.name, callID, content, limits)
 			} else if seen < limits.NewestFullResults {
 				// The newest inline images stay as multimodal content parts.
 				// The text byte cap is deliberately never applied to them; only
@@ -205,7 +219,7 @@ func compactToolResultsForContext(messages []map[string]interface{}, limits Tool
 					seen++
 					continue
 				}
-				replayed = capToolResultForContext(fallback, limits)
+				replayed = capToolResultForContextForCall(info.name, callID, fallback, limits)
 			} else {
 				// Older image results are replayed as a compact text summary;
 				// the base64 blob is never carried into the summary.
@@ -219,9 +233,9 @@ func compactToolResultsForContext(messages []map[string]interface{}, limits Tool
 			// Already summarised in an earlier round: keep it as a summary
 			// instead of summarising the summary, so a long transcript does not
 			// accrete one nested prefix per turn.
-			replayed = capToolResultForContext(content, limits)
+			replayed = capToolResultForContextForCall(info.name, callID, content, limits)
 		} else if seen < limits.NewestFullResults {
-			replayed = capToolResultForContext(content, limits)
+			replayed = capToolResultForContextForCall(info.name, callID, content, limits)
 		} else {
 			replayed = summarizeToolResultForContext(info.name, info.target, content, limits)
 		}
@@ -240,14 +254,24 @@ func compactToolResultsForContext(messages []map[string]interface{}, limits Tool
 }
 
 // capToolResultForContext enforces the hard per-result ceiling. A result at or
-// under the cap passes through untouched; a larger one keeps a head and a tail
-// (the tail usually carries the actionable error/summary line) around an
-// explicit truncation marker, and the whole replayed value stays within the
-// cap.
+// under the cap passes through untouched; a larger one is elided and carries an
+// explicit note that names a remedy that actually exists. A JSON payload is
+// replaced by a small but still *valid* JSON document - head/tail splicing used
+// to turn a JSON tool result into unparseable JSON (ci#1956) - while a
+// plain-text payload keeps a head and a tail (the tail usually carries the
+// actionable error/summary line) around the note. The whole replayed value
+// stays within the cap.
 //
 // Everything is measured in runes so the returned payload is always valid
 // UTF-8.
 func capToolResultForContext(result string, limits ToolContextLimits) string {
+	return capToolResultForContextForCall("", "", result, limits)
+}
+
+// capToolResultForContextForCall is capToolResultForContext with the identity of
+// the call that produced the result, so the optional spill hook can name the
+// file it wrote the payload to.
+func capToolResultForContextForCall(toolName, callID, result string, limits ToolContextLimits) string {
 	limit := limits.MaxResultBytes
 	if limit <= 0 {
 		return result
@@ -258,15 +282,17 @@ func capToolResultForContext(result string, limits ToolContextLimits) string {
 	}
 
 	total := len(runes)
+	// The note is built (and the spill hook consulted) exactly once per elided
+	// result.
+	note := toolResultElisionNote(toolName, callID, result, total)
 
-	// Reserve room for the marker text first so the replayed value can never
+	if json.Valid([]byte(strings.TrimSpace(result))) {
+		return elideToolResultPayloadForContext(result, note, limit)
+	}
+
+	// Reserve room for the note text first so the replayed value can never
 	// exceed the cap, then split what is left between a head and a tail (the
 	// tail usually carries the actionable error or summary line).
-	digits := len(strconv.Itoa(total))
-	worstFullNote := fmt.Sprintf("\n\n%s (+%s of %s chars elided)\n\n",
-		ToolContextTruncationMarker, strings.Repeat("9", digits), strings.Repeat("9", digits))
-	compactNote := "\n" + ToolContextTruncationMarker + "\n"
-
 	split := func(note string) (string, string) {
 		budget := limit - len([]rune(note))
 		if budget < 0 {
@@ -277,25 +303,112 @@ func capToolResultForContext(result string, limits ToolContextLimits) string {
 		return string(runes[:headBudget]), string(runes[total-tailBudget:])
 	}
 
-	if len([]rune(worstFullNote))+16 <= limit {
-		budget := limit - len([]rune(worstFullNote))
-		elided := total - budget
-		if elided < 0 {
-			elided = 0
-		}
-		head, tail := split(fmt.Sprintf("\n\n%s (+%d of %d chars elided)\n\n",
-			ToolContextTruncationMarker, elided, total))
-		return head + fmt.Sprintf("\n\n%s (+%d of %d chars elided)\n\n",
-			ToolContextTruncationMarker, total-len([]rune(head))-len([]rune(tail)), total) + tail
+	fullNote := "\n\n" + note + "\n\n"
+	if len([]rune(fullNote))+16 <= limit {
+		head, tail := split(fullNote)
+		return head + fullNote + tail
 	}
+	compactNote := "\n" + note + "\n"
 	if len([]rune(compactNote))+2 <= limit {
 		head, tail := split(compactNote)
 		return head + compactNote + tail
 	}
-	// The cap is too tight to hold the marker: lead with it so the model still
+	// The cap is too tight to hold the note: lead with it so the model still
 	// learns that the payload was elided, and keep the rest of the room for the
 	// head of the result.
-	return clipForContext(ToolContextTruncationMarker+" "+string(runes), limit)
+	return clipForContext(note+" "+string(runes), limit)
+}
+
+// elideToolResultPayloadForContext replaces an over-cap tool result with a
+// payload that stays parseable. A JSON object or array becomes a small but
+// valid JSON document carrying the note and a head preview; anything else is
+// clipped as plain text. The returned value is always valid UTF-8 and at most
+// limit runes (ci#1956).
+func elideToolResultPayloadForContext(result string, note string, limit int) string {
+	if limit <= 0 {
+		return result
+	}
+	trimmed := strings.TrimSpace(result)
+	if !json.Valid([]byte(trimmed)) {
+		return clipForContext(note+" "+result, limit)
+	}
+	total := utf8.RuneCountInString(result)
+	previewRunes := []rune(trimmed)
+	build := func(preview string) (string, bool) {
+		doc := struct {
+			Elided        bool   `json:"_tool_result_elided"`
+			OriginalChars int    `json:"_original_chars"`
+			Note          string `json:"_note"`
+			Preview       string `json:"_preview"`
+		}{true, total, note, preview}
+		encoded, err := json.Marshal(doc)
+		if err != nil {
+			return "", false
+		}
+		return string(encoded), true
+	}
+
+	budget := limit
+	for {
+		if budget > len(previewRunes) {
+			budget = len(previewRunes)
+		}
+		if budget < 0 {
+			budget = 0
+		}
+		doc, ok := build(string(previewRunes[:budget]))
+		if !ok {
+			break
+		}
+		if utf8.RuneCountInString(doc) <= limit {
+			return doc
+		}
+		if budget == 0 {
+			break
+		}
+		// Shrink by the overshoot (plus a little slack for the escaping of
+		// the runes we just dropped) and try again.
+		budget -= utf8.RuneCountInString(doc) - limit + 1
+		if budget < 0 {
+			budget = 0
+		}
+	}
+	// Even the envelope does not fit: fall back to the plain-text clip.
+	return clipForContext(note+" "+result, limit)
+}
+
+// toolResultElisionNote renders the note that replaces an elided payload. It
+// only ever names a remedy that actually exists: when the spill hook wrote the
+// payload to a workspace file the note names that path and says the agent can
+// open it with coder_read; otherwise it points at the stored transcript and at
+// re-running the call with narrower arguments (ci#1956).
+func toolResultElisionNote(toolName, callID, payload string, total int) string {
+	base := fmt.Sprintf("%s (%d chars total; the full result is in the stored transcript",
+		ToolContextTruncationMarker, total)
+	if path, ok := spillToolResultForContext(toolName, callID, payload); ok {
+		return base + fmt.Sprintf(" and was spilled to %s - open that file with coder_read, or re-run the tool call with narrower arguments)", path)
+	}
+	return base + " - re-run the tool call with narrower arguments, e.g. a smaller limit/offset/page, to see it)"
+}
+
+// spillToolResultForContext calls the optional spill hook defensively: a hook
+// that panics or returns an empty path must never break context compaction.
+func spillToolResultForContext(toolName, callID, payload string) (path string, ok bool) {
+	hook := SpillToolResultForContext
+	if hook == nil {
+		return "", false
+	}
+	defer func() {
+		if recover() != nil {
+			path, ok = "", false
+		}
+	}()
+	spilled, spilledOK := hook(toolName, callID, payload)
+	spilled = strings.TrimSpace(spilled)
+	if !spilledOK || spilled == "" {
+		return "", false
+	}
+	return spilled, true
 }
 
 // summarizeToolResultForContext renders the compact stand-in for an old tool
