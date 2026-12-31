@@ -85,3 +85,23 @@ Coding agents can attach its authorized MCP endpoint
 (`POST /api/v1/integrations/docs/mcp`, session or bearer token) to search docs,
 read pages with dynamic code references, and inspect integration README/API
 context. Use it before guessing about Open-Chat behaviour or configuration.
+
+## Moderation policy: no temporary guard tests in the public repo
+
+Maintainer moderation policy (ci#1945): the public repository must stay free of
+throwaway CI scaffolding. Agents and humans must NOT commit temporary
+"guard" tests, CI assertions, workflow probes or private-workflow checks that
+only exist to police the private CI repository or its workflows.
+
+- Do not add temporary CI/private-workflow guard tests to this public repo.
+- Do not encode private CI repository state (workflow files, runbooks, secrets
+  wiring, issue/PR gates) into public tests, fixtures or assertions.
+- Guarding private CI behaviour belongs in the private CI repository
+  (`msgmate-io/open-chat-go-ci`), where that behaviour lives.
+- Tests committed here must protect public product behaviour and stay
+  meaningful; if a check is only needed for a one-off investigation, run it
+  locally and leave it out of the tree.
+
+This rule travels with every factory briefing and dispatch prompt, so agents
+working from a ticket do not need to invent a guard test to prove a private CI
+fix landed.
