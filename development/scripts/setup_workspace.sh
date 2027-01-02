@@ -16,12 +16,13 @@
 #   2. initialise the pinned submodules (build tooling, client libraries);
 #   3. materialise/update `development/ci` from the private CI repository with a
 #      shallow checkout;
-#   4. build the pinned `openchat-integrations` CLI and run
-#      `setup --profile full-ci` (private CI tooling, Helm chart, merged private
-#      manifest fragment and its lockfile);
-#   5. `sync --profile full --frozen` so EVERY integration is checked out at the
+#   4. build the pinned `openchat-integrations` CLI and materialize the
+#      repositories of the requested profile (default `full-development`:
+#      complete private CI tooling, Helm chart, mobile/desktop clients and LLM
+#      coding context, plus the merged private manifest fragment and lockfile);
+#   5. `sync --profile full-development --frozen` so EVERY integration is checked out at the
 #      commit pinned in the public/private lockfiles;
-#   6. `resolve --profile full` so `backend/go.work`, the integration imports and
+#   6. `resolve --profile full-development` so `backend/go.work`, the integration imports and
 #      the build tags match that profile (`go build ./...` then works);
 #   7. print `present <name> <sha>` / `missing <name>` / `wrong-sha ...` for every
 #      entry of the private lock and exit non-zero if anything is not pinned.
@@ -35,7 +36,8 @@
 #   OPENCHAT_FORGEJO_TOKEN_FILE                   file holding the token
 #   OPENCHAT_WORKSPACE_ROOT                       repository root to provision
 #                                                 (defaults to this checkout)
-#   OPENCHAT_WORKSPACE_PROFILE                    integration profile (default full)
+#   OPENCHAT_WORKSPACE_PROFILE                    integration profile
+#                                                 (default full-development)
 #   $HOME/.config/openchat/git-token              token written by the coder
 #                                                 sandbox credential setup
 #   $HOME/.git-credentials                        git credential store fallback
@@ -52,7 +54,7 @@ REPO_ROOT="${OPENCHAT_WORKSPACE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../..
 REPO_ROOT="$(cd "$REPO_ROOT" && pwd)"
 CI_REPO_URL="${OPENCHAT_CI_REPO_URL:-https://git.msgmate.io/msgmate-io/open-chat-go-ci}"
 CI_REF="main"
-PROFILE="${OPENCHAT_WORKSPACE_PROFILE:-full}"
+PROFILE="${OPENCHAT_WORKSPACE_PROFILE:-full-development}"
 NETWORK_TIMEOUT="${OPENCHAT_GIT_NETWORK_TIMEOUT_SECONDS:-120}"
 
 log() { printf '[workspace-setup] %s\n' "$*" >&2; }
@@ -188,13 +190,53 @@ BUILD_TOOLS="$(bash "$REPO_ROOT/development/scripts/build_tools.sh")" \
 BUILD_TOOLS_PY="$(dirname "$BUILD_TOOLS")/python"
 [ -x "$BUILD_TOOLS_PY" ] || BUILD_TOOLS_PY="python3"
 
-log "setup --profile full-ci (private CI tooling, Helm chart, private fragment)"
-retry 2 run_with_timeout "$NETWORK_TIMEOUT" "$BUILD_TOOLS" --repo-root "$REPO_ROOT" setup --profile full-ci
+# Materialize the checkout repositories of the requested profile. The
+# full-development profile pulls every development checkout (complete private
+# CI tooling, Helm chart, mobile/desktop clients and LLM coding context). Every
+# other profile uses the complete full-ci tree so a sparse `ci_fragment`
+# profile can never narrow the full `development/ci` checkout this script just
+# prepared.
+SETUP_PROFILE="full-ci"
+case "$PROFILE" in
+  full-development) SETUP_PROFILE="full-development" ;;
+esac
+log "setup --profile $SETUP_PROFILE (extra repositories + private integration fragment)"
+retry 2 run_with_timeout "$NETWORK_TIMEOUT" "$BUILD_TOOLS" --repo-root "$REPO_ROOT" setup --profile "$SETUP_PROFILE"
+
+# Mirror the private manifest and lockfile into the stable gitignored location
+# agents and the integration manager read. Full checkouts (full-ci /
+# full-development) provide `development/ci/openchat` directly instead of the
+# sparse `ci_fragment` alias, so `setup` does not mirror it for them.
+if [ -d "$REPO_ROOT/development/ci/openchat" ]; then
+  mkdir -p "$REPO_ROOT/.integrations/private"
+  cp -f "$REPO_ROOT/development/ci/openchat/integrations.private.yaml" \
+    "$REPO_ROOT/.integrations/private/integrations.private.yaml"
+  cp -f "$REPO_ROOT/development/ci/openchat/integrations.private.lock.json" \
+    "$REPO_ROOT/.integrations/private/integrations.private.lock.json"
+fi
+[ -f "$REPO_ROOT/.integrations/private/integrations.private.yaml" ] \
+  || die "the private manifest fragment was not mirrored into .integrations/private"
+[ -f "$REPO_ROOT/.integrations/private/integrations.private.lock.json" ] \
+  || die "the private lockfile was not mirrored into .integrations/private"
 
 # --- 5. integration checkouts at the pinned commits --------------------------
 # --no-setup: the profile setup above already materialised the repositories; a
 # second `setup` for this profile would re-apply the sparse fragment checkout
 # over the full ci checkout.
+case "$PROFILE" in
+  full-development)
+    for required_repo in \
+      development/ci/scripts \
+      development/helm \
+      clients/gomobile \
+      clients/desktop \
+      clients/llm_coding_agents; do
+      [ -d "$REPO_ROOT/$required_repo" ] \
+        || die "profile $PROFILE repository $required_repo was not materialized"
+    done
+    ;;
+esac
+
 log "sync --profile $PROFILE --frozen (every integration at its locked commit)"
 retry 3 run_with_timeout "$NETWORK_TIMEOUT" "$BUILD_TOOLS" --repo-root "$REPO_ROOT" sync --profile "$PROFILE" --frozen --no-setup
 
@@ -211,7 +253,7 @@ log "resolve --profile $PROFILE (backend/go.work, imports, build tags)"
 log "sync --profile core-only --frozen (public/community integration modules)"
 retry 3 run_with_timeout "$NETWORK_TIMEOUT" "$BUILD_TOOLS" --repo-root "$REPO_ROOT" sync --profile core-only --frozen --no-setup
 "$BUILD_TOOLS" --repo-root "$REPO_ROOT" resolve --profile "$PROFILE" --no-setup
-for required_module in community_ssh_integration community_sandboxes_integration; do
+for required_module in community_coder_integration community_ssh_integration community_sandboxes_integration; do
   [ -f "$REPO_ROOT/clients/integrations/$required_module/go.mod" ] \
     || die "public/community integration module $required_module was not materialized"
 done
