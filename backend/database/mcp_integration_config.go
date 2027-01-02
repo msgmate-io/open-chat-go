@@ -15,3 +15,19 @@ type MCPIntegrationConfig struct {
 	AuthSession json.RawMessage `json:"auth_session" gorm:"type:jsonb"`
 	Enabled     bool            `json:"enabled" gorm:"default:true;index"`
 }
+
+// MCPIntegrationUserAuth stores per-user authorization state for an MCP server
+// config marked with config.auth.per_user=true. The table is migrated by the
+// MCP integration's ModelProviders; the core only reads/updates it at MCP tool
+// execution time and in OAuth callbacks.
+type MCPIntegrationUserAuth struct {
+	Model
+	MCPIntegrationConfigId uint            `json:"mcp_integration_config_id" gorm:"column:mcp_integration_config_id;index;uniqueIndex:idx_mcp_user_auth_config_user"`
+	UserId                 uint            `json:"user_id" gorm:"index;uniqueIndex:idx_mcp_user_auth_config_user"`
+	AuthData               json.RawMessage `json:"auth_data" gorm:"type:jsonb"`
+	AuthSession            json.RawMessage `json:"auth_session" gorm:"type:jsonb"`
+}
+
+func (MCPIntegrationUserAuth) TableName() string {
+	return "mcp_integration_user_auths"
+}

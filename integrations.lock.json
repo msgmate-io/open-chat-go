@@ -22,7 +22,7 @@
     "cross_context": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-cross-context-integration",
       "ref": "main",
-      "commit": "8b98f4297a2f4b4036754f376d998cfc371cc14c",
+      "commit": "7982faa201a31e6d54f1d31738f577cad150286c",
       "source": "git"
     },
     "docs": {
@@ -46,7 +46,7 @@
     "mcp": {
       "repo": "https://git.msgmate.io/open-chat/open-chat-go-mcp-integration",
       "ref": "main",
-      "commit": "95f0ea0ce9d01c498acf0c1156046cdb5d3f7055",
+      "commit": "869c3609de1fffed867593410d1d33d106d73631",
       "source": "git"
     },
     "rest_api_tool": {

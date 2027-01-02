@@ -262,13 +262,15 @@ func TestBuildRuntimeConfigDocument(t *testing.T) {
 }
 
 // ci#1208: the `providers:` block registers custom model providers up front.
+// ci#1952: inline provider credentials are rejected; only the env-var
+// reference is accepted.
 func TestValidateConfigDocumentProviders(t *testing.T) {
 	defs := []integrationinterface.Definition{rawConfigDefinition()}
 
 	if errs := ValidateConfigDocument(map[string]interface{}{
 		"providers": map[string]interface{}{
 			"custom1": map[string]interface{}{
-				"api_key":       "sk-custom",
+				"api_key_env":   "CUSTOM1_API_KEY",
 				"base_url":      "https://custom1.internal/v1",
 				"requires_host": true,
 			},
@@ -286,6 +288,7 @@ func TestValidateConfigDocumentProviders(t *testing.T) {
 		{"entry not a mapping", map[string]interface{}{"providers": map[string]interface{}{"custom1": "nope"}}, "providers.custom1 must be a mapping"},
 		{"unknown field", map[string]interface{}{"providers": map[string]interface{}{"custom1": map[string]interface{}{"nope": "y"}}}, "unknown provider field"},
 		{"bad field type", map[string]interface{}{"providers": map[string]interface{}{"custom1": map[string]interface{}{"base_url": []interface{}{"x"}}}}, "must be a string or boolean"},
+		{"inline api key", map[string]interface{}{"providers": map[string]interface{}{"custom1": map[string]interface{}{"api_key": "sk-custom"}}}, "providers.custom1.api_key: inline provider API keys are not allowed; remove the key and reference it from the backend environment with api_key_env"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -298,6 +301,31 @@ func TestValidateConfigDocumentProviders(t *testing.T) {
 			}
 			if !found {
 				t.Fatalf("expected error containing %q, got %v", tc.want, errs)
+			}
+		})
+	}
+}
+
+// ci#1952: a redacted document (the sentinel the settings API writes in place
+// of an inline key) must still validate, so saving a redacted view is not an
+// error, and an absent key stays valid.
+func TestValidateConfigDocumentProviderRedactedKeyRoundTrip(t *testing.T) {
+	defs := []integrationinterface.Definition{rawConfigDefinition()}
+
+	for _, tc := range []struct {
+		name    string
+		section map[string]interface{}
+	}{
+		{"redacted sentinel", map[string]interface{}{"api_key": RedactedValue, "base_url": "https://custom1.internal/v1"}},
+		{"absent key", map[string]interface{}{"api_key_env": "CUSTOM1_API_KEY"}},
+		{"empty key", map[string]interface{}{"api_key": ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errs := ValidateConfigDocument(map[string]interface{}{
+				"providers": map[string]interface{}{"custom1": tc.section},
+			}, defs)
+			if len(errs) != 0 {
+				t.Fatalf("expected %s to validate, got %v", tc.name, errs)
 			}
 		})
 	}

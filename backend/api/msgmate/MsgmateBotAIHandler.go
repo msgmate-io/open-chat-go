@@ -699,6 +699,9 @@ func (aih *AIHandlerImpl) GenerateResponse(ctx context.Context, message wsapi.Ne
 		// typed-first guidance) and supplies it through the Agent spec.
 		systemPrompt = agentSpec.SystemPrompt
 	}
+	// Enforce the typed-first / minimal-shell / no-secret policy on every agent
+	// turn, even when a bot config or integration prompt omits it (ci#1953).
+	systemPrompt = AppendTypedFirstShellPolicy(systemPrompt)
 	if hasAgentSpec && len(agentSpec.Tools) > 0 {
 		tools = append([]string(nil), agentSpec.Tools...)
 	}

@@ -1162,7 +1162,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
+          echo "${{ secrets.BOT_TOKEN || github.token }}" | DOCKER_USERNAME=tims-ci bash "${GITHUB_WORKSPACE}/development/scripts/docker-login.sh"
 
 
       # Reuse the Go test shards' compiled-package cache as the image builder's
@@ -1362,7 +1362,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
+          echo "${{ secrets.BOT_TOKEN || github.token }}" | DOCKER_USERNAME=tims-ci bash "${GITHUB_WORKSPACE}/development/scripts/docker-login.sh"
 
 
       - name: Build and push core-only backend image
@@ -2107,7 +2107,7 @@ jobs:
         if: steps.guard.outputs.should_run == 'true'
         run: |
           set -euo pipefail
-          echo "${{ secrets.BOT_TOKEN || github.token }}" | docker login git.msgmate.io -u tims-ci --password-stdin
+          echo "${{ secrets.BOT_TOKEN || github.token }}" | DOCKER_USERNAME=tims-ci bash "${GITHUB_WORKSPACE}/development/scripts/docker-login.sh"
 
       - name: Start backend for E2E tests
         if: steps.guard.outputs.should_run == 'true'
@@ -4545,6 +4545,12 @@ jobs:
       - name: Check every tracked pin against its upstream ref
         env:
           PIN_DRIFT_ALLOWED: ${{ contains(github.event.pull_request.labels.*.name, 'pin-drift-allowed') }}
+          # ci#1961: the checker resolves every tracked pin with `git ls-remote`,
+          # including the private msgmate-io repositories (desktop, gomobile,
+          # helm, llm_coding_agents, ...). The read-scoped pin-check credential
+          # therefore has to be configured BEFORE the check runs, otherwise the
+          # private lookups fail and the gate fails closed on every pull request.
+          PIN_CHECK_TOKEN: ${{ secrets.PIN_CHECK_FORGEJO_TOKEN || secrets.BOT_TOKEN }}
         run: |
           set -euo pipefail
           # The build-tools venv (created by profile-setup) ships PyYAML, used to
@@ -4554,6 +4560,12 @@ jobs:
           if [ -x ".venv/bin/python" ]; then
             PYTHON=".venv/bin/python"
           fi
+          # ci#1961: configure the pin-check credential, then drop the ambient
+          # actions/checkout extraheader which would otherwise override it with a
+          # token that cannot read the private pins ("User permission denied").
+          source development/scripts/git-credentials.sh configure \
+            "${PIN_CHECK_TOKEN:-}" ""
+          git config --global --unset-all 'http.https://git.msgmate.io/.extraheader' || true
           "$PYTHON" development/ci/scripts/ci-flows/check_pin_freshness.py --root .
 
       - name: Install Go for the frozen-workspace build

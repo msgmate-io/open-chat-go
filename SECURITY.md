@@ -40,6 +40,36 @@ updates**.
 | ------------- | --------------------- |
 | Any / beta    | None guaranteed       |
 
+## Coding sandbox credential isolation
+
+Coding sandboxes are **zero-credential** runtimes (ci#1951). A sandbox that
+serves a coder interaction is never given platform credentials, on any backend:
+
+- No Kubernetes ServiceAccount token is projected into the sandbox pod:
+  the pod spec sets `automountServiceAccountToken: false` and carries no
+  `kube-api-access` projected volume, so `/var/run/secrets/kubernetes.io/serviceaccount`
+  does not exist inside the container.
+- No in-cluster API credentials (`KUBERNETES_SERVICE_HOST`/`PORT`, service
+  account token files, or a kubeconfig copied into the sandbox) are reachable
+  from the sandbox process environment.
+- The sandbox image runs as an unprivileged user with no host mounts, no
+  Docker/container-runtime socket, and no provider API keys injected into its
+  environment.
+
+All privileged work — repository access, pushing branches, opening pull
+requests, reading and writing tracker issues, running CI, and reaching any
+credentialed integration — goes through the **brokered server-side tooling**
+(`coder_git`/`git_*`, `coder_bash` inside the sandbox for unprivileged work
+only). The sandbox asks the Open-Chat backend to perform a privileged
+operation; it never holds the credential that operation needs.
+
+Regression coverage lives next to the sandbox backend: the Kubernetes backend
+of the sandboxes integration asserts that the rendered pod spec keeps
+`automountServiceAccountToken` false, defines no projected ServiceAccount
+token volume, and exposes no ServiceAccount token path to the container. A
+sandbox that would mount a ServiceAccount token fails that test rather than
+reaching production.
+
 ## Scope
 
 This policy applies to the source code in this repository. Private

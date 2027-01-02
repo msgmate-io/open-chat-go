@@ -646,7 +646,9 @@ func restoreProviderAPIKeys(original, incoming map[string]interface{}) {
 }
 
 // validateProviderRegistrations checks the shape of the `providers:` block:
-// each entry is a mapping of known fields to scalar values.
+// each entry is a mapping of known fields to scalar values. Inline provider
+// credentials are rejected (ci#1952): the key must live in the backend
+// environment and be referenced by name through api_key_env.
 func validateProviderRegistrations(root map[string]interface{}) []string {
 	providers, ok := root["providers"].(map[string]interface{})
 	if !ok {
@@ -666,7 +668,8 @@ func validateProviderRegistrations(root map[string]interface{}) []string {
 			continue
 		}
 		for key, value := range section {
-			if _, known := providerRegistrationKeys[strings.ToLower(strings.TrimSpace(key))]; !known {
+			normalizedKey := strings.ToLower(strings.TrimSpace(key))
+			if _, known := providerRegistrationKeys[normalizedKey]; !known {
 				errs = append(errs, fmt.Sprintf("providers.%s.%s: unknown provider field", name, key))
 				continue
 			}
@@ -674,6 +677,19 @@ func validateProviderRegistrations(root map[string]interface{}) []string {
 			case nil, string, bool:
 			default:
 				errs = append(errs, fmt.Sprintf("providers.%s.%s must be a string or boolean", name, key))
+				continue
+			}
+			// ci#1952: an inline key would be readable by every agent that can
+			// see the shared config, so only the env-var reference is accepted.
+			// The redaction sentinel written by the settings API still
+			// round-trips, so saving a redacted document is not an error.
+			if normalizedKey == "api_key" {
+				if text, ok := value.(string); ok {
+					trimmed := strings.TrimSpace(text)
+					if trimmed != "" && trimmed != RedactedValue {
+						errs = append(errs, fmt.Sprintf("providers.%s.%s: inline provider API keys are not allowed; remove the key and reference it from the backend environment with api_key_env", name, key))
+					}
+				}
 			}
 		}
 	}
