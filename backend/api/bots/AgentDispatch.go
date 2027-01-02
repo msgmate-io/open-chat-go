@@ -238,6 +238,17 @@ func (h *BotsHandler) AgentDispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// ci#1976: an automated (integration/bot) session dispatches on behalf of the
+	// runtime owner. resolveActingUser only maps a session that owns a
+	// `bot_runtime_configs` row (bot_user_id = its id); an integration bot user
+	// (eg code_factory) owns no runtime row, so it fell back to the automated
+	// principal and the interaction chat was created bot-to-bot. With no human
+	// participant the started interaction event carries an empty HumanUserIDs and
+	// the internal-automations `interaction_label` automation never fires. Re-home
+	// the dispatch on the target runtime's owner so the interaction always has a
+	// human participant.
+	actingUser = actingUserForDispatch(DB, actingUser, runtime)
+
 	// ci#625: a deduped dispatch (eg the development lead is dispatched under the
 	// stable tag `lead:open-chat-go-ci`) never starts a second agent while one is
 	// still live. Ad-hoc lead dispatches used to run concurrently and duplicate
@@ -1204,6 +1215,34 @@ func userDisplayName(user database.User) string {
 		return name
 	}
 	return strings.TrimSpace(user.Username)
+}
+
+// actingUserForDispatch resolves the human on whose behalf a dispatch acts.
+//
+// ci#1976: an automated session (an integration device/app user such as
+// code_factory) is not a human and owns no bot runtime row of its own, so
+// resolveActingUser hands it back unchanged. Dispatching with that principal
+// created a bot-to-bot interaction chat, the started interaction event then
+// carried an empty HumanUserIDs, and the internal-automations
+// `interaction_label` automation (which needs a human participant to resolve
+// the automation owner and the label config) never ran. Re-home the dispatch on
+// the target runtime's owner so the interaction always has a human participant.
+func actingUserForDispatch(DB *gorm.DB, actingUser *database.User, runtime database.BotRuntimeConfig) *database.User {
+	if actingUser == nil || !actingUser.IsAutomated {
+		return actingUser
+	}
+	owner := runtime.OwnerUser
+	if owner.ID == 0 && runtime.OwnerUserId != 0 {
+		var loaded database.User
+		if err := DB.First(&loaded, runtime.OwnerUserId).Error; err != nil {
+			return actingUser
+		}
+		owner = loaded
+	}
+	if owner.ID == 0 || owner.IsAutomated || owner.ID == actingUser.ID {
+		return actingUser
+	}
+	return &owner
 }
 
 func respondAgentJSON(w http.ResponseWriter, status int, payload interface{}) {
