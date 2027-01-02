@@ -32,6 +32,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"backend/codercontext"
 )
 
 const (
@@ -270,9 +272,12 @@ type githubPREditPull struct {
 // machine-readable report. Errors are reserved for a failed request or invalid
 // input; a read-back that disagrees is reported as verified:false.
 func runGitHubPREdit(client *http.Client, apiBase, token string, in GitHubPREditInput) (map[string]interface{}, error) {
-	repo := strings.TrimSpace(in.Repo)
-	if !strings.Contains(repo, "/") || strings.HasPrefix(repo, "/") || strings.HasSuffix(repo, "/") {
-		return nil, fmt.Errorf("repo must be in owner/name form, got %q", in.Repo)
+	// ci#1948: be forgiving about the repo shape agents pass (full https/api/scp
+	// URLs, .git suffixes, trailing slashes) and still refuse anything that does
+	// not resolve to owner/name.
+	repo, err := codercontext.ForgivingRepoArg(in.Repo, nil)
+	if err != nil {
+		return nil, fmt.Errorf("repo must be in owner/name form, got %q: %w", in.Repo, err)
 	}
 	if in.PullNumber <= 0 {
 		return nil, fmt.Errorf("pull_number must be a positive pull request number, got %d", in.PullNumber)

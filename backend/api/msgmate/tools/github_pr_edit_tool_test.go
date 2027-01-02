@@ -272,6 +272,36 @@ func TestGitHubPREditRejectsEmptyEdit(t *testing.T) {
 	}
 }
 
+// TestGitHubPREditAcceptsForgivingRepoArgs (ci#1948): agents pass full clone
+// URLs and .git suffixed repo names; the tool should resolve them to
+// owner/name instead of rejecting the edit.
+func TestGitHubPREditAcceptsForgivingRepoArgs(t *testing.T) {
+	cases := []string{
+		"https://git.msgmate.io/msgmate-io/open-chat-go",
+		"https://git.msgmate.io/msgmate-io/open-chat-go.git",
+		"git@git.msgmate.io:msgmate-io/open-chat-go.git",
+		"msgmate-io/open-chat-go/",
+	}
+	for _, raw := range cases {
+		t.Run(raw, func(t *testing.T) {
+			stub := newStubGitHubPR()
+			base := newStubPREditServer(t, stub)
+
+			result, err := runGitHubPREdit(nil, base, "test-token", GitHubPREditInput{
+				Repo:       raw,
+				PullNumber: 42,
+				Title:      "new title",
+			})
+			if err != nil {
+				t.Fatalf("expected %q to resolve to owner/name, got error: %v", raw, err)
+			}
+			if result["verified"] != true {
+				t.Fatalf("expected verified:true, got %v", result["verified"])
+			}
+		})
+	}
+}
+
 // TestGitHubPREditRunFunctionIsRegistered checks the definition wiring end to
 // end: a JSON payload parses into the input type and the token comes from init.
 func TestGitHubPREditRunFunctionIsRegistered(t *testing.T) {

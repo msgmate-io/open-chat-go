@@ -420,6 +420,13 @@ func BuildMCPToolsSnapshotFromIntegrations(rows []database.MCPIntegrationConfig)
 				return nil, nil, fmt.Errorf("invalid integration auth_data for %q: %w", row.Name, err)
 			}
 		}
+		perUser := isPerUserMCPAuthConfig(config)
+		snapshotAuth := auth
+		if perUser {
+			// Per-user configs must never embed the owner's token in shared
+			// bot snapshots; the sender's own token is resolved at call time.
+			snapshotAuth = map[string]interface{}{}
+		}
 		tools, err := DiscoverMCPTools(config, auth)
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to discover MCP tools for %q: %w", row.Name, err)
@@ -432,13 +439,16 @@ func BuildMCPToolsSnapshotFromIntegrations(rows []database.MCPIntegrationConfig)
 			}
 			namespacedName := "mcp:" + row.Name + ":" + remoteName
 			snapshot[namespacedName] = map[string]interface{}{
-				"name":             namespacedName,
-				"integration_name": row.Name,
-				"remote_tool_name": remoteName,
-				"description":      remoteTool["description"],
-				"input_schema":     remoteTool["inputSchema"],
-				"config":           config,
-				"auth_data":        auth,
+				"name":                 namespacedName,
+				"integration_name":     row.Name,
+				"remote_tool_name":     remoteName,
+				"description":          remoteTool["description"],
+				"input_schema":         remoteTool["inputSchema"],
+				"config":               config,
+				"auth_data":            snapshotAuth,
+				"config_uuid":          row.UUID,
+				"config_owner_user_id": row.OwnerUserId,
+				"per_user_auth":        perUser,
 			}
 			toolNames = append(toolNames, namespacedName)
 		}
@@ -467,6 +477,12 @@ func NewMCPToolFromSnapshot(toolName string, mcpToolsRaw interface{}) (Tool, boo
 	config, _ := defMap["config"].(map[string]interface{})
 	auth, _ := defMap["auth_data"].(map[string]interface{})
 	inputSchema, _ := defMap["input_schema"].(map[string]interface{})
+	configUUID, _ := defMap["config_uuid"].(string)
+	configOwnerUserID := uintFromAny(defMap["config_owner_user_id"])
+	perUserAuth, _ := defMap["per_user_auth"].(bool)
+	if !perUserAuth && isPerUserMCPAuthConfig(config) {
+		perUserAuth = true
+	}
 	if strings.TrimSpace(integrationName) == "" || strings.TrimSpace(remoteToolName) == "" {
 		return nil, false, fmt.Errorf("mcp tool %q is missing integration_name or remote_tool_name", toolName)
 	}
@@ -490,7 +506,7 @@ func NewMCPToolFromSnapshot(toolName string, mcpToolsRaw interface{}) (Tool, boo
 		InputType:    map[string]interface{}{},
 		InputSchema:  inputSchema,
 		Parameters:   map[string]interface{}{},
-		RunFunction: func(input interface{}, _ map[string]interface{}) (string, error) {
+		RunFunction: func(input interface{}, init map[string]interface{}) (string, error) {
 			args := map[string]interface{}{}
 			if input != nil {
 				if parsed, ok := input.(map[string]interface{}); ok {
@@ -501,7 +517,14 @@ func NewMCPToolFromSnapshot(toolName string, mcpToolsRaw interface{}) (Tool, boo
 			if err != nil {
 				return "", err
 			}
-			resp, err := mcpCall(parsedConfig, auth, "tools/call", map[string]interface{}{
+			effectiveAuth := auth
+			if perUserAuth {
+				effectiveAuth, err = resolvePerUserMCPAuth(configUUID, configOwnerUserID, integrationName, config, init)
+				if err != nil {
+					return "", err
+				}
+			}
+			resp, err := mcpCall(parsedConfig, effectiveAuth, "tools/call", map[string]interface{}{
 				"name":      remoteToolName,
 				"arguments": args,
 			})
