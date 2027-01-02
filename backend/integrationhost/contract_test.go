@@ -35,6 +35,7 @@ func TestHostSatisfiesContract(t *testing.T) {
 		"Users":       h.Users(),
 		"Agent":       h.Agent(),
 		"Sessions":    h.Sessions(),
+		"Secrets":     h.Secrets(),
 	}
 	for name, surface := range surfaces {
 		if surface == nil {
