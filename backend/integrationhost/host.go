@@ -64,6 +64,10 @@ func (host) Agent() integrationinterface.Agent { return agentAdapter{} }
 // act outside an HTTP request (scheduled controllers, background workers).
 func (host) Sessions() integrationinterface.Sessions { return sessionsAdapter{} }
 
+// HostVersion 7: shared secretstore seal/unseal for at-rest credential
+// protection and deferred tvault config resolution.
+func (host) Secrets() integrationinterface.Secrets { return secretsAdapter{} }
+
 // config adapts the resolved runtime configuration (backend/runtimecfg) to the
 // stable Config surface.
 type config struct{}
