@@ -88,6 +88,7 @@ frontend/integrations/extensions.gen.ts
 development/ci/
 development/helm/
 clients/gomobile/
+clients/desktop/
 clients/llm_coding_agents/
 
 new-key.txt
