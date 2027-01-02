@@ -29,7 +29,7 @@ func TestSecretsSealUnsealViaHost(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	plaintext := []byte("xoxb-test-token-never-plaintext")
+	plaintext := []byte("synthetic-bot-token-never-plaintext")
 	envelope, err := secrets.Seal(ctx, integrationinterface.SecretSealRequest{
 		Scope:     "integration:slack",
 		Label:     "workspace.bot_token",
@@ -88,7 +88,7 @@ func TestSecretsResolveConfigValue(t *testing.T) {
 		Scope:     "config",
 		Label:     "env.SLACK_BOT_TOKEN",
 		Location:  "env:SLACK_BOT_TOKEN",
-		Plaintext: []byte("xoxb-config-token"),
+		Plaintext: []byte("synthetic-config-secret"),
 	})
 	if err != nil {
 		t.Fatalf("seal config block: %v", err)
@@ -99,7 +99,7 @@ func TestSecretsResolveConfigValue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve config value: %v", err)
 	}
-	if resolved != "xoxb-config-token" {
+	if resolved != "synthetic-config-secret" {
 		t.Fatalf("unexpected resolved value %q", resolved)
 	}
 	plain, err := secrets.ResolveConfigValue(context.Background(), "plain-value")
